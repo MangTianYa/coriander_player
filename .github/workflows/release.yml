@@ -1,6 +1,14 @@
 name: Release
 
-# 手动触发：构建 Windows Release 版，打包安装包与便携版，发布到 GitHub Releases。
+# 推送到 main 后自动执行：运行测试 -> 自动递增版本号 -> 构建 Windows Release
+# -> 打包安装程序与便携版 -> 提交版本号并打标签 -> 生成详细更新日志 -> 发布到 GitHub Releases。
+# 也支持在 Actions 页面手动触发（workflow_dispatch），可选择版本号递增类型。
+#
+# 版本号规则（.github/scripts/resolve_version.ps1）：
+#   - 取 pubspec.yaml 版本号与所有 git 标签（1.6.5 / v1.6.5）中的最大版本号；
+#   - push 触发（auto）：若 pubspec 已高于最新标签（手动升过版本）则直接使用；
+#     否则在 max(pubspec, 最新标签) 基础上递增 patch，例如最新 1.6.5 -> 1.6.6；
+#   - 手动触发：在 max(pubspec, 最新标签) 基础上按 patch / minor / major 递增。
 #
 # 本工作流固化了以下已知环境要点（改动前请确认仍成立）：
 #   - runs-on 用 windows-2022：windows-latest 已指向 windows-2025，
@@ -14,17 +22,36 @@ name: Release
 #     该语言文件不在 Inno Setup 默认安装内，需单独下载。
 
 on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
+      - 'MSIX_install.md'
+      - '软件截图/**'
+      - 'dist/**'
   workflow_dispatch:
     inputs:
-      tag:
-        description: '发布标签（留空则用 pubspec.yaml 的版本号，如 v1.6.4）'
+      bump:
+        description: '版本号递增类型（相对当前最新版本）'
         required: false
-        default: ''
+        default: 'patch'
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
       prerelease:
         description: '是否标记为预发布'
         required: false
         type: boolean
         default: false
+
+# 同一分支同时只运行一个发布任务，避免并发推送导致版本号冲突
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -34,14 +61,25 @@ env:
   RELEASE_DIR: build\windows\x64\runner\Release
 
 jobs:
-  build:
+  release:
     name: Build & Release (Windows)
     runs-on: windows-2022
+    # 自动版本号提交带 [skip ci] 与 chore(release): 前缀，双重防止循环触发
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' &&
+      github.event.head_commit != null &&
+      !contains(github.event.head_commit.message, '[skip ci]') &&
+      !startsWith(github.event.head_commit.message, 'chore(release):'))
 
     steps:
       # ---------- 准备环境 ----------
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -58,6 +96,27 @@ jobs:
           cargo --version
           # -v 便于在 VS/工具链探测异常时定位问题
           flutter doctor -v
+
+      # ---------- 版本号 ----------
+      - name: Resolve next version
+        id: version
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bump = if ('${{ github.event_name }}' -eq 'workflow_dispatch') { '${{ inputs.bump }}' } else { 'auto' }
+          if ([string]::IsNullOrWhiteSpace($bump)) { $bump = 'auto' }
+          & .github/scripts/resolve_version.ps1 -Bump $bump -RepoRoot .
+          if ($env:GITHUB_OUTPUT) {
+            Write-Host "----- GITHUB_OUTPUT -----"
+            Get-Content $env:GITHUB_OUTPUT | Select-Object -Last 4
+          }
+
+      - name: Bump version files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .github/scripts/bump_version.ps1 -Version '${{ steps.version.outputs.version }}' -RepoRoot .
+          git diff -- pubspec.yaml installer/coriander_player.iss lib/app_settings.dart
 
       - name: Generate gitignored feedback key stub
         shell: pwsh
@@ -76,9 +135,12 @@ jobs:
             Write-Host "Created stub: $path"
           }
 
-      # ---------- 构建 ----------
+      # ---------- 测试与构建 ----------
       - name: Get dependencies
         run: flutter pub get
+
+      - name: Run tests
+        run: flutter test --concurrency=1
 
       - name: Build Windows (release)
         run: flutter build windows --release
@@ -134,21 +196,6 @@ jobs:
           Write-Host "BASS DLLs ($($dlls.Count)):"
           $dlls | Select-Object Name | Format-Table -AutoSize
 
-      # ---------- 版本号 ----------
-      - name: Read version from pubspec
-        id: version
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $line = Select-String -Path pubspec.yaml -Pattern '^version:\s*(.+)$'
-          if (-not $line) { throw "pubspec.yaml 未找到 version 字段" }
-          $ver = ($line.Matches.Groups[1].Value -split '\+')[0].Trim()
-          $inputTag = "${{ github.event.inputs.tag }}"
-          $tag = if ([string]::IsNullOrWhiteSpace($inputTag)) { "v$ver" } else { $inputTag }
-          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "tag=$tag"     | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          Write-Host "version=$ver tag=$tag"
-
       # ---------- 打包 ----------
       - name: Ensure Inno Setup + Chinese language file
         shell: pwsh
@@ -198,20 +245,63 @@ jobs:
           }
           Get-ChildItem dist | Select-Object Name, Length | Format-Table -AutoSize
 
-      # ---------- 发布 ----------
+      # ---------- 更新日志 ----------
+      - name: Generate release notes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .github/scripts/generate_release_notes.ps1 `
+            -Version '${{ steps.version.outputs.version }}' `
+            -PreviousTag '${{ steps.version.outputs.previous_tag }}' `
+            -Repo '${{ github.repository }}' `
+            -ArtifactsDir 'dist' `
+            -OutputPath 'build\release_notes.md' `
+            -RepoRoot .
+          Write-Host '----- release notes preview -----'
+          Get-Content 'build\release_notes.md' -Encoding UTF8 | Select-Object -First 60
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: "coriander_player-${{ steps.version.outputs.version }}"
-          path: dist\*
+          path: |
+            dist\*
+            build\release_notes.md
+
+      # ---------- 提交版本号并发布 ----------
+      - name: Commit version bump and push tag
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = '${{ steps.version.outputs.version }}'
+          $tag = "v$ver"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pubspec.yaml installer/coriander_player.iss lib/app_settings.dart
+          if (-not (git diff --cached --quiet)) {
+            git commit -m "chore(release): v$ver [skip ci]"
+          } else {
+            Write-Host "版本文件无变化，跳过提交"
+          }
+          # 丢弃构建过程产生的无关改动（如 windows/flutter 生成文件的换行差异）
+          git checkout -- .
+          # 若构建期间 main 有新提交，将版本号提交变基到最新 main 之上
+          git fetch origin main
+          git rebase origin/main
+          if (-not (git rev-parse -q --verify "refs/tags/$tag")) {
+            git tag -a $tag -m "Coriander Player v$ver"
+          }
+          git push origin HEAD:main
+          git push origin "refs/tags/$tag"
 
       - name: Publish to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: Coriander Player ${{ steps.version.outputs.tag }}
-          prerelease: ${{ github.event.inputs.prerelease }}
-          generate_release_notes: true
+          body_path: build/release_notes.md
+          prerelease: ${{ inputs.prerelease == true }}
+          generate_release_notes: false
           files: |
             dist/coriander_player-${{ steps.version.outputs.version }}-setup.exe
             dist/coriander_player-${{ steps.version.outputs.version }}-portable.zip

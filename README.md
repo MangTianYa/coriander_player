@@ -35,14 +35,16 @@
 - **记忆上次播放**：关闭应用时保存当前播放的歌曲、进度以及完整播放列表（含顺序与随机播放状态）；重启后自动恢复为暂停状态，可继续播放；兼容旧版偏好文件，曲目缺失时回退到完整曲库列表
 - **正在播放高亮**：在音乐、专辑、艺术家、文件夹、歌单、Jellyfin、搜索结果等歌曲列表中，当前播放（含暂停）的歌曲整行高亮（主题色背景 + 主色文字 + 均衡器图标）
 - **退出流程优化**：退出时先隐藏窗口并并行保存数据，再释放音频资源，最后走系统正常关闭流程，解决退出卡顿与偶发崩溃
-- **安装包与自动发布**：提供 Inno Setup 安装程序与便携版 zip，并提供 GitHub Actions 工作流手动触发构建、发布到 Releases
-- 新增单元与组件测试（`test/`），覆盖偏好序列化与搜索交互
+- **音量平衡（响度归一化）**：优先读取 ReplayGain / R128 标签；无标签的本地曲目用 BASS 解码 + EBU R128 在后台分析并缓存，目标 -14 LUFS、峰值上限 -1 dBFS，避免削波
+- **检查更新**：指向本仓库 Releases，按版本号逐段比较并展示更新说明，可直接跳转项目主页或下载更新
+- **安装包与自动发布**：提供 Inno Setup 安装程序与便携版 zip；推送到 `main` 后 GitHub Actions 自动运行测试、递增版本号、构建并发布到 Releases（含详细更新日志与文件校验值）
+- 新增单元与组件测试（`test/`），覆盖偏好序列化、搜索交互、音量平衡增益计算与版本号比较
 
 ## 安装
 
 1. 在 [Releases](https://github.com/MangTianYa/coriander_player/releases/latest) 下载安装包或便携版：
-   - `coriander_player-1.6.4-setup.exe`：安装程序，按向导安装即可
-   - `coriander_player-1.6.4-portable.zip`：便携版，解压后运行 `coriander_player.exe`
+   - `coriander_player-<版本号>-setup.exe`：安装程序，按向导安装即可（支持覆盖升级）
+   - `coriander_player-<版本号>-portable.zip`：便携版，解压后运行 `coriander_player.exe`
 2. 也可以使用 scoop 安装（bucket 由社区维护）：
    ```sh
    scoop bucket add jin https://github.com/jinzhongjia/scoop-bucket
@@ -158,7 +160,7 @@ flutter build windows --release
 
 # 4. 打包安装程序（需 Inno Setup 6）
 ISCC.exe installer\coriander_player.iss
-# 产物：dist\coriander_player-1.6.4-setup.exe
+# 产物：dist\coriander_player-<版本号>-setup.exe
 
 # 5. 打包便携版：将 build\windows\x64\runner\Release\ 下的全部内容压缩为 zip
 ```
@@ -172,7 +174,7 @@ ISCC.exe installer\coriander_player.iss
   ```
   空值仅影响「反馈」功能，不影响其他功能；CI 会在构建前自动生成该空桩。
 - 桌面歌词为独立子进程，需要另行编译 [desktop_lyric](https://github.com/Ferry-200/desktop_lyric) 并将产物放到软件目录的 `desktop_lyric/` 下。
-- 发布流程见 `.github/workflows/release.yml`（手动触发 `workflow_dispatch`，构建并上传安装包与便携版到 Releases）。
+- 发布流程见 `.github/workflows/release.yml`：推送到 `main` 后自动运行测试、递增版本号（patch）、构建并发布安装包与便携版到 Releases，并生成详细更新日志与 SHA-256 校验值；也可在 Actions 页面手动触发并选择递增类型（patch / minor / major）或预发布。版本号解析与写入脚本位于 `.github/scripts/`。
 
 ## 运行测试
 
