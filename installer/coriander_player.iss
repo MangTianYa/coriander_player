@@ -10,8 +10,8 @@
 
 #define MyAppName "Coriander Player"
 #define MyAppVersion "1.6.4"
-#define MyAppPublisher "Ferry-200"
-#define MyAppURL "https://github.com/Ferry-200/coriander_player"
+#define MyAppPublisher "MangTianYa"
+#define MyAppURL "https://github.com/MangTianYa/coriander_player"
 #define MyAppExeName "coriander_player.exe"
 
 ; 相对本 .iss 文件所在目录（installer\）的构建输出目录

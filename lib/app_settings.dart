@@ -42,6 +42,13 @@ class AppSettings {
   static final github = GitHub();
   static const String version = "1.6.4";
 
+  /// 项目信息（GitHub 仓库）
+  static const String projectOwner = "MangTianYa";
+  static const String projectRepo = "coriander_player";
+  static const String projectUrl =
+      "https://github.com/$projectOwner/$projectRepo";
+  static const String projectReleasesUrl = "$projectUrl/releases/latest";
+
   /// 主题模式：亮 / 暗
   ThemeMode themeMode = getWindowsThemeMode();
 

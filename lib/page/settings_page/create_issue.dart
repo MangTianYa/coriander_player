@@ -1,3 +1,4 @@
+import 'package:coriander_player/app_settings.dart';
 import 'package:coriander_player/component/settings_tile.dart';
 import 'package:coriander_player/hotkeys_helper.dart';
 import 'package:coriander_player/page/settings_page/cpfeedback_key.dart';
@@ -58,7 +59,10 @@ class _SettingsIssuePageState extends State<SettingsIssuePage> {
 
     try {
       await cpfeedback.issues.create(
-        RepositorySlug("Ferry-200", "coriander_player"),
+        RepositorySlug(
+          AppSettings.projectOwner,
+          AppSettings.projectRepo,
+        ),
         issue,
       );
 
