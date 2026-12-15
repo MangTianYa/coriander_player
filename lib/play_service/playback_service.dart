@@ -166,9 +166,9 @@ class PlaybackService extends ChangeNotifier {
 
   /// 独占模式
   void useExclusiveMode(bool exclusive) {
-    if (_player.useExclusiveMode(exclusive)) {
-      _wasapiExclusive.value = exclusive;
-    }
+    _player.useExclusiveMode(exclusive);
+    // 若独占启动失败自动回退到共享模式，同步真实状态
+    _wasapiExclusive.value = _player.wasapiExclusive;
   }
 
   Audio? nowPlaying;
@@ -284,6 +284,7 @@ class PlaybackService extends ChangeNotifier {
         _smtc.updateTimeProperties(progress: (pos * 1000).floor());
       } else {
         _player.start();
+        _wasapiExclusive.value = _player.wasapiExclusive;
         _smtc.updateState(state: SMTCState.playing);
       }
 
@@ -589,6 +590,7 @@ class PlaybackService extends ChangeNotifier {
   void start() {
     try {
       _player.start();
+      _wasapiExclusive.value = _player.wasapiExclusive;
       _smtc.updateState(state: SMTCState.playing);
       playService.desktopLyricService.canSendMessage.then((canSend) {
         if (!canSend) return;

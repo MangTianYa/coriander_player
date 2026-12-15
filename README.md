@@ -13,7 +13,7 @@
 - 按艺术家、专辑、文件夹、歌单等维度浏览；支持排序、列表/网格视图切换、多选批量操作
 - 基于 **BASS** 的音频引擎（通过 `dart:ffi` 直接调用 `bass.dll`），支持常见有损与无损格式（FLAC、APE、WAV、AIFF、WavPack、DSD 等）
 - 播放模式：顺序播放 / 列表循环 / 单曲循环 / 随机播放；支持「下一首播放」
-- **WASAPI 独占模式**：正在播放页底部的 `Shrd / Excl` 按钮可切换，通过 BASSWASAPI 独占输出设备，绕过系统混音器
+- **WASAPI 独占模式**：正在播放页底部的 `Shrd / Excl` 按钮可切换，通过 BASSWASAPI 独占输出设备，绕过系统混音器；支持自动格式协商（`BASS_WASAPI_AUTOFORMAT`），当设备不支持歌曲原始采样率时通过 BASSMIX 重采样到设备支持的采样率（如 44.1kHz → 48kHz），仍无法初始化时自动回退到共享模式并提示
 - 解码音量（`BASS_ATTRIB_VOLDSP`）独立调节，不影响系统音量
 - 接入 Windows 系统媒体控制（SMTC），支持媒体键与系统媒体浮层
 - 全局快捷键与多窗口尺寸响应式布局
@@ -144,7 +144,7 @@
 - **Visual Studio Build Tools**（安装「使用 C++ 的桌面开发」工作负载）
 - **Inno Setup 6**（仅打包安装程序时需要）
 - 64 位 **BASS** 运行库（从 [un4seen](https://www.un4seen.com/bass.html) 下载）：
-  `bass.dll`、`bassape.dll`、`bassdsd.dll`、`bassflac.dll`、`bassmidi.dll`、`bassopus.dll`、`basswv.dll`、`basswasapi.dll`
+  `bass.dll`、`bassape.dll`、`bassdsd.dll`、`bassflac.dll`、`bassmidi.dll`、`bassmix.dll`、`bassopus.dll`、`basswv.dll`、`basswasapi.dll`
 
 ### 构建步骤
 
@@ -212,7 +212,7 @@ test/                             Dart 单元与组件测试
 ## 技术栈
 
 - **UI**：Flutter（Material 3 / Material You）、`go_router`、`provider`
-- **音频播放**：Un4seen BASS（`bass.dll`）与 BASSWASAPI（`basswasapi.dll`），通过 `dart:ffi` 调用
+- **音频播放**：Un4seen BASS（`bass.dll`）、BASSWASAPI（`basswasapi.dll`）与 BASSMIX（`bassmix.dll`），通过 `dart:ffi` 调用
 - **原生能力**：Rust + `flutter_rust_bridge`，使用 `lofty` 读取音频标签、`windows-rs` 接入 SMTC / 系统主题
 - **平台集成**：`window_manager`、`hotkey_manager`、`tray_manager` 等
 

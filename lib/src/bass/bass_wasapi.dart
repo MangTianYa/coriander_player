@@ -5,6 +5,9 @@ import 'bass.dart';
 
 const int BASS_WASAPI_EXCLUSIVE = 1;
 
+/// 指定格式不被设备支持时，自动选择其他受支持的采样格式（如 32 位浮点 → 24 位整数）。
+const int BASS_WASAPI_AUTOFORMAT = 2;
+
 const int BASS_WASAPI_EVENT = 16;
 
 const int BASS_ERROR_WASAPI = 5000;

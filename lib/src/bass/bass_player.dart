@@ -4,7 +4,9 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 import 'package:coriander_player/app_preference.dart';
+import 'package:coriander_player/src/bass/bass_mix.dart' as BASS_MIX;
 import 'package:coriander_player/src/bass/bass_wasapi.dart' as BASS;
+import 'package:coriander_player/src/bass/exclusive_format.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:ffi/ffi.dart' as ffi;
 import 'package:path/path.dart' as path;
@@ -49,6 +51,13 @@ class BassPlayer {
   late final ffi.DynamicLibrary _bassWasapiLib;
   late final BASS.Bass _bass;
   late final BASS.BassWasapi _bassWasapi;
+
+  /// BASSMIX 插件（可选）：独占模式下用于把源音频重采样到设备支持的格式。
+  ffi.DynamicLibrary? _bassMixLib;
+  BASS_MIX.BassMix? _bassMix;
+
+  /// 独占模式下接入 WASAPI 的混音流句柄（源解码通道 → 混音/重采样 → WASAPI）。
+  int? _exclusiveMixer;
 
   String? _fPath;
   int? _fstream;
@@ -236,6 +245,21 @@ class BassPlayer {
     _bassWasapiLib = ffi.DynamicLibrary.open(bassWasapiLibPath);
     _bassWasapi = BASS.BassWasapi(_bassWasapiLib);
 
+    // BASSMIX 可选加载：独占模式下设备不支持源采样率时用于重采样（如 44.1k → 48k）
+    try {
+      final bassMixLibPath = path.join(
+        path.dirname(Platform.resolvedExecutable),
+        "BASS",
+        "bassmix.dll",
+      );
+      _bassMixLib = ffi.DynamicLibrary.open(bassMixLibPath);
+      _bassMix = BASS_MIX.BassMix(_bassMixLib!);
+    } catch (err) {
+      LOGGER.w("[bass mix] 加载 bassmix.dll 失败，独占模式将不进行重采样：$err");
+      _bassMixLib = null;
+      _bassMix = null;
+    }
+
     // load add-ons to avoid using os codec or support more format
     for (final plugin in BASS_PLUGINS) {
       final pluginPathP = plugin.toNativeUtf16() as ffi.Pointer<ffi.Char>;
@@ -275,11 +299,12 @@ class BassPlayer {
     }
   }
 
-  /// true: 操作成功；false: 操作失败
+  /// true: 切换成功；false: 切换失败（已回退/恢复原模式）
   bool useExclusiveMode(bool exclusive) {
     final prevState = wasapiExclusive;
+    if (prevState == exclusive) return true;
+    final lastPos = position;
     try {
-      final lastPos = position;
       if (prevState) {
         _bassWasapi.BASS_WASAPI_Free();
         _bassInit();
@@ -291,12 +316,25 @@ class BassPlayer {
         seek(lastPos);
         start();
       }
+      // 独占模式启动失败时 start() 会自动回退到共享模式
+      if (wasapiExclusive != exclusive) return false;
       return true;
-    } catch (err) {
-      LOGGER.e("[use exclusive mode] $err");
-      showTextOnSnackBar(err.toString());
+    } catch (err, trace) {
+      LOGGER.e("[use exclusive mode] $err", stackTrace: trace);
+      wasapiExclusive = prevState;
+      // 恢复切换前的模式继续播放
+      try {
+        if (_fstream != null && _fPath != null) {
+          setSource(_fPath!, isUrl: _fIsUrl);
+          setVolumeDsp(AppPreference.instance.playbackPref.volumeDsp);
+          seek(lastPos);
+          start();
+        }
+      } catch (e, t) {
+        LOGGER.e("[use exclusive mode] restore failed: $e", stackTrace: t);
+      }
+      showTextOnSnackBar("无法切换独占模式：${_friendlyWasapiError(err)}");
     }
-    wasapiExclusive = prevState;
     return false;
   }
 
@@ -503,72 +541,241 @@ class BassPlayer {
     _applyVolume();
   }
 
-  void _bassWasapiInit() {
-    if (_bassWasapi.BASS_WASAPI_Init(
-          -1,
-          0,
-          0,
-          BASS.BASS_WASAPI_EXCLUSIVE | BASS.BASS_WASAPI_EVENT,
-          0.05,
-          0,
-          ffi.Pointer<BASS.WASAPIPROC>.fromAddress(-1),
-          ffi.Pointer<ffi.Void>.fromAddress(_fstream!),
-        ) ==
-        BASS.FALSE) {
-      switch (_bass.BASS_ErrorGetCode()) {
-        case BASS.BASS_ERROR_WASAPI:
-          throw const FormatException("WASAPI is not available.");
-        case BASS.BASS_ERROR_DEVICE:
-          throw const FormatException("device is invalid.");
-        case BASS.BASS_ERROR_ALREADY:
-          _bassWasapi.BASS_WASAPI_Free();
-          _bassWasapiInit();
-          break;
-        case BASS.BASS_ERROR_NOTAVAIL:
-          throw const FormatException(
-              "Exclusive mode and/or event-driven buffering is unavailable on the device, or WASAPIPROC_PUSH is unavailable on input devices and when using event-driven buffering.");
-        case BASS.BASS_ERROR_DRIVER:
-          throw const FormatException("The driver could not be initialized.");
-        case BASS.BASS_ERROR_HANDLE:
-          throw const FormatException(
-              "The BASS channel handle in user is invalid, or not of the required type.");
-        case BASS.BASS_ERROR_FORMAT:
-          throw const FormatException(
-              "The specified format (or that of the BASS channel) is not supported by the device. If the BASS_WASAPI_AUTOFORMAT flag was specified, no other format could be found either.");
-        case BASS.BASS_ERROR_BUSY:
-          throw const FormatException(
-              "The device is already in use, eg. another process may have initialized it in exclusive mode.");
-        case BASS.BASS_ERROR_INIT:
-          _bassInit();
-          _bassWasapiInit();
-          break;
-        case BASS.BASS_ERROR_WASAPI_BUFFER:
-          throw const FormatException(
-              "buffer is too large or small (exclusive mode only).");
-        case BASS.BASS_ERROR_WASAPI_CATEGORY:
-          throw const FormatException(
-              "The category/raw mode could not be set.");
-        case BASS.BASS_ERROR_WASAPI_DENIED:
-          throw const FormatException(
-              "Access to the device is denied. This could be due to privacy settings.");
-        case BASS.BASS_ERROR_UNKNOWN:
-          throw const FormatException("Some other mystery problem!");
+  /// 读取通道的采样率与声道数。
+  ({int freq, int chans}) _channelFormat(int handle) {
+    final info = ffi.calloc<BASS.BASS_CHANNELINFO>();
+    try {
+      if (_bass.BASS_ChannelGetInfo(handle, info) != 0) {
+        return (freq: info.ref.freq, chans: info.ref.chans);
       }
+    } catch (err) {
+      LOGGER.w("[bass channel info] $err");
+    } finally {
+      ffi.calloc.free(info);
+    }
+    return (freq: 0, chans: 0);
+  }
+
+  /// 用解码通道创建独占模式下的混音流（按 [format] 重采样/下混）。
+  int _createExclusiveMixer(
+    int source,
+    ExclusiveFormat format,
+    int sourceChans,
+  ) {
+    final mix = _bassMix;
+    if (mix == null) return 0;
+    final mixer = mix.BASS_Mixer_StreamCreate(
+      format.freq,
+      format.chans,
+      BASS.BASS_STREAM_DECODE |
+          BASS.BASS_SAMPLE_FLOAT |
+          BASS_MIX.BASS_MIXER_NOSPEAKER,
+    );
+    if (mixer == 0) return 0;
+    var flags = BASS_MIX.BASS_MIXER_CHAN_LIMIT;
+    if (sourceChans != format.chans) {
+      flags |= BASS_MIX.BASS_MIXER_CHAN_DOWNMIX;
+    }
+    if (mix.BASS_Mixer_StreamAddChannel(mixer, source, flags) == BASS.FALSE) {
+      _bass.BASS_StreamFree(mixer);
+      return 0;
+    }
+    return mixer;
+  }
+
+  void _freeExclusiveMixer({bool stopWasapi = true}) {
+    final mixer = _exclusiveMixer;
+    if (mixer == null) return;
+    _exclusiveMixer = null;
+    if (stopWasapi && wasapiExclusive) {
+      try {
+        _bassWasapi.BASS_WASAPI_Stop(BASS.TRUE);
+      } catch (err) {
+        LOGGER.w("[wasapi exclusive] stop failed: $err");
+      }
+    }
+    _bass.BASS_StreamFree(mixer);
+  }
+
+  /// 初始化 WASAPI 独占输出（传入供 WASAPIPROC_BASS 读取的通道句柄）。
+  /// 返回 0 表示成功，否则返回 BASS 错误码。
+  int _wasapiInit(int channelHandle) {
+    final ok = _bassWasapi.BASS_WASAPI_Init(
+      -1,
+      0,
+      0,
+      BASS.BASS_WASAPI_EXCLUSIVE |
+          BASS.BASS_WASAPI_EVENT |
+          BASS.BASS_WASAPI_AUTOFORMAT,
+      0.05,
+      0,
+      ffi.Pointer<BASS.WASAPIPROC>.fromAddress(-1),
+      ffi.Pointer<ffi.Void>.fromAddress(channelHandle),
+    );
+    if (ok != BASS.FALSE) return 0;
+    final code = _bass.BASS_ErrorGetCode();
+    if (code == BASS.BASS_ERROR_ALREADY) {
+      _bassWasapi.BASS_WASAPI_Free();
+      return _wasapiInit(channelHandle);
+    }
+    if (code == BASS.BASS_ERROR_INIT) {
+      _bassInit();
+      return _wasapiInit(channelHandle);
+    }
+    return code;
+  }
+
+  /// 准备独占输出：为当前源选择设备支持的格式并初始化 WASAPI。
+  ///
+  /// 优先使用源采样率（不重采样）；若设备不支持（例如设备仅支持 48kHz 独占而
+  /// 歌曲为 44.1kHz），则借助 BASSMIX 重采样到设备支持的采样率后重试。
+  /// 全部失败时抛出 [FormatException]。
+  void _prepareExclusiveOutput() {
+    final source = _fstream!;
+
+    // 同一音源恢复播放：复用已有混音流，只需重新初始化 WASAPI
+    if (_exclusiveMixer != null) {
+      final code = _wasapiInit(_exclusiveMixer!);
+      if (code == 0) return;
+      _freeExclusiveMixer(stopWasapi: false);
+      if (code != BASS.BASS_ERROR_FORMAT) {
+        throw _wasapiException(code);
+      }
+    }
+
+    final format = _channelFormat(source);
+    final sourceChans = format.chans <= 0 ? 2 : format.chans;
+
+    if (_bassMix != null) {
+      final candidates = buildExclusiveCandidates(format.freq, sourceChans);
+      var lastCode = BASS.BASS_ERROR_FORMAT;
+      for (final candidate in candidates) {
+        final mixer = _createExclusiveMixer(source, candidate, sourceChans);
+        if (mixer == 0) continue;
+        final code = _wasapiInit(mixer);
+        if (code == 0) {
+          _exclusiveMixer = mixer;
+          LOGGER.i(
+            "[wasapi exclusive] output ${candidate.freq}Hz/${candidate.chans}ch "
+            "(source ${format.freq}Hz/${format.chans}ch)",
+          );
+          return;
+        }
+        _bass.BASS_StreamFree(mixer);
+        lastCode = code;
+        if (code != BASS.BASS_ERROR_FORMAT) break;
+      }
+      throw _wasapiException(lastCode);
+    }
+
+    // 未加载 bassmix：直接使用源解码通道（要求设备支持源格式）
+    final code = _wasapiInit(source);
+    if (code == 0) return;
+    throw _wasapiException(code);
+  }
+
+  FormatException _wasapiException(int code) {
+    switch (code) {
+      case BASS.BASS_ERROR_WASAPI:
+        return const FormatException("WASAPI is not available.");
+      case BASS.BASS_ERROR_DEVICE:
+        return const FormatException("device is invalid.");
+      case BASS.BASS_ERROR_NOTAVAIL:
+        return const FormatException(
+            "Exclusive mode and/or event-driven buffering is unavailable on the device, or WASAPIPROC_PUSH is unavailable on input devices and when using event-driven buffering.");
+      case BASS.BASS_ERROR_DRIVER:
+        return const FormatException("The driver could not be initialized.");
+      case BASS.BASS_ERROR_HANDLE:
+        return const FormatException(
+            "The BASS channel handle in user is invalid, or not of the required type.");
+      case BASS.BASS_ERROR_FORMAT:
+        return const FormatException(
+            "The specified format (or that of the BASS channel) is not supported by the device. If the BASS_WASAPI_AUTOFORMAT flag was specified, no other format could be found either.");
+      case BASS.BASS_ERROR_BUSY:
+        return const FormatException(
+            "The device is already in use, eg. another process may have initialized it in exclusive mode.");
+      case BASS.BASS_ERROR_WASAPI_BUFFER:
+        return const FormatException(
+            "buffer is too large or small (exclusive mode only).");
+      case BASS.BASS_ERROR_WASAPI_CATEGORY:
+        return const FormatException(
+            "The category/raw mode could not be set.");
+      case BASS.BASS_ERROR_WASAPI_DENIED:
+        return const FormatException(
+            "Access to the device is denied. This could be due to privacy settings.");
+      case BASS.BASS_ERROR_UNKNOWN:
+        return const FormatException("Some other mystery problem!");
+      default:
+        return FormatException("WASAPI 独占模式初始化失败（错误码 $code）。");
     }
   }
 
+  String _friendlyWasapiError(Object err) {
+    final text = err.toString();
+    if (text.contains("not supported by the device") ||
+        text.contains("AUTOFORMAT")) {
+      return "设备不支持当前音频格式";
+    }
+    if (text.contains("already in use") || text.contains("exclusive use")) {
+      return "音频设备已被其他程序独占";
+    }
+    if (text.contains("Access to the device is denied")) {
+      return "系统禁止访问音频设备";
+    }
+    if (text.contains("unavailable on the device")) {
+      return "设备不支持独占模式";
+    }
+    return text.replaceFirst("FormatException: ", "");
+  }
+
+  /// 独占模式启动失败时自动回退到共享模式继续播放，并提示用户。
+  void _fallbackToSharedMode() {
+    final lastPath = _fPath;
+    final lastUrl = _fIsUrl;
+    final lastPos = position;
+    try {
+      _bassWasapi.BASS_WASAPI_Stop(BASS.TRUE);
+    } catch (_) {}
+    try {
+      _bassWasapi.BASS_WASAPI_Free();
+    } catch (_) {}
+    _freeExclusiveMixer(stopWasapi: false);
+    wasapiExclusive = false;
+    try {
+      _bassInit();
+    } catch (err, trace) {
+      LOGGER.e("[wasapi fallback] bass init failed: $err", stackTrace: trace);
+    }
+    try {
+      if (lastPath != null) {
+        setSource(lastPath, isUrl: lastUrl);
+        setVolumeDsp(AppPreference.instance.playbackPref.volumeDsp);
+        seek(lastPos);
+        start();
+      }
+    } catch (err, trace) {
+      LOGGER.e("[wasapi fallback] restore failed: $err", stackTrace: trace);
+    }
+    showTextOnSnackBar("独占模式不可用（设备不支持当前音频格式或设备被占用），已切换为共享模式播放");
+  }
+
   void _start_wasapiExclusive() {
-    _bassWasapiInit();
+    _prepareExclusiveOutput();
 
     if (_bassWasapi.BASS_WASAPI_Start() == BASS.FALSE) {
-      switch (_bass.BASS_ErrorGetCode()) {
-        case BASS.BASS_ERROR_INIT:
-          _bassWasapiInit();
-          _start_wasapiExclusive();
-          break;
-        case BASS.BASS_ERROR_UNKNOWN:
-          throw const FormatException("Some other mystery problem!");
+      var code = _bass.BASS_ErrorGetCode();
+      if (code == BASS.BASS_ERROR_INIT) {
+        _bassInit();
+        _freeExclusiveMixer(stopWasapi: false);
+        _prepareExclusiveOutput();
+        if (_bassWasapi.BASS_WASAPI_Start() == BASS.TRUE) {
+          _playerStateStreamController.add(playerState);
+          _positionUpdater = _getPositionUpdater();
+          return;
+        }
+        code = _bass.BASS_ErrorGetCode();
       }
+      throw _wasapiException(code);
     }
     _playerStateStreamController.add(playerState);
     _positionUpdater = _getPositionUpdater();
@@ -581,7 +788,13 @@ class BassPlayer {
     if (_fstream == null) return;
 
     if (wasapiExclusive) {
-      return _start_wasapiExclusive();
+      try {
+        return _start_wasapiExclusive();
+      } catch (err, trace) {
+        LOGGER.e("[wasapi exclusive] start failed: $err", stackTrace: trace);
+        _fallbackToSharedMode();
+        return;
+      }
     }
     if (_bass.BASS_ChannelStart(_fstream!) == 0) {
       switch (_bass.BASS_ErrorGetCode()) {
@@ -671,6 +884,18 @@ class BassPlayer {
   void freeFStream() {
     if (_fstream == null) return;
 
+    if (_exclusiveMixer != null) {
+      // 先停止并释放独占输出，避免 WASAPI 回调继续读取即将释放的混音流
+      try {
+        _bassWasapi.BASS_WASAPI_Stop(BASS.TRUE);
+        _bassWasapi.BASS_WASAPI_Free();
+      } catch (err) {
+        LOGGER.w("[wasapi exclusive] free failed: $err");
+      }
+      _bass.BASS_StreamFree(_exclusiveMixer!);
+      _exclusiveMixer = null;
+    }
+
     if (_bass.BASS_StreamFree(_fstream!) == 0) {
       switch (_bass.BASS_ErrorGetCode()) {
         case BASS.BASS_ERROR_HANDLE:
@@ -689,8 +914,10 @@ class BassPlayer {
   /// Also free the bass.dll.
   void free() {
     if (wasapiExclusive) {
+      _bassWasapi.BASS_WASAPI_Stop(BASS.TRUE);
       _bassWasapi.BASS_WASAPI_Free();
     }
+    _exclusiveMixer = null;
 
     if (_bass.BASS_Free() == 0) {
       switch (_bass.BASS_ErrorGetCode()) {
@@ -704,6 +931,7 @@ class BassPlayer {
     }
 
     _bassWasapiLib.close();
+    _bassMixLib?.close();
     _bassLib.close();
 
     _positionUpdater?.cancel();

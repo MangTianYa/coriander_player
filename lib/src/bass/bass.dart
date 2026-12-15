@@ -106,6 +106,32 @@ final class HWND__ extends ffi.Struct {
 
 typedef HWND = ffi.Pointer<HWND__>;
 
+/// BASS_CHANNELINFO 结构体（用于获取通道的采样率、声道数等信息）。
+final class BASS_CHANNELINFO extends ffi.Struct {
+  @ffi.Uint32()
+  external int freq;
+
+  @ffi.Uint32()
+  external int chans;
+
+  @ffi.Uint32()
+  external int flags;
+
+  @ffi.Uint32()
+  external int ctype;
+
+  @ffi.Uint32()
+  external int origres;
+
+  @ffi.Uint32()
+  external int plugin;
+
+  @ffi.Uint32()
+  external int sample;
+
+  external ffi.Pointer<ffi.Char> filename;
+}
+
 class Bass {
   /// Holds the symbol lookup function.
   final ffi.Pointer<T> Function<T extends ffi.NativeType>(String symbolName)
@@ -367,6 +393,23 @@ class Bass {
               ffi.Pointer<ffi.Void>)>>('BASS_Init');
   late final _BASS_Init = _BASS_InitPtr.asFunction<
       int Function(int, int, int, HWND, ffi.Pointer<ffi.Void>)>();
+
+  int BASS_ChannelGetInfo(
+    int handle,
+    ffi.Pointer<BASS_CHANNELINFO> info,
+  ) {
+    return _BASS_ChannelGetInfo(
+      handle,
+      info,
+    );
+  }
+
+  late final _BASS_ChannelGetInfoPtr = _lookup<
+      ffi.NativeFunction<
+          BOOL Function(DWORD, ffi.Pointer<BASS_CHANNELINFO>)>>(
+      'BASS_ChannelGetInfo');
+  late final _BASS_ChannelGetInfo = _BASS_ChannelGetInfoPtr.asFunction<
+      int Function(int, ffi.Pointer<BASS_CHANNELINFO>)>();
 
   int BASS_ChannelGetAttribute(
     int handle,
