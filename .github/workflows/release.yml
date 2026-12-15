@@ -28,8 +28,6 @@ on:
     paths-ignore:
       - '**.md'
       - 'LICENSE'
-      - 'MSIX_install.md'
-      - '软件截图/**'
       - 'dist/**'
   workflow_dispatch:
     inputs:
@@ -64,6 +62,7 @@ jobs:
   release:
     name: Build & Release (Windows)
     runs-on: windows-2022
+    timeout-minutes: 60
     # 自动版本号提交带 [skip ci] 与 chore(release): 前缀，双重防止循环触发
     if: >-
       github.event_name == 'workflow_dispatch' ||
