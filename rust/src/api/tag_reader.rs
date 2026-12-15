@@ -71,6 +71,79 @@ struct Audio {
     created: u64,
     /// 标签获取方式
     by: Option<String>,
+    /// ReplayGain 曲目增益（dB，参考 -18 LUFS；R128 标签已换算到同一参考）
+    replaygain_track_gain: Option<f64>,
+    /// ReplayGain 曲目峰值（线性，1.0 表示 0 dBFS）
+    replaygain_track_peak: Option<f64>,
+    /// ReplayGain 专辑增益（dB，参考 -18 LUFS）
+    replaygain_album_gain: Option<f64>,
+    /// ReplayGain 专辑峰值（线性）
+    replaygain_album_peak: Option<f64>,
+}
+
+/// 解析形如 "-6.54 dB" 的增益字符串
+fn parse_gain_db(s: &str) -> Option<f64> {
+    let s = s.trim();
+    let s = s
+        .strip_suffix("dB")
+        .or_else(|| s.strip_suffix("db"))
+        .or_else(|| s.strip_suffix("DB"))
+        .unwrap_or(s)
+        .trim();
+    s.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// 解析峰值字符串（线性）
+fn parse_peak(s: &str) -> Option<f64> {
+    s.trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v > 0.0)
+}
+
+/// 从 Lofty 标签中读取 ReplayGain / R128 信息。
+/// R128_TRACK_GAIN / R128_ALBUM_GAIN 以 -23 LUFS 为参考、单位 1/256 dB，
+/// 换算为 ReplayGain 的 -18 LUFS 参考（+5 dB），方便后续统一处理。
+fn read_replaygain_from_tag(tag: &lofty::tag::Tag) -> (Option<f64>, Option<f64>, Option<f64>, Option<f64>) {
+    let mut track_gain = tag
+        .get_string(&ItemKey::ReplayGainTrackGain)
+        .and_then(parse_gain_db);
+    let mut track_peak = tag
+        .get_string(&ItemKey::ReplayGainTrackPeak)
+        .and_then(parse_peak);
+    let mut album_gain = tag
+        .get_string(&ItemKey::ReplayGainAlbumGain)
+        .and_then(parse_gain_db);
+    let mut album_peak = tag
+        .get_string(&ItemKey::ReplayGainAlbumPeak)
+        .and_then(parse_peak);
+
+    if track_gain.is_none() {
+        let r128_track = tag
+            .get_string(&ItemKey::Unknown("R128_TRACK_GAIN".to_string()))
+            .or_else(|| tag.get_string(&ItemKey::Unknown("r128_track_gain".to_string())))
+            .and_then(|s| s.trim().parse::<i32>().ok());
+        if let Some(v) = r128_track {
+            track_gain = Some(v as f64 / 256.0 + 5.0);
+        }
+    }
+    if album_gain.is_none() {
+        let r128_album = tag
+            .get_string(&ItemKey::Unknown("R128_ALBUM_GAIN".to_string()))
+            .or_else(|| tag.get_string(&ItemKey::Unknown("r128_album_gain".to_string())))
+            .and_then(|s| s.trim().parse::<i32>().ok());
+        if let Some(v) = r128_album {
+            album_gain = Some(v as f64 / 256.0 + 5.0);
+        }
+    }
+    if track_peak.is_none() {
+        track_peak = None;
+    }
+    if album_peak.is_none() {
+        album_peak = None;
+    }
+
+    (track_gain, track_peak, album_gain, album_peak)
 }
 
 impl Audio {
@@ -88,6 +161,10 @@ impl Audio {
             modified: 0,
             created: 0,
             by,
+            replaygain_track_gain: None,
+            replaygain_track_peak: None,
+            replaygain_album_gain: None,
+            replaygain_album_peak: None,
         })
     }
 
@@ -103,7 +180,11 @@ impl Audio {
             "path": self.path,
             "modified": self.modified,
             "created": self.created,
-            "by": self.by
+            "by": self.by,
+            "replaygain_track_gain": self.replaygain_track_gain,
+            "replaygain_track_peak": self.replaygain_track_peak,
+            "replaygain_album_gain": self.replaygain_album_gain,
+            "replaygain_album_peak": self.replaygain_album_peak
         })
     }
 
@@ -183,6 +264,9 @@ impl Audio {
                 artist_strs.join("/")
             };
 
+            let (rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak) =
+                read_replaygain_from_tag(tag);
+
             return Some(Audio {
                 title: tag
                     .title()
@@ -201,6 +285,10 @@ impl Audio {
                 modified,
                 created,
                 by: Some("Lofty".to_string()),
+                replaygain_track_gain: rg_track_gain,
+                replaygain_track_peak: rg_track_peak,
+                replaygain_album_gain: rg_album_gain,
+                replaygain_album_peak: rg_album_peak,
             });
         }
 
@@ -216,6 +304,10 @@ impl Audio {
             modified,
             created,
             by: Some("Lofty".to_string()),
+            replaygain_track_gain: None,
+            replaygain_track_peak: None,
+            replaygain_album_gain: None,
+            replaygain_album_peak: None,
         });
     }
 
@@ -270,6 +362,10 @@ impl Audio {
             modified,
             created,
             by: Some("Windows".to_string()),
+            replaygain_track_gain: None,
+            replaygain_track_peak: None,
+            replaygain_album_gain: None,
+            replaygain_album_peak: None,
         })
     }
 }
@@ -603,7 +699,7 @@ pub fn build_index_from_folders_recursively(
         audio_folders_json.push(item.to_json_value());
     }
     let json_value = serde_json::json!({
-        "version": 110,
+        "version": 111,
         "folders": audio_folders_json,
     });
 
@@ -638,7 +734,7 @@ fn _update_index_below_1_1_0(
     }
     fs::File::create(index_path)?.write_all(
         serde_json::json!({
-            "version": 110,
+            "version": 111,
             "folders": audio_folders_json,
         })
         .to_string()
@@ -670,6 +766,24 @@ pub fn update_index(index_path: String, sink: StreamSink<IndexActionState>) -> a
     let version = index["version"].as_u64();
     if version.is_none() {
         return Ok(_update_index_below_1_1_0(&index, &index_path, &sink)?);
+    }
+
+    // 索引版本 < 111：一次性重新读取所有曲目标签，补充 ReplayGain / R128 字段
+    if version.unwrap_or(0) < 111 {
+        if let Some(folders_val) = index["folders"].as_array_mut() {
+            for folder_item in folders_val.iter_mut() {
+                if let Some(audios) = folder_item["audios"].as_array_mut() {
+                    for audio_item in audios.iter_mut() {
+                        if let Some(path) = audio_item["path"].as_str() {
+                            if let Some(new_audio) = Audio::read_from_path(Path::new(path)) {
+                                *audio_item = new_audio.to_json_value();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        index["version"] = serde_json::json!(111);
     }
 
     let folders = index["folders"].as_array_mut().unwrap();

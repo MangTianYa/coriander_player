@@ -63,6 +63,9 @@ class PlaybackPreference {
   PlayMode playMode;
   double volumeDsp;
 
+  /// 是否启用音量平衡（响度归一化）。
+  bool volumeBalance;
+
   /// 上一次关闭应用时正在播放的乐曲的 [Audio.path]（全局唯一标识）；为空表示没有记录。
   String? lastPlayedPath;
 
@@ -81,6 +84,7 @@ class PlaybackPreference {
   PlaybackPreference(
     this.playMode,
     this.volumeDsp, {
+    this.volumeBalance = false,
     this.lastPlayedPath,
     this.lastPlayedPosition = 0.0,
     this.lastPlayedPlaylistPaths = const [],
@@ -91,6 +95,7 @@ class PlaybackPreference {
   Map toMap() => {
         "playMode": playMode.name,
         "volumeDsp": volumeDsp,
+        "volumeBalance": volumeBalance,
         "lastPlayedPath": lastPlayedPath,
         "lastPlayedPosition": lastPlayedPosition,
         "lastPlayedPlaylistPaths": lastPlayedPlaylistPaths,
@@ -101,6 +106,7 @@ class PlaybackPreference {
   factory PlaybackPreference.fromMap(Map map) => PlaybackPreference(
         PlayMode.fromString(map["playMode"]) ?? PlayMode.forward,
         (map["volumeDsp"] as num?)?.toDouble() ?? 1.0,
+        volumeBalance: map["volumeBalance"] as bool? ?? false,
         lastPlayedPath: map["lastPlayedPath"] as String?,
         lastPlayedPosition:
             (map["lastPlayedPosition"] as num?)?.toDouble() ?? 0.0,

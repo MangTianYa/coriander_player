@@ -69,6 +69,13 @@ class BassPlayer {
   /// 是否启用 wasapi 独占模式
   bool wasapiExclusive = false;
 
+  /// 用户音量（0~1，来自音量滑块），独立于音量平衡增益保存，
+  /// 这样界面显示的是用户设置的音量而不是叠加平衡增益后的值。
+  double _volumeDsp = AppPreference.instance.playbackPref.volumeDsp;
+
+  /// 音量平衡增益（线性倍数，1.0 表示不调整）。
+  double _balanceGain = 1.0;
+
   Timer? _positionUpdater;
   final _positionStreamController = StreamController<double>.broadcast();
   final _playerStateStreamController =
@@ -116,13 +123,7 @@ class BassPlayer {
     }
   }
 
-  double get volumeDsp {
-    if (_fstream == null) return 0;
-
-    final volDsp = ffi.malloc.allocate<ffi.Float>(ffi.sizeOf<ffi.Float>());
-    _bass.BASS_ChannelGetAttribute(_fstream!, BASS.BASS_ATTRIB_VOLDSP, volDsp);
-    return volDsp.value;
-  }
+  double get volumeDsp => _volumeDsp;
 
   /// update every 33ms
   Stream<double> get positionStream => _positionStreamController.stream;
@@ -345,6 +346,7 @@ class BassPlayer {
       _fstream = handle;
       _fPath = path;
       _fIsUrl = isUrl;
+      _applyVolume();
     } else {
       _fstream = null;
       _fPath = null;
@@ -447,6 +449,7 @@ class BassPlayer {
       _fstream = handle;
       _fPath = path;
       _fIsUrl = true;
+      _applyVolume();
     } else {
       _fstream = null;
       _fPath = null;
@@ -467,13 +470,15 @@ class BassPlayer {
       );
 
   /// [BASS_ATTRIB_VOLDSP] attribute does have direct effect on decoding/recording channels.
-  void setVolumeDsp(double volume) {
+  /// 实际写入的是「用户音量 × 音量平衡增益」，支持大于 1 的放大（峰值已由调用方限制）。
+  void _applyVolume() {
     if (_fstream == null) return;
 
+    final effective = (_volumeDsp * _balanceGain).clamp(0.0, 16.0).toDouble();
     if (_bass.BASS_ChannelSetAttribute(
           _fstream!,
           BASS.BASS_ATTRIB_VOLDSP,
-          volume,
+          effective,
         ) ==
         0) {
       switch (_bass.BASS_ErrorGetCode()) {
@@ -485,6 +490,17 @@ class BassPlayer {
           throw const FormatException("value is not valid.");
       }
     }
+  }
+
+  void setVolumeDsp(double volume) {
+    _volumeDsp = volume.isFinite ? volume.clamp(0.0, 1.0).toDouble() : 1.0;
+    _applyVolume();
+  }
+
+  /// 设置音量平衡增益（线性倍数）。1.0 表示关闭平衡。
+  void setBalanceGain(double gain) {
+    _balanceGain = gain.isFinite ? gain.clamp(0.01, 8.0).toDouble() : 1.0;
+    _applyVolume();
   }
 
   void _bassWasapiInit() {

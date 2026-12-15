@@ -1,12 +1,42 @@
+import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/app_settings.dart';
 import 'package:coriander_player/component/build_index_state_view.dart';
 import 'package:coriander_player/component/settings_tile.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/library/playlist.dart';
 import 'package:coriander_player/lyric/lyric_source.dart';
+import 'package:coriander_player/play_service/play_service.dart';
 import 'package:filepicker_windows/filepicker_windows.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
+
+class VolumeBalanceControl extends StatefulWidget {
+  const VolumeBalanceControl({super.key});
+
+  @override
+  State<VolumeBalanceControl> createState() => _VolumeBalanceControlState();
+}
+
+class _VolumeBalanceControlState extends State<VolumeBalanceControl> {
+  final playbackService = PlayService.instance.playbackService;
+
+  @override
+  Widget build(BuildContext context) {
+    return SettingsTile(
+      description: "音量平衡",
+      subtitle: "自动统一不同歌曲的响度，本地音乐首次播放时后台分析（目标 -14 LUFS）",
+      action: Switch(
+        value: playbackService.volumeBalanceEnabled,
+        onChanged: (value) async {
+          setState(() {
+            playbackService.setVolumeBalance(value);
+          });
+          await AppPreference.instance.save();
+        },
+      ),
+    );
+  }
+}
 
 class DefaultLyricSourceControl extends StatefulWidget {
   const DefaultLyricSourceControl({super.key});

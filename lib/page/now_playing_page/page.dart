@@ -292,35 +292,79 @@ class _NowPlayingVolDspSliderState extends State<_NowPlayingVolDspSlider> {
         ),
       ),
       menuChildren: [
-        SliderTheme(
-          data: const SliderThemeData(
-            showValueIndicator: ShowValueIndicator.always,
-          ),
-          child: ValueListenableBuilder(
-            valueListenable: dragVolDsp,
-            builder: (context, dragVolDspValue, _) => Slider(
-              thumbColor: scheme.primary,
-              activeColor: scheme.primary,
-              inactiveColor: scheme.outline,
-              min: 0.0,
-              max: 1.0,
-              value: isDragging ? dragVolDspValue : playbackService.volumeDsp,
-              label: "${(dragVolDspValue * 100).toInt()}",
-              onChangeStart: (value) {
-                isDragging = true;
-                dragVolDsp.value = value;
-                playbackService.setVolumeDsp(value);
-              },
-              onChanged: (value) {
-                dragVolDsp.value = value;
-                playbackService.setVolumeDsp(value);
-              },
-              onChangeEnd: (value) {
-                isDragging = false;
-                dragVolDsp.value = value;
-                playbackService.setVolumeDsp(value);
-              },
-            ),
+        SizedBox(
+          width: 240.0,
+          child: ListenableBuilder(
+            listenable: Listenable.merge([
+              playbackService.balanceGainDb,
+              playbackService.balanceAnalyzing,
+            ]),
+            builder: (context, _) {
+              final gainDb = playbackService.balanceGainDb.value;
+              final analyzing = playbackService.balanceAnalyzing.value;
+              String? balanceStatus;
+              if (playbackService.volumeBalanceEnabled) {
+                if (analyzing) {
+                  balanceStatus = "音量平衡：分析中…";
+                } else if (gainDb != null) {
+                  final sign = gainDb >= 0 ? "+" : "";
+                  balanceStatus =
+                      "音量平衡：$sign${gainDb.toStringAsFixed(1)} dB";
+                } else if (playbackService.nowPlaying?.isRemote == true) {
+                  balanceStatus = "音量平衡：仅支持本地音乐";
+                } else {
+                  balanceStatus = "音量平衡：暂无数据";
+                }
+              }
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SliderTheme(
+                    data: const SliderThemeData(
+                      showValueIndicator: ShowValueIndicator.always,
+                    ),
+                    child: ValueListenableBuilder(
+                      valueListenable: dragVolDsp,
+                      builder: (context, dragVolDspValue, _) => Slider(
+                        thumbColor: scheme.primary,
+                        activeColor: scheme.primary,
+                        inactiveColor: scheme.outline,
+                        min: 0.0,
+                        max: 1.0,
+                        value:
+                            isDragging ? dragVolDspValue : playbackService.volumeDsp,
+                        label: "${(dragVolDspValue * 100).toInt()}",
+                        onChangeStart: (value) {
+                          isDragging = true;
+                          dragVolDsp.value = value;
+                          playbackService.setVolumeDsp(value);
+                        },
+                        onChanged: (value) {
+                          dragVolDsp.value = value;
+                          playbackService.setVolumeDsp(value);
+                        },
+                        onChangeEnd: (value) {
+                          isDragging = false;
+                          dragVolDsp.value = value;
+                          playbackService.setVolumeDsp(value);
+                        },
+                      ),
+                    ),
+                  ),
+                  if (balanceStatus != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16.0, 0, 16.0, 12.0),
+                      child: Text(
+                        balanceStatus,
+                        style: TextStyle(
+                          fontSize: 12.0,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
         ),
       ],

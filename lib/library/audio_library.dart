@@ -230,6 +230,18 @@ class Audio {
   /// 为 null 表示没有封面。不含 token，可安全落盘。
   String? coverItemId;
 
+  /// ReplayGain 曲目增益（dB，参考 -18 LUFS；R128 标签在 Rust 侧已换算到该参考）。
+  double? replayGainTrackGain;
+
+  /// ReplayGain 曲目峰值（线性，1.0 表示 0 dBFS）。
+  double? replayGainTrackPeak;
+
+  /// ReplayGain 专辑增益（dB，参考 -18 LUFS）。
+  double? replayGainAlbumGain;
+
+  /// ReplayGain 专辑峰值（线性）。
+  double? replayGainAlbumPeak;
+
   ImageProvider? _cover;
 
   /// 是否为远程音源
@@ -261,6 +273,10 @@ class Audio {
     this.source = AudioSourceType.local,
     this.sourceId,
     this.coverItemId,
+    this.replayGainTrackGain,
+    this.replayGainTrackPeak,
+    this.replayGainAlbumGain,
+    this.replayGainAlbumPeak,
   }) : splitedArtists = artist.split(
           RegExp(AppSettings.instance.artistSplitPattern),
         );
@@ -280,6 +296,10 @@ class Audio {
         source: AudioSourceType.fromName(map["source"]),
         sourceId: map["source_id"],
         coverItemId: map["cover_item_id"],
+        replayGainTrackGain: (map["replaygain_track_gain"] as num?)?.toDouble(),
+        replayGainTrackPeak: (map["replaygain_track_peak"] as num?)?.toDouble(),
+        replayGainAlbumGain: (map["replaygain_album_gain"] as num?)?.toDouble(),
+        replayGainAlbumPeak: (map["replaygain_album_peak"] as num?)?.toDouble(),
       );
 
   Map toMap() => {
@@ -297,6 +317,10 @@ class Audio {
         "source": source.name,
         "source_id": sourceId,
         "cover_item_id": coverItemId,
+        "replaygain_track_gain": replayGainTrackGain,
+        "replaygain_track_peak": replayGainTrackPeak,
+        "replaygain_album_gain": replayGainAlbumGain,
+        "replaygain_album_peak": replayGainAlbumPeak,
       };
 
   /// 读取音乐图片，自动适应缩放。

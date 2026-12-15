@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/library/jellyfin/jellyfin_source.dart';
+import 'package:coriander_player/play_service/loudness_service.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/src/bass/bass_player.dart';
 import 'package:coriander_player/src/rust/api/smtc_flutter.dart';
@@ -63,11 +64,95 @@ class PlaybackService extends ChangeNotifier {
     positionStream.listen((progress) {
       _smtc.updateTimeProperties(progress: (progress * 1000).floor());
     });
+
+    _loudness.onEntryUpdated = _onLoudnessUpdated;
   }
 
   final _player = BassPlayer();
   final _smtc = SmtcFlutter();
   final _pref = AppPreference.instance.playbackPref;
+  final _loudness = LoudnessService.instance;
+
+  /// 当前曲目实际应用的音量平衡增益（dB）；null 表示未应用（关闭/远程/分析中/无数据）。
+  final ValueNotifier<double?> balanceGainDb = ValueNotifier(null);
+
+  /// 当前曲目是否正在后台分析响度。
+  final ValueNotifier<bool> balanceAnalyzing = ValueNotifier(false);
+
+  bool get volumeBalanceEnabled => _pref.volumeBalance;
+
+  /// 开关音量平衡：立即对当前曲目生效，并在开启时后台分析曲库中尚未分析的曲目。
+  void setVolumeBalance(bool enabled) {
+    if (_pref.volumeBalance == enabled) return;
+    _pref.volumeBalance = enabled;
+    if (enabled) {
+      _applyVolumeBalance();
+      startBalanceScan();
+    } else {
+      balanceAnalyzing.value = false;
+      _setBalanceGain(null);
+    }
+  }
+
+  /// 后台顺序分析音乐库中尚未分析的本地曲目（仅在开启音量平衡时执行）。
+  void startBalanceScan() {
+    if (!_pref.volumeBalance) return;
+    _loudness.scanLibrary(
+      AudioLibrary.instance.audioCollection,
+      shouldContinue: () => _pref.volumeBalance,
+    );
+  }
+
+  void _onLoudnessUpdated(String path) {
+    if (nowPlaying?.path != path) return;
+    if (!_pref.volumeBalance) return;
+    balanceAnalyzing.value = false;
+    _applyVolumeBalance();
+  }
+
+  /// 计算并应用当前曲目的音量平衡增益；若尚无数据则请求后台分析（当前曲目优先）。
+  void _applyVolumeBalance() {
+    final audio = nowPlaying;
+    if (!_pref.volumeBalance || audio == null || audio.isRemote) {
+      balanceAnalyzing.value = false;
+      _setBalanceGain(null);
+      return;
+    }
+
+    final gainDb = _loudness.gainDbFor(audio);
+    if (gainDb != null) {
+      balanceAnalyzing.value = false;
+      _setBalanceGain(gainDb);
+      return;
+    }
+
+    _setBalanceGain(null);
+    if (!_loudness.needsAnalysis(audio)) return;
+
+    balanceAnalyzing.value = true;
+    _loudness.analyze(audio, priority: true).then((g) {
+      if (!_pref.volumeBalance) return;
+      if (nowPlaying?.path != audio.path) return;
+      balanceAnalyzing.value = false;
+      if (g != null) _setBalanceGain(g);
+    }).catchError((err) {
+      LOGGER.e("[volume balance] analyze error: $err");
+      if (nowPlaying?.path == audio.path) {
+        balanceAnalyzing.value = false;
+      }
+    });
+  }
+
+  void _setBalanceGain(double? gainDb) {
+    if (gainDb == null) {
+      _player.setBalanceGain(1.0);
+      balanceGainDb.value = null;
+      return;
+    }
+    _player.setBalanceGain(LoudnessService.linearFromDb(gainDb));
+    balanceGainDb.value = gainDb;
+    LOGGER.i("[volume balance] apply ${gainDb.toStringAsFixed(2)} dB");
+  }
 
   late final _wasapiExclusive = ValueNotifier(_player.wasapiExclusive);
   ValueNotifier<bool> get wasapiExclusive => _wasapiExclusive;
@@ -140,6 +225,8 @@ class PlaybackService extends ChangeNotifier {
       _playlistIndex = audioIndex;
       final audio = playlist[audioIndex];
       nowPlaying = audio;
+      balanceAnalyzing.value = false;
+      _setBalanceGain(null);
 
       // 先更新 now playing 与歌词，UI 立即响应，不等待音源加载。
       notifyListeners();
@@ -173,6 +260,7 @@ class PlaybackService extends ChangeNotifier {
   void _afterSourceLoaded(Audio audio, {double? resumePosition}) {
     try {
       setVolumeDsp(AppPreference.instance.playbackPref.volumeDsp);
+      _applyVolumeBalance();
 
       final restoring = resumePosition != null;
       if (restoring) {
@@ -302,6 +390,8 @@ class PlaybackService extends ChangeNotifier {
     _playlistBackup = restoredBackup;
     shuffle.value = restoredShuffle;
     nowPlaying = audio;
+    balanceAnalyzing.value = false;
+    _setBalanceGain(null);
 
     // 先更新 now playing 与歌词，UI 立即响应，不等待音源加载。
     notifyListeners();
@@ -329,6 +419,8 @@ class PlaybackService extends ChangeNotifier {
       nowPlaying = null;
       _pref.lastPlayedPath = null;
       _pref.lastPlayedPosition = 0.0;
+      balanceAnalyzing.value = false;
+      _setBalanceGain(null);
       notifyListeners();
     }
   }
@@ -517,6 +609,7 @@ class PlaybackService extends ChangeNotifier {
     if (_closed) return;
     _closed = true;
     saveLastPlayed();
+    _loudness.saveSync();
     _playerStateStreamSub.cancel();
     _smtcEventStreamSub.cancel();
     _player.free();
