@@ -1,3 +1,4 @@
+import 'package:coriander_player/background_provider.dart';
 import 'package:coriander_player/component/responsive_builder.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -104,25 +105,31 @@ class PageScaffold extends StatelessWidget {
         }
       }
 
-      return ColoredBox(
-        color: scheme.surface,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: 16.0,
-            vertical: 8.0,
+      return ListenableBuilder(
+        listenable: BackgroundProvider.instance,
+        builder: (context, _) => ColoredBox(
+          color: backgroundAwareColor(
+            scheme.surface,
+            alpha: kBgContentSurfaceAlpha,
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(16.0),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: rowChildren,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 16.0,
+              vertical: 8.0,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(16.0),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: rowChildren,
+                  ),
                 ),
-              ),
-              Expanded(child: body),
-            ],
+                Expanded(child: body),
+              ],
+            ),
           ),
         ),
       );

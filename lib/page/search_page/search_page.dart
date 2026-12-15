@@ -1,4 +1,5 @@
 import 'package:coriander_player/app_paths.dart' as app_paths;
+import 'package:coriander_player/background_provider.dart';
 import 'package:coriander_player/hotkeys_helper.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:flutter/material.dart';
@@ -52,51 +53,57 @@ class SearchPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
 
-    return ColoredBox(
-      color: scheme.surface,
-      child: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(
-              "搜索",
-              style: TextStyle(
-                color: scheme.onSurface,
-                fontSize: 22,
-                fontWeight: FontWeight.bold,
+    return ListenableBuilder(
+      listenable: BackgroundProvider.instance,
+      builder: (context, _) => ColoredBox(
+        color: backgroundAwareColor(
+          scheme.surface,
+          alpha: kBgContentSurfaceAlpha,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(16.0),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                "搜索",
+                style: TextStyle(
+                  color: scheme.onSurface,
+                  fontSize: 22,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
-            ),
-            const Padding(padding: EdgeInsets.only(bottom: 32.0)),
-            SizedBox(
-              width: 400,
-              child: Focus(
-                onFocusChange: HotkeysHelper.onFocusChanges,
-                child: Hero(
-                  tag: SEARCH_BAR_KEY,
-                  child: TextField(
-                    autofocus: true,
-                    decoration: const InputDecoration(
-                      suffixIcon: Padding(
-                        padding: EdgeInsets.only(right: 12.0),
-                        child: Icon(Symbols.search),
+              const Padding(padding: EdgeInsets.only(bottom: 32.0)),
+              SizedBox(
+                width: 400,
+                child: Focus(
+                  onFocusChange: HotkeysHelper.onFocusChanges,
+                  child: Hero(
+                    tag: SEARCH_BAR_KEY,
+                    child: TextField(
+                      autofocus: true,
+                      decoration: const InputDecoration(
+                        suffixIcon: Padding(
+                          padding: EdgeInsets.only(right: 12.0),
+                          child: Icon(Symbols.search),
+                        ),
+                        hintText: "搜索歌曲、艺术家、专辑",
+                        border: OutlineInputBorder(),
                       ),
-                      hintText: "搜索歌曲、艺术家、专辑",
-                      border: OutlineInputBorder(),
-                    ),
 
-                    /// when 'enter' is pressed
-                    onSubmitted: (String query) {
-                      context.push(
-                        app_paths.SEARCH_RESULT_PAGE,
-                        extra: UnionSearchResult.search(query),
-                      );
-                    },
+                      /// when 'enter' is pressed
+                      onSubmitted: (String query) {
+                        context.push(
+                          app_paths.SEARCH_RESULT_PAGE,
+                          extra: UnionSearchResult.search(query),
+                        );
+                      },
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

@@ -3,6 +3,7 @@
 import 'dart:ui';
 
 import 'package:coriander_player/app_preference.dart';
+import 'package:coriander_player/background_provider.dart';
 import 'package:coriander_player/component/title_bar.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:coriander_player/library/audio_library.dart';
@@ -81,56 +82,82 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
     final brightness = theme.brightness;
     final scheme = theme.colorScheme;
 
-    return Scaffold(
-      appBar: const PreferredSize(
-        preferredSize: Size.fromHeight(56.0),
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: 8.0),
-          child: Row(
-            children: [
-              NavBackBtn(),
-              Expanded(child: DragToMoveArea(child: SizedBox.expand())),
-              WindowControlls(),
-            ],
-          ),
-        ),
-      ),
-      backgroundColor: scheme.secondaryContainer,
-      body: Stack(
-        fit: StackFit.expand,
-        alignment: AlignmentDirectional.center,
-        children: [
-          if (nowPlayingCover != null) ...[
-            Image(
-              image: nowPlayingCover!,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+    return ListenableBuilder(
+      listenable: BackgroundProvider.instance,
+      builder: (context, _) {
+        final bgActive = BackgroundProvider.instance.isActive;
+        // 启用自定义背景时，与主页面保持一致：半透明 surface 底色 +
+        // 自定义背景图，文字/图标改用 onSurface。
+        final pageSurface = backgroundAwareColor(
+          scheme.surface,
+          alpha: kBgContentSurfaceAlpha,
+        );
+        final pageTheme = bgActive
+            ? theme.copyWith(
+                colorScheme: scheme.copyWith(
+                  secondaryContainer: pageSurface,
+                  onSecondaryContainer: scheme.onSurface,
+                ),
+              )
+            : theme;
+
+        return Theme(
+          data: pageTheme,
+          child: Scaffold(
+            appBar: const PreferredSize(
+              preferredSize: Size.fromHeight(56.0),
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: 8.0),
+                child: Row(
+                  children: [
+                    NavBackBtn(),
+                    Expanded(child: DragToMoveArea(child: SizedBox.expand())),
+                    WindowControlls(),
+                  ],
+                ),
+              ),
             ),
-            switch (brightness) {
-              Brightness.dark => const ColoredBox(color: Colors.black45),
-              Brightness.light => const ColoredBox(color: Colors.white54),
-            },
-            BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 250, sigmaY: 250),
-              child: const ColoredBox(color: Colors.transparent),
+            backgroundColor: bgActive ? pageSurface : scheme.secondaryContainer,
+            body: Stack(
+              fit: StackFit.expand,
+              alignment: AlignmentDirectional.center,
+              children: [
+                if (!bgActive && nowPlayingCover != null) ...[
+                  Image(
+                    image: nowPlayingCover!,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                  ),
+                  switch (brightness) {
+                    Brightness.dark =>
+                      const ColoredBox(color: Colors.black45),
+                    Brightness.light =>
+                      const ColoredBox(color: Colors.white54),
+                  },
+                  BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 250, sigmaY: 250),
+                    child: const ColoredBox(color: Colors.transparent),
+                  ),
+                ],
+                ChangeNotifierProvider.value(
+                  value: PlayService.instance.playbackService,
+                  builder: (context, _) {
+                    return ResponsiveBuilder2(builder: (context, screenType) {
+                      switch (screenType) {
+                        case ScreenType.small:
+                          return const _NowPlayingPage_Small();
+                        case ScreenType.medium:
+                        case ScreenType.large:
+                          return const _NowPlayingPage_Large();
+                      }
+                    });
+                  },
+                ),
+              ],
             ),
-          ],
-          ChangeNotifierProvider.value(
-            value: PlayService.instance.playbackService,
-            builder: (context, _) {
-              return ResponsiveBuilder2(builder: (context, screenType) {
-                switch (screenType) {
-                  case ScreenType.small:
-                    return const _NowPlayingPage_Small();
-                  case ScreenType.medium:
-                  case ScreenType.large:
-                    return const _NowPlayingPage_Large();
-                }
-              });
-            },
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }

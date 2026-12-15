@@ -1,5 +1,6 @@
 // ignore_for_file: camel_case_types
 
+import 'package:coriander_player/background_provider.dart';
 import 'package:coriander_player/component/mini_now_playing.dart';
 import 'package:coriander_player/component/responsive_builder.dart';
 import 'package:coriander_player/component/side_nav.dart';
@@ -35,14 +36,27 @@ class _AppShell_Small extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Scaffold(
-      backgroundColor: scheme.surfaceContainer,
-      appBar: const PreferredSize(
-        preferredSize: Size.fromHeight(48.0),
-        child: TitleBar(),
-      ),
-      drawer: const SideNav(),
-      body: Stack(children: [page, const MiniNowPlaying()]),
+    return ListenableBuilder(
+      listenable: BackgroundProvider.instance,
+      builder: (context, _) {
+        final bgActive = BackgroundProvider.instance.isActive;
+        final surfaceColor = backgroundAwareColor(
+          scheme.surface,
+          alpha: kBgContentSurfaceAlpha,
+        );
+        return Scaffold(
+          backgroundColor: bgActive ? Colors.transparent : scheme.surface,
+          appBar: PreferredSize(
+            preferredSize: const Size.fromHeight(48.0),
+            child: ColoredBox(
+              color: bgActive ? surfaceColor : Colors.transparent,
+              child: const TitleBar(),
+            ),
+          ),
+          drawer: const SideNav(),
+          body: Stack(children: [page, const MiniNowPlaying()]),
+        );
+      },
     );
   }
 }
@@ -55,28 +69,34 @@ class _AppShell_Large extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Scaffold(
-      backgroundColor: scheme.surfaceContainer,
-      appBar: const PreferredSize(
-        preferredSize: Size.fromHeight(48.0),
-        child: TitleBar(),
-      ),
-      body: Row(
-        children: [
-          const SideNav(),
-          Expanded(
-            child: Stack(children: [
-              ClipRRect(
-                borderRadius: const BorderRadius.only(
-                  topLeft: Radius.circular(8.0),
-                ),
-                child: page,
-              ),
-              const MiniNowPlaying()
-            ]),
+    return ListenableBuilder(
+      listenable: BackgroundProvider.instance,
+      builder: (context, _) {
+        final bgActive = BackgroundProvider.instance.isActive;
+        final surfaceColor = backgroundAwareColor(
+          scheme.surface,
+          alpha: kBgContentSurfaceAlpha,
+        );
+        return Scaffold(
+          backgroundColor: bgActive ? Colors.transparent : scheme.surface,
+          appBar: PreferredSize(
+            preferredSize: const Size.fromHeight(48.0),
+            child: ColoredBox(
+              color: bgActive ? surfaceColor : Colors.transparent,
+              child: const TitleBar(),
+            ),
           ),
-        ],
-      ),
+          body: Row(
+            children: [
+              const SideNav(),
+              Expanded(
+                child: Stack(
+                    children: [ClipRect(child: page), const MiniNowPlaying()]),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

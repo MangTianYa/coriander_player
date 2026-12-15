@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/app_settings.dart';
+import 'package:coriander_player/background_provider.dart';
 import 'package:coriander_player/entry.dart';
 import 'package:coriander_player/hotkeys_helper.dart';
 import 'package:coriander_player/library/jellyfin/jellyfin_source.dart';
@@ -66,6 +67,7 @@ Future<void> main() async {
   final supportPath = (await getAppDataDir()).path;
   if (File("$supportPath\\settings.json").existsSync()) {
     await AppSettings.readFromJson();
+    BackgroundProvider.instance.loadFromSettings();
     await loadPrefFont();
   }
   if (File("$supportPath\\app_preference.json").existsSync()) {

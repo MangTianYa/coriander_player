@@ -1,6 +1,7 @@
 // ignore_for_file: camel_case_types
 
 import 'package:coriander_player/app_preference.dart';
+import 'package:coriander_player/background_provider.dart';
 import 'package:coriander_player/component/responsive_builder.dart';
 import 'package:coriander_player/app_paths.dart' as app_paths;
 import 'package:flutter/material.dart';
@@ -50,35 +51,63 @@ class SideNav extends StatelessWidget {
 
     return ResponsiveBuilder(
       builder: (context, screenType) {
-        switch (screenType) {
-          case ScreenType.small:
-          case ScreenType.large:
-            return NavigationDrawer(
-              backgroundColor: scheme.surfaceContainer,
-              selectedIndex: selected,
-              onDestinationSelected: onDestinationSelected,
-              children: List.generate(
-                destinations.length,
-                (i) => NavigationDrawerDestination(
-                  icon: Icon(destinations[i].icon),
-                  label: Text(destinations[i].label),
-                ),
-              ),
+        return ListenableBuilder(
+          listenable: BackgroundProvider.instance,
+          builder: (context, _) {
+            // 与音乐列表等页面内容区使用相同的表面色与透明度，
+            // 并去掉导航栏自带的圆角，保持整体视觉风格一致。
+            final navColor = backgroundAwareColor(
+              scheme.surface,
+              alpha: kBgContentSurfaceAlpha,
             );
-          case ScreenType.medium:
-            return NavigationRail(
-              backgroundColor: scheme.surfaceContainer,
-              selectedIndex: selected,
-              onDestinationSelected: onDestinationSelected,
-              destinations: List.generate(
-                destinations.length,
-                (i) => NavigationRailDestination(
-                  icon: Icon(destinations[i].icon),
-                  label: Text(destinations[i].label),
-                ),
-              ),
+            final navTheme = Theme.of(context).copyWith(
+              drawerTheme: Theme.of(context).drawerTheme.copyWith(
+                    backgroundColor: navColor,
+                    surfaceTintColor: Colors.transparent,
+                    shadowColor: Colors.transparent,
+                    elevation: 0,
+                    shape: const RoundedRectangleBorder(),
+                  ),
             );
-        }
+            // 不再额外包裹同色 ColoredBox，避免与 Drawer/Rail 自身的
+            // backgroundColor 叠加导致侧栏颜色比内容区更深。
+            return Theme(
+              data: navTheme,
+              child: switch (screenType) {
+                ScreenType.small || ScreenType.large => NavigationDrawer(
+                    backgroundColor: navColor,
+                    surfaceTintColor: Colors.transparent,
+                    shadowColor: Colors.transparent,
+                    elevation: 0,
+                    // 选中项指示器同样取消圆角，与整体直角风格一致
+                    indicatorShape: const RoundedRectangleBorder(),
+                    selectedIndex: selected,
+                    onDestinationSelected: onDestinationSelected,
+                    children: List.generate(
+                      destinations.length,
+                      (i) => NavigationDrawerDestination(
+                        icon: Icon(destinations[i].icon),
+                        label: Text(destinations[i].label),
+                      ),
+                    ),
+                  ),
+                ScreenType.medium => NavigationRail(
+                    backgroundColor: navColor,
+                    indicatorShape: const RoundedRectangleBorder(),
+                    selectedIndex: selected,
+                    onDestinationSelected: onDestinationSelected,
+                    destinations: List.generate(
+                      destinations.length,
+                      (i) => NavigationRailDestination(
+                        icon: Icon(destinations[i].icon),
+                        label: Text(destinations[i].label),
+                      ),
+                    ),
+                  ),
+              },
+            );
+          },
+        );
       },
     );
   }

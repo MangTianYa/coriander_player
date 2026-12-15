@@ -1,3 +1,4 @@
+import 'package:coriander_player/background_provider.dart';
 import 'package:coriander_player/component/rectangle_progress_indicator.dart';
 import 'package:coriander_player/component/responsive_builder.dart';
 import 'package:coriander_player/play_service/play_service.dart';
@@ -34,12 +35,35 @@ class MiniNowPlaying extends StatelessWidget {
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(8),
-                child: LayoutBuilder(builder: (context, constraints) {
-                  return RectangleProgressIndicator(
-                    size: Size(constraints.maxWidth, constraints.maxHeight),
-                    child: const _NowPlayingForeground(),
-                  );
-                }),
+                child: ListenableBuilder(
+                  listenable: BackgroundProvider.instance,
+                  builder: (context, _) {
+                    final scheme = Theme.of(context).colorScheme;
+                    final bgActive = BackgroundProvider.instance.isActive;
+                    final effectiveScheme = bgActive
+                        ? scheme.copyWith(
+                            secondaryContainer: scheme.secondaryContainer
+                                .withValues(alpha: 0.88),
+                            surfaceContainer:
+                                scheme.surfaceContainer.withValues(alpha: 0.78),
+                          )
+                        : scheme;
+                    return Theme(
+                      data: Theme.of(context).copyWith(
+                        colorScheme: effectiveScheme,
+                      ),
+                      child: LayoutBuilder(builder: (context, constraints) {
+                        return RectangleProgressIndicator(
+                          size: Size(
+                            constraints.maxWidth,
+                            constraints.maxHeight,
+                          ),
+                          child: const _NowPlayingForeground(),
+                        );
+                      }),
+                    );
+                  },
+                ),
               ),
             ),
           ),

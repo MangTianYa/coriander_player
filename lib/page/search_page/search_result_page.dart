@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:coriander_player/app_paths.dart' as app_paths;
+import 'package:coriander_player/background_provider.dart';
 
 class SearchResultPage extends StatefulWidget {
   const SearchResultPage({super.key, required this.searchResult});
@@ -35,57 +36,63 @@ class _SearchResultPageState extends State<SearchResultPage> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return ColoredBox(
-      color: scheme.surface,
-      child: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: DefaultTabController(
-          length: 4,
-          child: Column(
-            children: [
-              Focus(
-                onFocusChange: HotkeysHelper.onFocusChanges,
-                child: Hero(
-                  tag: SEARCH_BAR_KEY,
-                  child: TextField(
-                    controller: searchBarController,
-                    decoration: const InputDecoration(
-                      suffixIcon: Padding(
-                        padding: EdgeInsets.only(right: 12.0),
-                        child: Icon(Symbols.search),
+    return ListenableBuilder(
+      listenable: BackgroundProvider.instance,
+      builder: (context, _) => ColoredBox(
+        color: backgroundAwareColor(
+          scheme.surface,
+          alpha: kBgContentSurfaceAlpha,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(16.0),
+          child: DefaultTabController(
+            length: 4,
+            child: Column(
+              children: [
+                Focus(
+                  onFocusChange: HotkeysHelper.onFocusChanges,
+                  child: Hero(
+                    tag: SEARCH_BAR_KEY,
+                    child: TextField(
+                      controller: searchBarController,
+                      decoration: const InputDecoration(
+                        suffixIcon: Padding(
+                          padding: EdgeInsets.only(right: 12.0),
+                          child: Icon(Symbols.search),
+                        ),
+                        hintText: "搜索歌曲、艺术家、专辑",
+                        border: OutlineInputBorder(),
                       ),
-                      hintText: "搜索歌曲、艺术家、专辑",
-                      border: OutlineInputBorder(),
-                    ),
 
-                    /// when 'enter' is pressed
-                    onSubmitted: (String query) {
-                      searchResult.value = UnionSearchResult.search(query);
-                    },
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8.0),
-              Material(
-                type: MaterialType.transparency,
-                child: TabBar(
-                  tabs: _SearchResultFilter.values
-                      .map((filter) => Tab(text: filter.name))
-                      .toList(),
-                ),
-              ),
-              Expanded(
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: ValueListenableBuilder(
-                    valueListenable: searchResult,
-                    builder: (context, value, _) => TabBarView(
-                      children: buildContent(value),
+                      /// when 'enter' is pressed
+                      onSubmitted: (String query) {
+                        searchResult.value = UnionSearchResult.search(query);
+                      },
                     ),
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 8.0),
+                Material(
+                  type: MaterialType.transparency,
+                  child: TabBar(
+                    tabs: _SearchResultFilter.values
+                        .map((filter) => Tab(text: filter.name))
+                        .toList(),
+                  ),
+                ),
+                Expanded(
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: ValueListenableBuilder(
+                      valueListenable: searchResult,
+                      builder: (context, value, _) => TabBarView(
+                        children: buildContent(value),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

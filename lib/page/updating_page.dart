@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/app_settings.dart';
+import 'package:coriander_player/background_provider.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/library/playlist.dart';
 import 'package:coriander_player/lyric/lyric_source.dart';
@@ -22,20 +23,26 @@ class UpdatingPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
 
-    return Scaffold(
-      backgroundColor: scheme.surface,
-      body: Center(
-        child: FutureBuilder(
-          future: getAppDataDir(),
-          builder: (context, snapshot) {
-            if (snapshot.data == null) {
-              return const Center(
-                child: Text("Fail to get app data dir."),
-              );
-            }
+    return ListenableBuilder(
+      listenable: BackgroundProvider.instance,
+      builder: (context, _) => Scaffold(
+        backgroundColor: backgroundAwareColor(
+          scheme.surface,
+          alpha: kBgContentSurfaceAlpha,
+        ),
+        body: Center(
+          child: FutureBuilder(
+            future: getAppDataDir(),
+            builder: (context, snapshot) {
+              if (snapshot.data == null) {
+                return const Center(
+                  child: Text("Fail to get app data dir."),
+                );
+              }
 
-            return UpdatingStateView(indexPath: snapshot.data!);
-          },
+              return UpdatingStateView(indexPath: snapshot.data!);
+            },
+          ),
         ),
       ),
     );

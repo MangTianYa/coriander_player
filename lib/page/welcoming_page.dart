@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:coriander_player/app_settings.dart';
+import 'package:coriander_player/background_provider.dart';
 import 'package:coriander_player/component/build_index_state_view.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/app_paths.dart' as app_paths;
@@ -16,33 +17,39 @@ class WelcomingPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
 
-    return Scaffold(
-      backgroundColor: scheme.surface,
-      appBar: const PreferredSize(
-        preferredSize: Size.fromHeight(48.0),
-        child: _TitleBar(),
-      ),
-      body: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 48.0),
-        child: Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(
-                "你的音乐放在哪些文件夹呢？",
-                style: TextStyle(
-                  color: scheme.onSurface,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 22,
+    return ListenableBuilder(
+      listenable: BackgroundProvider.instance,
+      builder: (context, _) => Scaffold(
+        backgroundColor: backgroundAwareColor(
+          scheme.surface,
+          alpha: kBgContentSurfaceAlpha,
+        ),
+        appBar: const PreferredSize(
+          preferredSize: Size.fromHeight(48.0),
+          child: _TitleBar(),
+        ),
+        body: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 48.0),
+          child: Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  "你的音乐放在哪些文件夹呢？",
+                  style: TextStyle(
+                    color: scheme.onSurface,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 22,
+                  ),
                 ),
-              ),
-              Text(
-                "软件会扫描这些文件夹（包括所有子文件夹）下的音乐并建立索引。",
-                style: TextStyle(color: scheme.onSurface),
-              ),
-              const SizedBox(height: 16),
-              const FolderSelectorView(),
-            ],
+                Text(
+                  "软件会扫描这些文件夹（包括所有子文件夹）下的音乐并建立索引。",
+                  style: TextStyle(color: scheme.onSurface),
+                ),
+                const SizedBox(height: 16),
+                const FolderSelectorView(),
+              ],
+            ),
           ),
         ),
       ),

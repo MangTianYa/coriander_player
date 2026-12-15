@@ -74,6 +74,18 @@ class AppSettings {
   String? fontFamily;
   String? fontPath;
 
+  /// 自定义背景图片开关。
+  bool customBackgroundEnabled = false;
+
+  /// 自定义背景图片路径（用户选择的图片文件路径）。
+  String? customBackgroundPath;
+
+  /// 自定义背景图片不透明度（0.05 ~ 1.0）。
+  double customBackgroundOpacity = 0.85;
+
+  /// 自定义背景图片模糊程度（0 ~ 40）。
+  double customBackgroundBlur = 0.0;
+
   late String artistSplitPattern = artistSeparator.join("|");
 
   static final AppSettings _instance = AppSettings._();
@@ -208,6 +220,23 @@ class AppSettings {
         _instance.fontFamily = ff;
         _instance.fontPath = fp;
       }
+
+      final cbe = settingsMap["CustomBackgroundEnabled"];
+      if (cbe is bool) {
+        _instance.customBackgroundEnabled = cbe;
+      }
+      final cbp = settingsMap["CustomBackgroundPath"];
+      if (cbp is String) {
+        _instance.customBackgroundPath = cbp;
+      }
+      final cbo = settingsMap["CustomBackgroundOpacity"];
+      if (cbo is num) {
+        _instance.customBackgroundOpacity = cbo.toDouble();
+      }
+      final cbb = settingsMap["CustomBackgroundBlur"];
+      if (cbb is num) {
+        _instance.customBackgroundBlur = cbb.toDouble();
+      }
     } catch (err, trace) {
       LOGGER.e(err, stackTrace: trace);
     }
@@ -229,6 +258,10 @@ class AppSettings {
         "IsWindowMaximized": isMaximized,
         "FontFamily": fontFamily,
         "FontPath": fontPath,
+        "CustomBackgroundEnabled": customBackgroundEnabled,
+        "CustomBackgroundPath": customBackgroundPath,
+        "CustomBackgroundOpacity": customBackgroundOpacity,
+        "CustomBackgroundBlur": customBackgroundBlur,
       };
 
       // 只有在窗口不是最大化且不是全屏时才保存窗口尺寸

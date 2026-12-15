@@ -1,3 +1,5 @@
+import 'package:coriander_player/background_provider.dart';
+import 'package:coriander_player/component/custom_background.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/component/app_shell.dart';
 import 'package:coriander_player/page/album_detail_page.dart';
@@ -28,7 +30,7 @@ import 'package:provider/provider.dart';
 import 'package:coriander_player/app_paths.dart' as app_paths;
 
 class SlideTransitionPage<T> extends CustomTransitionPage<T> {
-  const SlideTransitionPage({
+  SlideTransitionPage({
     required super.child,
     super.name,
     super.arguments,
@@ -36,8 +38,14 @@ class SlideTransitionPage<T> extends CustomTransitionPage<T> {
     super.key,
   }) : super(
           transitionsBuilder: _transitionsBuilder,
-          transitionDuration: const Duration(milliseconds: 150),
-          reverseTransitionDuration: const Duration(milliseconds: 150),
+          // 自定义背景启用时页面底色半透明，保留滑动转场会在切换过程中
+          // 透出旧页面导致画面变暗/闪烁，因此改为即时切换。
+          transitionDuration: BackgroundProvider.instance.isActive
+              ? Duration.zero
+              : const Duration(milliseconds: 150),
+          reverseTransitionDuration: BackgroundProvider.instance.isActive
+              ? Duration.zero
+              : const Duration(milliseconds: 150),
         );
 
   static Widget _transitionsBuilder(
@@ -113,6 +121,33 @@ class Entry extends StatelessWidget {
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: supportedLocales,
           routerConfig: config,
+          builder: (context, child) {
+            final scheme = Theme.of(context).colorScheme;
+            return ListenableBuilder(
+              listenable: BackgroundProvider.instance,
+              builder: (context, _) {
+                final bg = BackgroundProvider.instance;
+                final image = bg.image;
+                if (!bg.isActive || image == null) {
+                  return child ?? const SizedBox.shrink();
+                }
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ColoredBox(color: scheme.surface),
+                    Opacity(
+                      opacity: bg.opacity,
+                      child: CustomBackgroundImage(
+                        image: image,
+                        blur: bg.blur,
+                      ),
+                    ),
+                    if (child != null) child,
+                  ],
+                );
+              },
+            );
+          },
         );
       },
     );
@@ -134,7 +169,7 @@ class Entry extends StatelessWidget {
                 return SlideTransitionPage(
                     child: AudiosPage(locateTo: state.extra as Audio));
               }
-              return const SlideTransitionPage(child: AudiosPage());
+              return SlideTransitionPage(child: const AudiosPage());
             },
             routes: [
               GoRoute(
@@ -149,8 +184,8 @@ class Entry extends StatelessWidget {
           /// artists page
           GoRoute(
             path: app_paths.ARTISTS_PAGE,
-            pageBuilder: (context, state) => const SlideTransitionPage(
-              child: ArtistsPage(),
+            pageBuilder: (context, state) => SlideTransitionPage(
+              child: const ArtistsPage(),
             ),
             routes: [
               GoRoute(
@@ -165,8 +200,8 @@ class Entry extends StatelessWidget {
           /// albums page
           GoRoute(
             path: app_paths.ALBUMS_PAGE,
-            pageBuilder: (context, state) => const SlideTransitionPage(
-              child: AlbumsPage(),
+            pageBuilder: (context, state) => SlideTransitionPage(
+              child: const AlbumsPage(),
             ),
             routes: [
               GoRoute(
@@ -181,8 +216,8 @@ class Entry extends StatelessWidget {
           /// folders page
           GoRoute(
             path: app_paths.FOLDERS_PAGE,
-            pageBuilder: (context, state) => const SlideTransitionPage(
-              child: FoldersPage(),
+            pageBuilder: (context, state) => SlideTransitionPage(
+              child: const FoldersPage(),
             ),
             routes: [
               /// folder detail page
@@ -201,8 +236,8 @@ class Entry extends StatelessWidget {
           /// playlists page
           GoRoute(
             path: app_paths.PLAYLISTS_PAGE,
-            pageBuilder: (context, state) => const SlideTransitionPage(
-              child: PlaylistsPage(),
+            pageBuilder: (context, state) => SlideTransitionPage(
+              child: const PlaylistsPage(),
             ),
             routes: [
               GoRoute(
@@ -220,16 +255,16 @@ class Entry extends StatelessWidget {
           /// jellyfin page
           GoRoute(
             path: app_paths.JELLYFIN_PAGE,
-            pageBuilder: (context, state) => const SlideTransitionPage(
-              child: JellyfinPage(),
+            pageBuilder: (context, state) => SlideTransitionPage(
+              child: const JellyfinPage(),
             ),
           ),
 
           /// search page
           GoRoute(
             path: app_paths.SEARCH_PAGE,
-            pageBuilder: (context, state) => const SlideTransitionPage(
-              child: SearchPage(),
+            pageBuilder: (context, state) => SlideTransitionPage(
+              child: const SearchPage(),
             ),
             routes: [
               GoRoute(
@@ -247,14 +282,14 @@ class Entry extends StatelessWidget {
           /// settings page
           GoRoute(
               path: app_paths.SETTINGS_PAGE,
-              pageBuilder: (context, state) => const SlideTransitionPage(
-                    child: SettingsPage(),
+              pageBuilder: (context, state) => SlideTransitionPage(
+                    child: const SettingsPage(),
                   ),
               routes: [
                 GoRoute(
                   path: "issue",
-                  pageBuilder: (context, state) => const SlideTransitionPage(
-                    child: SettingsIssuePage(),
+                  pageBuilder: (context, state) => SlideTransitionPage(
+                    child: const SettingsIssuePage(),
                   ),
                 )
               ]),
@@ -286,16 +321,16 @@ class Entry extends StatelessWidget {
       /// welcoming page
       GoRoute(
         path: app_paths.WELCOMING_PAGE,
-        pageBuilder: (context, state) => const SlideTransitionPage(
-          child: WelcomingPage(),
+        pageBuilder: (context, state) => SlideTransitionPage(
+          child: const WelcomingPage(),
         ),
       ),
 
       /// updating dialog
       GoRoute(
         path: app_paths.UPDATING_DIALOG,
-        pageBuilder: (context, state) => const SlideTransitionPage(
-          child: UpdatingPage(),
+        pageBuilder: (context, state) => SlideTransitionPage(
+          child: const UpdatingPage(),
         ),
       ),
     ],
