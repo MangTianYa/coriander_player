@@ -18,6 +18,8 @@ name: Release
 #   - lib/page/settings_page/cpfeedback_key.dart 被 .gitignore 排除，
 #     构建前需生成空 token 桩。
 #   - BASS 运行库需从 un4seen 下载，取各压缩包 x64 目录下的 DLL。
+#   - rsgain（自动写入 ReplayGain 标签）随仓库 rsgain/ 目录分发，
+#     构建后需复制到 Release\rsgain\，供安装程序与便携版打包。
 #   - installer/coriander_player.iss 使用 ChineseSimplified.isl，
 #     该语言文件不在 Inno Setup 默认安装内，需单独下载。
 
@@ -194,6 +196,21 @@ jobs:
           if ($dlls.Count -eq 0) { throw "未收集到任何 BASS DLL" }
           Write-Host "BASS DLLs ($($dlls.Count)):"
           $dlls | Select-Object Name | Format-Table -AutoSize
+
+      - name: Stage bundled rsgain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $src = "rsgain"
+          $rsgainExe = Join-Path $src "rsgain.exe"
+          if (-not (Test-Path $rsgainExe)) { throw "仓库缺少内置 rsgain：$rsgainExe" }
+          $dst = Join-Path $env:RELEASE_DIR "rsgain"
+          New-Item -ItemType Directory -Force -Path $dst | Out-Null
+          Copy-Item -Path (Join-Path $src "*") -Destination $dst -Recurse -Force
+          $staged = Get-ChildItem $dst -Recurse -File
+          if (-not (Test-Path (Join-Path $dst "rsgain.exe"))) { throw "rsgain 复制失败" }
+          Write-Host "Staged rsgain files ($($staged.Count)):"
+          $staged | Select-Object FullName | Format-Table -AutoSize
 
       # ---------- 打包 ----------
       - name: Ensure Inno Setup + Chinese language file

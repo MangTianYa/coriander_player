@@ -6,6 +6,7 @@ import 'package:coriander_player/app_settings.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/library/playlist.dart';
 import 'package:coriander_player/lyric/lyric_source.dart';
+import 'package:coriander_player/play_service/auto_tag_service.dart';
 import 'package:coriander_player/play_service/loudness_service.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/src/rust/api/tag_reader.dart';
@@ -63,8 +64,10 @@ class _UpdatingStateViewState extends State<UpdatingStateView> {
     ]);
     // 恢复上一次关闭应用时正在播放的乐曲与进度（保持暂停，等待用户继续播放）
     PlayService.instance.playbackService.restoreLastPlayed();
-    // 若开启了音量平衡，后台分析尚未分析的本地曲目
-    PlayService.instance.playbackService.startBalanceScan();
+    // 先为缺少 ReplayGain 标签的本地曲目自动写入标签，完成后再启动响度分析
+    AutoTagService.instance.start().whenComplete(() {
+      PlayService.instance.playbackService.startBalanceScan();
+    });
     _subscription?.cancel();
     final ctx = context;
     if (ctx.mounted) {

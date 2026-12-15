@@ -21,6 +21,8 @@ class SettingsPage extends StatelessWidget {
           SizedBox(height: 16.0),
           VolumeBalanceControl(),
           SizedBox(height: 16.0),
+          ReplayGainTagControl(),
+          SizedBox(height: 16.0),
           DefaultLyricSourceControl(),
           SizedBox(height: 16.0),
           DynamicThemeSwitch(),

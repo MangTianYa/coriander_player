@@ -5,6 +5,7 @@ import 'package:coriander_player/component/settings_tile.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/library/playlist.dart';
 import 'package:coriander_player/lyric/lyric_source.dart';
+import 'package:coriander_player/play_service/auto_tag_service.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:filepicker_windows/filepicker_windows.dart';
 import 'package:flutter/material.dart';
@@ -34,6 +35,40 @@ class _VolumeBalanceControlState extends State<VolumeBalanceControl> {
           await AppPreference.instance.save();
         },
       ),
+    );
+  }
+}
+
+class ReplayGainTagControl extends StatefulWidget {
+  const ReplayGainTagControl({super.key});
+
+  @override
+  State<ReplayGainTagControl> createState() => _ReplayGainTagControlState();
+}
+
+class _ReplayGainTagControlState extends State<ReplayGainTagControl> {
+  @override
+  Widget build(BuildContext context) {
+    final pref = AppPreference.instance.playbackPref;
+    return ValueListenableBuilder<String?>(
+      valueListenable: AutoTagService.instance.status,
+      builder: (context, status, _) {
+        return SettingsTile(
+          description: "自动写入响度标签",
+          subtitle:
+              status ?? "检测到缺少 ReplayGain 标签的本地歌曲时，使用内置 rsgain 自动写入（仅本地文件）",
+          action: Switch(
+            value: pref.autoTagReplayGain,
+            onChanged: (value) async {
+              setState(() {
+                pref.autoTagReplayGain = value;
+              });
+              await AppPreference.instance.save();
+              if (value) AutoTagService.instance.start();
+            },
+          ),
+        );
+      },
     );
   }
 }
@@ -188,6 +223,7 @@ class _AudioLibraryEditorDialogState extends State<AudioLibraryEditorDialog> {
                                     readPlaylists(),
                                     readLyricSources(),
                                   ]);
+                                  AutoTagService.instance.start();
                                   if (context.mounted) {
                                     Navigator.pop(context);
                                   }

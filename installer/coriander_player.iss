@@ -55,6 +55,8 @@ Source: "{#BuildDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BuildDir}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BuildDir}\data\*"; DestDir: "{app}\data"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#BuildDir}\BASS\*"; DestDir: "{app}\BASS"; Flags: ignoreversion recursesubdirs createallsubdirs
+; 内置 rsgain（自动写入 ReplayGain 响度标签）
+Source: "{#BuildDir}\rsgain\*"; DestDir: "{app}\rsgain"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

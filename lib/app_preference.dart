@@ -66,6 +66,9 @@ class PlaybackPreference {
   /// 是否启用音量平衡（响度归一化）。
   bool volumeBalance;
 
+  /// 是否自动为缺少 ReplayGain 标签的本地歌曲写入响度标签（内置 rsgain）。
+  bool autoTagReplayGain;
+
   /// 上一次关闭应用时正在播放的乐曲的 [Audio.path]（全局唯一标识）；为空表示没有记录。
   String? lastPlayedPath;
 
@@ -85,6 +88,7 @@ class PlaybackPreference {
     this.playMode,
     this.volumeDsp, {
     this.volumeBalance = false,
+    this.autoTagReplayGain = true,
     this.lastPlayedPath,
     this.lastPlayedPosition = 0.0,
     this.lastPlayedPlaylistPaths = const [],
@@ -96,6 +100,7 @@ class PlaybackPreference {
         "playMode": playMode.name,
         "volumeDsp": volumeDsp,
         "volumeBalance": volumeBalance,
+        "autoTagReplayGain": autoTagReplayGain,
         "lastPlayedPath": lastPlayedPath,
         "lastPlayedPosition": lastPlayedPosition,
         "lastPlayedPlaylistPaths": lastPlayedPlaylistPaths,
@@ -107,6 +112,7 @@ class PlaybackPreference {
         PlayMode.fromString(map["playMode"]) ?? PlayMode.forward,
         (map["volumeDsp"] as num?)?.toDouble() ?? 1.0,
         volumeBalance: map["volumeBalance"] as bool? ?? false,
+        autoTagReplayGain: map["autoTagReplayGain"] as bool? ?? true,
         lastPlayedPath: map["lastPlayedPath"] as String?,
         lastPlayedPosition:
             (map["lastPlayedPosition"] as num?)?.toDouble() ?? 0.0,
