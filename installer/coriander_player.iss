@@ -65,3 +65,5 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+; 静默覆盖安装（应用内更新）完成后自动重新启动应用
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait skipifnotsilent
