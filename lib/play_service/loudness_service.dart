@@ -111,6 +111,26 @@ class LoudnessService {
   static double linearFromDb(double db) =>
       math.pow(10, db / 20).toDouble();
 
+  /// 该曲目是否带有任意 ReplayGain / R128 响度标签信息。
+  static bool hasReplayGainTag(Audio audio) =>
+      audio.replayGainTrackGain != null ||
+      audio.replayGainTrackPeak != null ||
+      audio.replayGainAlbumGain != null ||
+      audio.replayGainAlbumPeak != null;
+
+  /// 格式化增益标签值（dB），例如 "-9.91 dB"、"+1.20 dB"。
+  static String formatGainDb(double? gainDb) {
+    if (gainDb == null) return "无";
+    final sign = gainDb > 0 ? "+" : "";
+    return "$sign${gainDb.toStringAsFixed(2)} dB";
+  }
+
+  /// 格式化峰值标签值（线性，1.0 对应 0 dBFS）。
+  static String formatPeak(double? peak) {
+    if (peak == null) return "无";
+    return peak.toStringAsFixed(4);
+  }
+
   Future<String?> _ensureCachePath() async {
     if (_cachePath != null) return _cachePath;
     try {

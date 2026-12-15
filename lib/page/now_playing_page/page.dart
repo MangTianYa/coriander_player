@@ -11,6 +11,7 @@ import 'package:coriander_player/page/now_playing_page/component/current_playlis
 import 'package:coriander_player/page/now_playing_page/component/filled_icon_button_style.dart';
 import 'package:coriander_player/page/now_playing_page/component/vertical_lyric_view.dart';
 import 'package:coriander_player/app_paths.dart' as app_paths;
+import 'package:coriander_player/play_service/loudness_service.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/play_service/playback_service.dart';
 import 'package:coriander_player/src/bass/bass_player.dart';
@@ -711,6 +712,11 @@ class __NowPlayingInfoState extends State<_NowPlayingInfo> {
                 ),
               ),
             ],
+            if (nowPlaying != null &&
+                LoudnessService.hasReplayGainTag(nowPlaying)) ...[
+              const SizedBox(height: 4),
+              _NowPlayingReplayGainInfo(audio: nowPlaying),
+            ],
             const SizedBox(height: 16),
             Expanded(
               child: Center(
@@ -751,5 +757,39 @@ class __NowPlayingInfoState extends State<_NowPlayingInfo> {
   void dispose() {
     playbackService.removeListener(updateCover);
     super.dispose();
+  }
+}
+
+/// 正在播放页显示读取到的 ReplayGain 响度标签信息。
+class _NowPlayingReplayGainInfo extends StatelessWidget {
+  const _NowPlayingReplayGainInfo({required this.audio});
+
+  final Audio audio;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final parts = <String>[];
+    if (audio.replayGainTrackGain != null || audio.replayGainTrackPeak != null) {
+      parts.add(
+        "曲目 ${LoudnessService.formatGainDb(audio.replayGainTrackGain)}"
+        " / 峰值 ${LoudnessService.formatPeak(audio.replayGainTrackPeak)}",
+      );
+    }
+    if (audio.replayGainAlbumGain != null || audio.replayGainAlbumPeak != null) {
+      parts.add(
+        "专辑 ${LoudnessService.formatGainDb(audio.replayGainAlbumGain)}"
+        " / 峰值 ${LoudnessService.formatPeak(audio.replayGainAlbumPeak)}",
+      );
+    }
+    return Text(
+      "响度标签：${parts.join(" · ")}",
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: scheme.onSecondaryContainer.withValues(alpha: 0.75),
+        fontSize: 12,
+      ),
+    );
   }
 }

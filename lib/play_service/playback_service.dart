@@ -106,6 +106,7 @@ class PlaybackService extends ChangeNotifier {
   /// 曲目标签/响度数据更新后重新应用当前曲目的音量平衡增益。
   void refreshVolumeBalance() {
     _applyVolumeBalance();
+    notifyListeners();
   }
 
   void _onLoudnessUpdated(String path) {

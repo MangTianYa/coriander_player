@@ -3,6 +3,7 @@ import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/library/jellyfin/jellyfin_source.dart';
 import 'package:coriander_player/component/album_tile.dart';
 import 'package:coriander_player/component/artist_tile.dart';
+import 'package:coriander_player/play_service/loudness_service.dart';
 import 'package:coriander_player/src/rust/api/utils.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -130,6 +131,11 @@ class AudioDetailPage extends StatelessWidget {
               detail:
                   Text(audio.sampleRate == null ? "未知" : "${audio.sampleRate} hz"),
             ),
+            if (LoudnessService.hasReplayGainTag(audio))
+              _AudioDetailTile(
+                title: "响度标签（ReplayGain）",
+                detail: _ReplayGainDetail(audio: audio),
+              ),
 
             /// path / 来源
             if (isJellyfin) ...[
@@ -185,6 +191,57 @@ class AudioDetailPage extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _ReplayGainDetail extends StatelessWidget {
+  const _ReplayGainDetail({required this.audio});
+
+  final Audio audio;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final styleContent = TextStyle(fontSize: 16, color: scheme.onSurface);
+    final labelStyle = styleContent.copyWith(color: scheme.onSurfaceVariant);
+
+    final rows = <(String, String)>[
+      ("曲目增益", LoudnessService.formatGainDb(audio.replayGainTrackGain)),
+      ("曲目峰值", LoudnessService.formatPeak(audio.replayGainTrackPeak)),
+      ("专辑增益", LoudnessService.formatGainDb(audio.replayGainAlbumGain)),
+      ("专辑峰值", LoudnessService.formatPeak(audio.replayGainAlbumPeak)),
+    ];
+    final gain = LoudnessService.instance.gainDbFor(audio);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final row in rows)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2.0),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(width: 88.0, child: Text(row.$1, style: labelStyle)),
+                Expanded(child: Text(row.$2, style: styleContent)),
+              ],
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.only(top: 6.0),
+          child: Text(
+            gain == null
+                ? "音量平衡增益：无（缺少增益标签）"
+                : "音量平衡增益：${LoudnessService.formatGainDb(gain)}"
+                    "（换算到 -14 LUFS，已做 -1 dBFS 峰值限制）",
+            style: styleContent.copyWith(
+              fontSize: 14.0,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
