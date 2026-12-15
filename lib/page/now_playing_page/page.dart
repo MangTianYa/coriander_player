@@ -158,6 +158,83 @@ class _ExclusiveModeSwitch extends StatelessWidget {
   }
 }
 
+/// 开关音量平衡（响度归一化）。
+class _VolumeBalanceSwitch extends StatelessWidget {
+  const _VolumeBalanceSwitch();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final playbackService = PlayService.instance.playbackService;
+
+    return ListenableBuilder(
+      listenable: playbackService,
+      builder: (context, _) {
+        final enabled = playbackService.volumeBalanceEnabled;
+        return IconButton(
+          tooltip: "音量平衡；现在：${enabled ? "启用" : "禁用"}",
+          onPressed: () async {
+            playbackService.setVolumeBalance(!enabled);
+            await AppPreference.instance.save();
+          },
+          icon: Icon(
+            Symbols.graphic_eq,
+            fill: enabled ? 1 : 0,
+          ),
+          color: enabled ? scheme.primary : scheme.onSecondaryContainer,
+        );
+      },
+    );
+  }
+}
+
+/// 正在播放页显示的当前音量平衡增益/状态。
+class _NowPlayingBalanceStatus extends StatelessWidget {
+  const _NowPlayingBalanceStatus();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final playbackService = PlayService.instance.playbackService;
+
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        playbackService,
+        playbackService.balanceGainDb,
+        playbackService.balanceAnalyzing,
+      ]),
+      builder: (context, _) {
+        if (!playbackService.volumeBalanceEnabled) {
+          return const SizedBox.shrink();
+        }
+        final gainDb = playbackService.balanceGainDb.value;
+        final analyzing = playbackService.balanceAnalyzing.value;
+        final String status;
+        if (analyzing) {
+          status = "音量平衡：分析中…";
+        } else if (gainDb != null) {
+          final sign = gainDb >= 0 ? "+" : "";
+          status = "音量平衡：$sign${gainDb.toStringAsFixed(1)} dB";
+        } else if (playbackService.nowPlaying?.isRemote == true) {
+          status = "音量平衡：仅支持本地音乐";
+        } else {
+          status = "音量平衡：暂无数据";
+        }
+        return Padding(
+          padding: const EdgeInsets.only(right: 8.0),
+          child: Text(
+            status,
+            style: TextStyle(
+              fontSize: 12.0,
+              color: scheme.onSecondaryContainer.withValues(alpha: 0.75),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _NowPlayingMoreAction extends StatelessWidget {
   const _NowPlayingMoreAction();
 
@@ -295,77 +372,36 @@ class _NowPlayingVolDspSliderState extends State<_NowPlayingVolDspSlider> {
       menuChildren: [
         SizedBox(
           width: 240.0,
-          child: ListenableBuilder(
-            listenable: Listenable.merge([
-              playbackService.balanceGainDb,
-              playbackService.balanceAnalyzing,
-            ]),
-            builder: (context, _) {
-              final gainDb = playbackService.balanceGainDb.value;
-              final analyzing = playbackService.balanceAnalyzing.value;
-              String? balanceStatus;
-              if (playbackService.volumeBalanceEnabled) {
-                if (analyzing) {
-                  balanceStatus = "音量平衡：分析中…";
-                } else if (gainDb != null) {
-                  final sign = gainDb >= 0 ? "+" : "";
-                  balanceStatus =
-                      "音量平衡：$sign${gainDb.toStringAsFixed(1)} dB";
-                } else if (playbackService.nowPlaying?.isRemote == true) {
-                  balanceStatus = "音量平衡：仅支持本地音乐";
-                } else {
-                  balanceStatus = "音量平衡：暂无数据";
-                }
-              }
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SliderTheme(
-                    data: const SliderThemeData(
-                      showValueIndicator: ShowValueIndicator.always,
-                    ),
-                    child: ValueListenableBuilder(
-                      valueListenable: dragVolDsp,
-                      builder: (context, dragVolDspValue, _) => Slider(
-                        thumbColor: scheme.primary,
-                        activeColor: scheme.primary,
-                        inactiveColor: scheme.outline,
-                        min: 0.0,
-                        max: 1.0,
-                        value:
-                            isDragging ? dragVolDspValue : playbackService.volumeDsp,
-                        label: "${(dragVolDspValue * 100).toInt()}",
-                        onChangeStart: (value) {
-                          isDragging = true;
-                          dragVolDsp.value = value;
-                          playbackService.setVolumeDsp(value);
-                        },
-                        onChanged: (value) {
-                          dragVolDsp.value = value;
-                          playbackService.setVolumeDsp(value);
-                        },
-                        onChangeEnd: (value) {
-                          isDragging = false;
-                          dragVolDsp.value = value;
-                          playbackService.setVolumeDsp(value);
-                        },
-                      ),
-                    ),
-                  ),
-                  if (balanceStatus != null)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16.0, 0, 16.0, 12.0),
-                      child: Text(
-                        balanceStatus,
-                        style: TextStyle(
-                          fontSize: 12.0,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                ],
-              );
-            },
+          child: SliderTheme(
+            data: const SliderThemeData(
+              showValueIndicator: ShowValueIndicator.always,
+            ),
+            child: ValueListenableBuilder(
+              valueListenable: dragVolDsp,
+              builder: (context, dragVolDspValue, _) => Slider(
+                thumbColor: scheme.primary,
+                activeColor: scheme.primary,
+                inactiveColor: scheme.outline,
+                min: 0.0,
+                max: 1.0,
+                value: isDragging ? dragVolDspValue : playbackService.volumeDsp,
+                label: "${(dragVolDspValue * 100).toInt()}",
+                onChangeStart: (value) {
+                  isDragging = true;
+                  dragVolDsp.value = value;
+                  playbackService.setVolumeDsp(value);
+                },
+                onChanged: (value) {
+                  dragVolDsp.value = value;
+                  playbackService.setVolumeDsp(value);
+                },
+                onChangeEnd: (value) {
+                  isDragging = false;
+                  dragVolDsp.value = value;
+                  playbackService.setVolumeDsp(value);
+                },
+              ),
+            ),
           ),
         ),
       ],

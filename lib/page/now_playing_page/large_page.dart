@@ -52,6 +52,8 @@ class _NowPlayingPage_Large extends StatelessWidget {
                       _NowPlayingVolDspSlider(),
                       spacer,
                       _ExclusiveModeSwitch(),
+                      spacer,
+                      _VolumeBalanceSwitch(),
                     ],
                   ),
                 ),
@@ -61,6 +63,7 @@ class _NowPlayingPage_Large extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      _NowPlayingBalanceStatus(),
                       _NowPlayingLargeViewSwitch(),
                       spacer,
                       _DesktopLyricSwitch(),

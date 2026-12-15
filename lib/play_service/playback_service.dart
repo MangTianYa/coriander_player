@@ -92,6 +92,7 @@ class PlaybackService extends ChangeNotifier {
       balanceAnalyzing.value = false;
       _setBalanceGain(null);
     }
+    notifyListeners();
   }
 
   /// 后台顺序分析音乐库中尚未分析的本地曲目（仅在开启音量平衡时执行）。
