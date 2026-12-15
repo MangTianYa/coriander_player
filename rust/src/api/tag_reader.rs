@@ -753,10 +753,11 @@ fn _update_index_below_1_1_0(
 /// 如果 index version >= [LOWEST_VERSION] 则进行更新。
 ///
 /// 如果文件夹不存在，删除记录。  
-/// 如果文件夹被修改（再次读取到的 modified > 记录的 modified），就更新它。没有则跳过它
-/// 1. 遍历该文件夹索引，判断文件是否存在，不存在则删除记录
-/// 2. 遍历该文件夹索引，如果文件被修改（再次读取到的 modified > 记录的 modified），重新读取标签；没有则跳过它
-/// 3. 遍历该文件夹，添加新增（读取到的 created > 记录的 latest）的音乐文件
+/// 遍历文件夹索引：
+/// 1. 判断文件是否存在，不存在则删除记录
+/// 2. 如果文件被修改（再次读取到的 modified > 记录的 modified），重新读取标签；没有则跳过它
+///    （原地重写标签不会改变目录 mtime，因此每个文件夹都会逐个检查文件 mtime）
+/// 3. 如果文件夹被修改（再次读取到的 modified > 记录的 modified），更新文件夹记录并扫描新增（读取到的 created > 记录的 latest）的音乐文件
 pub fn update_index(index_path: String, sink: StreamSink<IndexActionState>) -> anyhow::Result<()> {
     let mut index_path = PathBuf::from(index_path);
     index_path.push("index.json");
@@ -813,18 +814,16 @@ pub fn update_index(index_path: String, sink: StreamSink<IndexActionState>) -> a
             Err(_) => continue,
         };
 
-        // 跳过没有被修改的文件夹
-        if new_folder_modified <= old_folder_modified {
-            updated += 1;
-            continue;
+        // 文件夹自身被修改（有文件增删、重命名）时更新记录并扫描新增文件
+        let folder_changed = new_folder_modified > old_folder_modified;
+        if folder_changed {
+            let _ = sink.add(IndexActionState {
+                progress: updated as f64 / total as f64,
+                message: String::from("正在更新 ") + &folder_path,
+            });
+
+            folder_item["modified"] = serde_json::json!(new_folder_modified);
         }
-
-        let _ = sink.add(IndexActionState {
-            progress: updated as f64 / total as f64,
-            message: String::from("正在更新 ") + &folder_path,
-        });
-
-        folder_item["modified"] = serde_json::json!(new_folder_modified);
 
         // 删除访问不到的文件的记录
         let audios = folder_item["audios"].as_array_mut().unwrap();
@@ -834,6 +833,9 @@ pub fn update_index(index_path: String, sink: StreamSink<IndexActionState>) -> a
             Path::new(path).exists()
         });
 
+        // 检查已有文件是否被修改。
+        // 原地修改文件内容（例如用 rsgain 等工具重写 ReplayGain 标签）不会更新目录 mtime，
+        // 因此即使文件夹未变化也要逐个比对文件 mtime，变化时重新读取标签。
         for audio_item in &mut *audios {
             let old_audio_modified = audio_item["modified"].as_u64().unwrap();
             let audio_path = audio_item["path"].as_str().unwrap();
@@ -858,47 +860,49 @@ pub fn update_index(index_path: String, sink: StreamSink<IndexActionState>) -> a
             }
         }
 
-        // 添加新增的音乐文件
-        let mut new_latest: u64 = latest;
-        let dir = match fs::read_dir(folder_path) {
-            Ok(value) => value,
-            Err(_) => continue,
-        };
-        for entry in dir {
-            let entry = match entry {
+        // 只有文件夹本身变化时才扫描新增的音乐文件
+        if folder_changed {
+            let mut new_latest: u64 = latest;
+            let dir = match fs::read_dir(&folder_path) {
                 Ok(value) => value,
                 Err(_) => continue,
             };
-            let file_type = match entry.file_type() {
-                Ok(value) => value,
-                Err(_) => continue,
-            };
-            if file_type.is_dir() {
-                continue;
-            }
-
-            let entry_created = match entry.metadata() {
-                Ok(value) => match value.created() {
-                    Ok(value) => value
-                        .duration_since(UNIX_EPOCH)
-                        .unwrap_or(Duration::ZERO)
-                        .as_secs(),
+            for entry in dir {
+                let entry = match entry {
+                    Ok(value) => value,
                     Err(_) => continue,
-                },
-                Err(_) => continue,
-            };
-            if entry_created > latest {
-                if let Some(new_audio) = Audio::read_from_path(entry.path()) {
-                    if entry_created > new_latest {
-                        new_latest = entry_created;
-                    }
+                };
+                let file_type = match entry.file_type() {
+                    Ok(value) => value,
+                    Err(_) => continue,
+                };
+                if file_type.is_dir() {
+                    continue;
+                }
 
-                    audios.push(new_audio.to_json_value());
+                let entry_created = match entry.metadata() {
+                    Ok(value) => match value.created() {
+                        Ok(value) => value
+                            .duration_since(UNIX_EPOCH)
+                            .unwrap_or(Duration::ZERO)
+                            .as_secs(),
+                        Err(_) => continue,
+                    },
+                    Err(_) => continue,
+                };
+                if entry_created > latest {
+                    if let Some(new_audio) = Audio::read_from_path(entry.path()) {
+                        if entry_created > new_latest {
+                            new_latest = entry_created;
+                        }
+
+                        audios.push(new_audio.to_json_value());
+                    }
                 }
             }
-        }
 
-        folder_item["latest"] = serde_json::json!(new_latest);
+            folder_item["latest"] = serde_json::json!(new_latest);
+        }
 
         updated += 1;
         let _ = sink.add(IndexActionState {
