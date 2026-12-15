@@ -32,6 +32,8 @@ LicenseFile=..\LICENSE
 ; 仅支持 64 位 Windows
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+; 允许在安装向导中选择“仅为我安装”，或命令行 /CURRENTUSER 以当前用户身份免管理员安装
+PrivilegesRequiredOverridesAllowed=dialog commandline
 OutputDir=..\dist
 OutputBaseFilename=coriander_player-{#MyAppVersion}-setup
 SetupIconFile=..\app_icon.ico

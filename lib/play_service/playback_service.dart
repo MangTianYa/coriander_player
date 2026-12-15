@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/library/audio_library.dart';
+import 'package:coriander_player/library/jellyfin/jellyfin_source.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/src/bass/bass_player.dart';
 import 'package:coriander_player/src/rust/api/smtc_flutter.dart';
@@ -166,13 +167,31 @@ class PlaybackService extends ChangeNotifier {
   }
 
   /// 音源加载完成后：设置音量、开始播放、更新 SMTC 显示。
-  void _afterSourceLoaded(Audio audio) {
+  ///
+  /// 传入 [resumePosition] 时用于恢复上一次播放：把播放位置定位到该进度并保持
+  /// 暂停（不调用 start），等待用户手动继续播放；为 null 时正常开始播放。
+  void _afterSourceLoaded(Audio audio, {double? resumePosition}) {
     try {
       setVolumeDsp(AppPreference.instance.playbackPref.volumeDsp);
 
-      _player.start();
+      final restoring = resumePosition != null;
+      if (restoring) {
+        final total = length;
+        var pos = resumePosition;
+        // 进度超出时长或已接近结尾（例如上次在曲末关闭），从头开始
+        if (total > 0 && (pos >= total || total - pos < 1.0)) {
+          pos = 0.0;
+        }
+        if (pos > 0) {
+          _player.seek(pos);
+        }
+        _smtc.updateState(state: SMTCState.paused);
+        _smtc.updateTimeProperties(progress: (pos * 1000).floor());
+      } else {
+        _player.start();
+        _smtc.updateState(state: SMTCState.playing);
+      }
 
-      _smtc.updateState(state: SMTCState.playing);
       _smtc.updateDisplay(
         title: audio.title,
         artist: audio.artist,
@@ -193,6 +212,150 @@ class PlaybackService extends ChangeNotifier {
     } catch (err) {
       LOGGER.e("[after source loaded] $err");
       showTextOnSnackBar(err.toString());
+    }
+  }
+
+  /// 恢复上一次关闭应用时正在播放的乐曲与进度（处于暂停状态，等待用户继续播放）。
+  ///
+  /// 同时恢复当时的播放列表（顺序、当前曲目位置、随机播放状态），
+  /// 这样重启后「上一曲 / 下一曲」以及播放列表视图都能正常工作。
+  /// 乐曲按 [Audio.path] 在本地音乐库与 Jellyfin 歌曲缓存中查找；找不到时清除记录。
+  void restoreLastPlayed() {
+    final path = _pref.lastPlayedPath;
+    if (path == null || path.isEmpty) return;
+
+    // 建立 path -> Audio 索引，避免在长列表中反复线性查找
+    final pathMap = <String, Audio>{};
+    for (final item in AudioLibrary.instance.audioCollection) {
+      pathMap.putIfAbsent(item.path, () => item);
+    }
+    for (final item in JellyfinSource.instance.songs) {
+      pathMap.putIfAbsent(item.path, () => item);
+    }
+
+    final audio = pathMap[path];
+    if (audio == null) {
+      LOGGER.w("[restore last played] audio not found: $path");
+      _clearLastPlayedRecord();
+      return;
+    }
+
+    // 恢复保存的播放列表（跳过已不存在的乐曲）
+    final restoredPlaylist = <Audio>[];
+    final seen = <String>{};
+    for (final p in _pref.lastPlayedPlaylistPaths) {
+      final item = pathMap[p];
+      if (item != null && seen.add(p)) restoredPlaylist.add(item);
+    }
+
+    // 旧版本偏好没有保存播放列表，或保存的列表里没有当前乐曲：
+    // 回退为当前乐曲所属来源的完整列表，保证列表视图与切歌可用。
+    if (!seen.contains(path)) {
+      if (restoredPlaylist.isEmpty) {
+        restoredPlaylist.addAll(
+          audio.isRemote
+              ? JellyfinSource.instance.songs
+              : AudioLibrary.instance.audioCollection,
+        );
+      }
+      if (!restoredPlaylist.any((a) => a.path == path)) {
+        restoredPlaylist.insert(0, audio);
+      }
+    }
+
+    var index = restoredPlaylist.indexWhere((a) => a.path == path);
+    if (index < 0) {
+      restoredPlaylist.insert(0, audio);
+      index = 0;
+    }
+
+    final restoredBackup = <Audio>[];
+    final backupSeen = <String>{};
+    for (final p in _pref.lastPlayedPlaylistBackupPaths) {
+      final item = pathMap[p];
+      if (item != null && backupSeen.add(p)) restoredBackup.add(item);
+    }
+    if (restoredBackup.isEmpty) {
+      restoredBackup.addAll(restoredPlaylist);
+    }
+
+    _restoreLastPlayedAudio(
+      audio,
+      _pref.lastPlayedPosition,
+      restoredPlaylist,
+      index,
+      restoredBackup,
+      _pref.lastPlayedShuffle,
+    );
+  }
+
+  void _restoreLastPlayedAudio(
+    Audio audio,
+    double savedPosition,
+    List<Audio> restoredPlaylist,
+    int restoredIndex,
+    List<Audio> restoredBackup,
+    bool restoredShuffle,
+  ) {
+    _playlistIndex = restoredIndex;
+    playlist.value = restoredPlaylist;
+    _playlistBackup = restoredBackup;
+    shuffle.value = restoredShuffle;
+    nowPlaying = audio;
+
+    // 先更新 now playing 与歌词，UI 立即响应，不等待音源加载。
+    notifyListeners();
+    playService.lyricService.updateLyric();
+    ThemeProvider.instance.applyThemeFromAudio(audio);
+
+    try {
+      if (audio.isRemote) {
+        _player.setSourceAsync(audio.playablePath, isUrl: true).then((_) {
+          if (nowPlaying != audio) return;
+          _afterSourceLoaded(audio, resumePosition: savedPosition);
+          playService.lyricService.findCurrLyricLine();
+        }).catchError((err) {
+          LOGGER.e("[restore last played async] $err");
+        });
+      } else {
+        _player.setSource(audio.playablePath, isUrl: false);
+        _afterSourceLoaded(audio, resumePosition: savedPosition);
+        playService.lyricService.findCurrLyricLine();
+      }
+    } catch (err) {
+      LOGGER.e("[restore last played] $err");
+      // 音源无法加载（例如文件已被移动或删除）：清除该乐曲的记录，
+      // 但保留播放列表与当前位置，用户仍可从列表中选择其它歌曲播放。
+      nowPlaying = null;
+      _pref.lastPlayedPath = null;
+      _pref.lastPlayedPosition = 0.0;
+      notifyListeners();
+    }
+  }
+
+  void _clearLastPlayedRecord() {
+    _pref.lastPlayedPath = null;
+    _pref.lastPlayedPosition = 0.0;
+    _pref.lastPlayedPlaylistPaths = const [];
+    _pref.lastPlayedPlaylistBackupPaths = const [];
+    _pref.lastPlayedShuffle = false;
+  }
+
+  /// 把当前播放的乐曲、进度与播放列表记录到偏好设置中，由 [AppPreference.save] 落盘。
+  /// 必须在 [_player.free] 之前调用，否则无法再读取播放位置。
+  void saveLastPlayed() {
+    final np = nowPlaying;
+    if (np == null) return;
+    try {
+      _pref.lastPlayedPath = np.path;
+      _pref.lastPlayedPosition = position;
+      _pref.lastPlayedPlaylistPaths =
+          playlist.value.map((audio) => audio.path).toList();
+      _pref.lastPlayedPlaylistBackupPaths =
+          _playlistBackup.map((audio) => audio.path).toList();
+      _pref.lastPlayedShuffle = shuffle.value;
+    } catch (err) {
+      LOGGER.e("[save last played] $err");
     }
   }
 
@@ -231,6 +394,7 @@ class PlaybackService extends ChangeNotifier {
   void addToNext(Audio audio) {
     if (_playlistIndex != null) {
       playlist.value.insert(_playlistIndex! + 1, audio);
+      playlist.value = List.of(playlist.value);
       _playlistBackup = List.from(playlist.value);
     }
   }
@@ -347,7 +511,12 @@ class PlaybackService extends ChangeNotifier {
     playService.lyricService.findCurrLyricLine();
   }
 
+  bool _closed = false;
+
   void close() {
+    if (_closed) return;
+    _closed = true;
+    saveLastPlayed();
     _playerStateStreamSub.cancel();
     _smtcEventStreamSub.cancel();
     _player.free();

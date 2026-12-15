@@ -28,9 +28,15 @@ class _RectangleProgressIndicatorState
   @override
   void initState() {
     super.initState();
-    subscription =
-        PlayService.instance.playbackService.positionStream.listen((event) {
-      progress.value = event / PlayService.instance.playbackService.length;
+    final playbackService = PlayService.instance.playbackService;
+    // 恢复上一次播放进度时播放器处于未开始状态，不会有 positionStream 事件，
+    // 因此先用当前位置初始化，保证进度条直接显示在恢复的进度上。
+    final length = playbackService.length;
+    if (length > 0) {
+      progress.value = playbackService.position / length;
+    }
+    subscription = playbackService.positionStream.listen((event) {
+      progress.value = event / playbackService.length;
     });
   }
 

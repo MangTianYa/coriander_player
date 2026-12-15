@@ -7,6 +7,14 @@ import 'package:coriander_player/page/uni_page_components.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+/// 每首乐曲的小写检索串缓存（标题、艺术家、专辑），避免每次按键都对全库重复
+/// `toLowerCase`。以 [Audio] 实例为键，字段用换行分隔，防止跨字段误匹配。
+/// 注意：若以后支持原地修改乐曲的标签字段，需要同步失效该缓存。
+final _searchTextCache = Expando<String>("audioSearchText");
+
+String _searchTextOf(Audio audio) => _searchTextCache[audio] ??=
+    "${audio.title}\n${audio.artist}\n${audio.album}".toLowerCase();
+
 class AudiosPage extends StatelessWidget {
   final Audio? locateTo;
   const AudiosPage({super.key, this.locateTo});
@@ -30,6 +38,10 @@ class AudiosPage extends StatelessWidget {
       enableSortMethod: true,
       enableSortOrder: true,
       enableContentViewSwitch: true,
+      enableSearch: true,
+      searchHintText: "搜索歌曲",
+      searchPredicate: (audio, query) => _searchTextOf(audio).contains(query),
+      searchResultSubtitle: (matched, total) => "$matched / $total 首乐曲",
       locateTo: locateTo,
       multiSelectController: multiSelectController,
       multiSelectViewActions: [

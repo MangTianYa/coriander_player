@@ -15,7 +15,11 @@ class PlayService {
     return _instance!;
   }
 
+  bool _closed = false;
+
   void close() {
+    if (_closed) return;
+    _closed = true;
     desktopLyricService.killDesktopLyric();
     playbackService.close();
   }

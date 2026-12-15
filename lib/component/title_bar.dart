@@ -8,6 +8,7 @@ import 'package:coriander_player/hotkeys_helper.dart';
 import 'package:coriander_player/library/playlist.dart';
 import 'package:coriander_player/lyric/lyric_source.dart';
 import 'package:coriander_player/play_service/play_service.dart';
+import 'package:coriander_player/utils.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -189,6 +190,10 @@ class NavBackBtn extends StatelessWidget {
   }
 }
 
+/// 全局退出标记：页面上可能存在多个 [WindowControlls]（如正在播放页与主界面），
+/// 用全局标记保证退出流程只执行一次（例如 Alt+F4 时多个监听器会同时收到关闭事件）。
+bool _exitingApp = false;
+
 class WindowControlls extends StatefulWidget {
   const WindowControlls({super.key});
 
@@ -205,7 +210,57 @@ class _WindowControllsState extends State<WindowControlls> with WindowListener {
   void initState() {
     super.initState();
     windowManager.addListener(this);
+    // 拦截系统关闭（如 Alt+F4），统一走 _exitApp 的保存流程
+    windowManager.setPreventClose(true);
     _updateWindowStates();
+  }
+
+  /// 统一的退出流程：立即隐藏窗口，再保存上次播放的乐曲、进度、播放列表、
+  /// 歌单、设置等，最后释放播放器并正常关闭窗口。
+  Future<void> _exitApp() async {
+    if (_exitingApp) return;
+    _exitingApp = true;
+
+    // 先隐藏窗口，避免等待保存与释放音频资源期间窗口滞留造成退出卡顿。
+    try {
+      await windowManager.hide();
+    } catch (err, trace) {
+      LOGGER.e("[exit app] hide window failed: $err", stackTrace: trace);
+    }
+
+    try {
+      // 必须在释放播放器之前记录当前播放的乐曲、进度与播放列表
+      PlayService.instance.playbackService.saveLastPlayed();
+      await Future.wait([
+        savePlaylists(),
+        saveLyricSources(),
+        AppSettings.instance.saveSettings(),
+        AppPreference.instance.save(),
+        HotkeysHelper.unregisterAll(),
+      ]);
+    } catch (err, trace) {
+      LOGGER.e("[exit app] $err", stackTrace: trace);
+    }
+
+    try {
+      // 释放音频资源、关闭桌面歌词
+      PlayService.instance.close();
+      // 取消关闭拦截后走系统正常的关闭流程（WM_CLOSE -> DestroyWindow），
+      // 避免直接 PostQuitMessage 导致引擎析构时退出卡顿或崩溃。
+      await windowManager.setPreventClose(false);
+      await windowManager.close();
+    } catch (err, trace) {
+      LOGGER.e("[exit app] close window failed: $err", stackTrace: trace);
+      await windowManager.destroy();
+    }
+  }
+
+  @override
+  void onWindowClose() async {
+    if (_exitingApp) return;
+    if (await windowManager.isPreventClose()) {
+      await _exitApp();
+    }
   }
 
   Future<void> _updateWindowStates() async {
@@ -333,17 +388,7 @@ class _WindowControllsState extends State<WindowControlls> with WindowListener {
         ),
         IconButton(
           tooltip: "退出",
-          onPressed: () async {
-            PlayService.instance.close();
-
-            await savePlaylists();
-            await saveLyricSources();
-            await AppSettings.instance.saveSettings();
-            await AppPreference.instance.save();
-
-            await HotkeysHelper.unregisterAll();
-            windowManager.close();
-          },
+          onPressed: _exitApp,
           icon: const Icon(Symbols.close),
         ),
       ],

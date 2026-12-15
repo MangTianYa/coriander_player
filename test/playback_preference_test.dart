@@ -1,0 +1,45 @@
+import 'package:coriander_player/app_preference.dart';
+import 'package:coriander_player/play_service/playback_service.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  test('PlaybackPreference 序列化/反序列化保留上次播放记录与播放列表', () {
+    final pref = PlaybackPreference(
+      PlayMode.loop,
+      0.8,
+      lastPlayedPath: r'C:\music\sample.flac',
+      lastPlayedPosition: 123.4,
+      lastPlayedPlaylistPaths: [r'C:\music\a.flac', r'C:\music\sample.flac'],
+      lastPlayedPlaylistBackupPaths: [r'C:\music\sample.flac', r'C:\music\a.flac'],
+      lastPlayedShuffle: true,
+    );
+    final restored = PlaybackPreference.fromMap(pref.toMap());
+    expect(restored.playMode, PlayMode.loop);
+    expect(restored.volumeDsp, 0.8);
+    expect(restored.lastPlayedPath, r'C:\music\sample.flac');
+    expect(restored.lastPlayedPosition, 123.4);
+    expect(restored.lastPlayedPlaylistPaths, [
+      r'C:\music\a.flac',
+      r'C:\music\sample.flac',
+    ]);
+    expect(restored.lastPlayedPlaylistBackupPaths, [
+      r'C:\music\sample.flac',
+      r'C:\music\a.flac',
+    ]);
+    expect(restored.lastPlayedShuffle, isTrue);
+  });
+
+  test('兼容旧版配置（无上次播放字段）', () {
+    final restored = PlaybackPreference.fromMap({
+      'playMode': 'forward',
+      'volumeDsp': 1,
+    });
+    expect(restored.playMode, PlayMode.forward);
+    expect(restored.volumeDsp, 1.0);
+    expect(restored.lastPlayedPath, isNull);
+    expect(restored.lastPlayedPosition, 0.0);
+    expect(restored.lastPlayedPlaylistPaths, isEmpty);
+    expect(restored.lastPlayedPlaylistBackupPaths, isEmpty);
+    expect(restored.lastPlayedShuffle, isFalse);
+  });
+}

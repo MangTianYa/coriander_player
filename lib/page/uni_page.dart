@@ -4,6 +4,7 @@ import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/page/uni_page_components.dart';
 import 'package:coriander_player/page/page_scaffold.dart';
 import 'package:flutter/material.dart';
+import 'package:material_symbols_icons/symbols.dart';
 
 typedef ContentBuilder<T> = Widget Function(BuildContext context, T item,
     int index, MultiSelectController<T>? multiSelectController);
@@ -57,6 +58,10 @@ class MultiSelectController<T> extends ChangeNotifier {
   final Set<T> selected = {};
   bool enableMultiSelectView = false;
 
+  /// 当前页面上实际展示的条目。搜索过滤时为过滤后的结果，未过滤时为 `null`
+  /// （此时应使用页面的完整列表）。由 [UniPage] 维护，供“全选”等操作使用。
+  List<T>? visibleItems;
+
   void useMultiSelectView(bool multiSelectView) {
     enableMultiSelectView = multiSelectView;
     notifyListeners();
@@ -94,6 +99,9 @@ class MultiSelectController<T> extends ChangeNotifier {
 /// 如果是 `ContentView.table`，就以最大 300 * 64 的子组件以 8 为间距组成的表格展示内容。
 ///
 /// `multiSelectController` 可以使页面进入多选状态。如果它不为空，则 `multiSelectViewActions` 也不可为空
+///
+/// `enableSearch` 为 `true` 且提供了 `searchPredicate` 时，操作栏会显示搜索按钮；
+/// 点击后操作栏变为搜索框，列表按 `searchPredicate` 实时过滤。
 class UniPage<T> extends StatefulWidget {
   const UniPage({
     super.key,
@@ -107,6 +115,10 @@ class UniPage<T> extends StatefulWidget {
     required this.enableSortMethod,
     required this.enableSortOrder,
     required this.enableContentViewSwitch,
+    this.enableSearch = false,
+    this.searchHintText = "搜索",
+    this.searchPredicate,
+    this.searchResultSubtitle,
     this.sortMethods,
     this.locateTo,
     this.multiSelectController,
@@ -128,6 +140,18 @@ class UniPage<T> extends StatefulWidget {
   final bool enableSortOrder;
   final bool enableContentViewSwitch;
 
+  /// 是否在操作栏提供搜索功能，需要同时提供 [searchPredicate]
+  final bool enableSearch;
+
+  /// 搜索框的提示文本，同时用作搜索按钮的 tooltip
+  final String searchHintText;
+
+  /// 判断 [item] 是否匹配搜索词；[query] 已去除首尾空白并转为小写
+  final bool Function(T item, String query)? searchPredicate;
+
+  /// 搜索时展示的副标题，参数依次为匹配数量和总数量；为空时显示 "匹配数量 / 总数量"
+  final String Function(int matched, int total)? searchResultSubtitle;
+
   final List<SortMethodDesc<T>>? sortMethods;
 
   final T? locateTo;
@@ -146,6 +170,14 @@ class _UniPageState<T> extends State<UniPage<T>> {
   late ContentView currContentView = widget.pref.contentView;
   late ScrollController scrollController = ScrollController();
 
+  final TextEditingController searchController = TextEditingController();
+  final FocusNode searchFocusNode = FocusNode();
+  bool searching = false;
+  String searchQuery = "";
+
+  bool get searchEnabled =>
+      widget.enableSearch && widget.searchPredicate != null;
+
   @override
   void initState() {
     super.initState();
@@ -154,6 +186,7 @@ class _UniPageState<T> extends State<UniPage<T>> {
 
     int targetAt = widget.contentList.indexOf(widget.locateTo as T);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       if (currContentView == ContentView.list) {
         scrollController.jumpTo(targetAt * 64);
       } else {
@@ -174,6 +207,51 @@ class _UniPageState<T> extends State<UniPage<T>> {
   void didUpdateWidget(covariant UniPage<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
     currSortMethod?.method(widget.contentList, currSortOrder);
+  }
+
+  @override
+  void dispose() {
+    scrollController.dispose();
+    searchController.dispose();
+    searchFocusNode.dispose();
+    super.dispose();
+  }
+
+  void startSearch() {
+    setState(() {
+      searching = true;
+    });
+  }
+
+  void exitSearch() {
+    searchController.clear();
+    searchFocusNode.unfocus();
+    setState(() {
+      searching = false;
+      searchQuery = "";
+    });
+  }
+
+  void updateSearchQuery(String query) {
+    setState(() {
+      searchQuery = query.trim().toLowerCase();
+    });
+    if (scrollController.hasClients) {
+      scrollController.jumpTo(0);
+    }
+  }
+
+  /// 处于搜索过滤状态时，返回匹配项在 [UniPage.contentList] 中的原始下标；
+  /// 未过滤时返回 `null`，列表直接按 [UniPage.contentList] 渲染。
+  ///
+  /// 保留原始下标是为了让列表项仍能拿到正确的 audioIndex 与播放列表。
+  List<int>? get _filteredIndices {
+    final predicate = widget.searchPredicate;
+    if (!searching || searchQuery.isEmpty || predicate == null) return null;
+    return [
+      for (int i = 0; i < widget.contentList.length; ++i)
+        if (predicate(widget.contentList[i], searchQuery)) i,
+    ];
   }
 
   void setSortMethod(SortMethodDesc<T> sortMethod) {
@@ -208,6 +286,13 @@ class _UniPageState<T> extends State<UniPage<T>> {
     if (widget.enableShufflePlay) {
       actions.add(ShufflePlay<T>(contentList: widget.contentList));
     }
+    if (searchEnabled) {
+      actions.add(IconButton.filledTonal(
+        tooltip: widget.searchHintText,
+        onPressed: startSearch,
+        icon: const Icon(Symbols.search),
+      ));
+    }
     if (widget.enableSortMethod) {
       actions.add(SortMethodComboBox<T>(
         sortMethods: widget.sortMethods!,
@@ -229,22 +314,58 @@ class _UniPageState<T> extends State<UniPage<T>> {
       ));
     }
 
+    if (searching) {
+      actions
+        ..clear()
+        ..add(UniPageSearchBar(
+          controller: searchController,
+          focusNode: searchFocusNode,
+          hintText: widget.searchHintText,
+          onChanged: updateSearchQuery,
+          onClose: exitSearch,
+        ));
+    }
+
+    final indices = _filteredIndices;
+    if (widget.multiSelectController != null) {
+      widget.multiSelectController!.visibleItems = indices == null
+          ? null
+          : [for (final i in indices) widget.contentList[i]];
+    }
+
+    String? subtitle = widget.subtitle;
+    if (indices != null) {
+      final total = widget.contentList.length;
+      subtitle = widget.searchResultSubtitle?.call(indices.length, total) ??
+          "${indices.length} / $total";
+    }
+
     return widget.multiSelectController == null
-        ? result(null, actions)
+        ? result(null, actions, indices, subtitle)
         : ListenableBuilder(
             listenable: widget.multiSelectController!,
             builder: (context, _) => result(
               widget.multiSelectController!,
               actions,
+              indices,
+              subtitle,
             ),
           );
   }
 
   Widget result(
-      MultiSelectController<T>? multiSelectController, List<Widget> actions) {
+    MultiSelectController<T>? multiSelectController,
+    List<Widget> actions,
+    List<int>? indices,
+    String? subtitle,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    final showEmptyState = indices != null && indices.isEmpty;
+    final itemCount = indices?.length ?? widget.contentList.length;
+
     return PageScaffold(
       title: widget.title,
-      subtitle: widget.subtitle,
+      subtitle: subtitle,
       actions: multiSelectController == null
           ? actions
           : multiSelectController.enableMultiSelectView
@@ -252,32 +373,56 @@ class _UniPageState<T> extends State<UniPage<T>> {
               : actions,
       body: Material(
         type: MaterialType.transparency,
-        child: switch (currContentView) {
-          ContentView.list => ListView.builder(
-              controller: scrollController,
-              padding: const EdgeInsets.only(bottom: 96.0),
-              itemCount: widget.contentList.length,
-              itemExtent: 64,
-              itemBuilder: (context, i) => widget.contentBuilder(
-                context,
-                widget.contentList[i],
-                i,
-                multiSelectController,
-              ),
-            ),
-          ContentView.table => GridView.builder(
-              controller: scrollController,
-              padding: const EdgeInsets.only(bottom: 96.0),
-              gridDelegate: gridDelegate,
-              itemCount: widget.contentList.length,
-              itemBuilder: (context, i) => widget.contentBuilder(
-                context,
-                widget.contentList[i],
-                i,
-                multiSelectController,
-              ),
-            ),
-        },
+        child: showEmptyState
+            ? Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Symbols.search,
+                      size: 48.0,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(height: 8.0),
+                    Text(
+                      "没有找到匹配的内容",
+                      style: TextStyle(color: scheme.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              )
+            : switch (currContentView) {
+                ContentView.list => ListView.builder(
+                    controller: scrollController,
+                    padding: const EdgeInsets.only(bottom: 96.0),
+                    itemCount: itemCount,
+                    itemExtent: 64,
+                    itemBuilder: (context, i) {
+                      final index = indices?[i] ?? i;
+                      return widget.contentBuilder(
+                        context,
+                        widget.contentList[index],
+                        index,
+                        multiSelectController,
+                      );
+                    },
+                  ),
+                ContentView.table => GridView.builder(
+                    controller: scrollController,
+                    padding: const EdgeInsets.only(bottom: 96.0),
+                    gridDelegate: gridDelegate,
+                    itemCount: itemCount,
+                    itemBuilder: (context, i) {
+                      final index = indices?[i] ?? i;
+                      return widget.contentBuilder(
+                        context,
+                        widget.contentList[index],
+                        index,
+                        multiSelectController,
+                      );
+                    },
+                  ),
+              },
       ),
     );
   }

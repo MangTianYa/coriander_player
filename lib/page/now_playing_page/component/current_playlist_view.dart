@@ -29,6 +29,7 @@ class _CurrentPlaylistViewState extends State<CurrentPlaylistView> {
       initialScrollOffset: playbackService.playlistIndex * 56.0,
     );
     playbackService.addListener(_toNowPlaying);
+    playbackService.playlist.addListener(_toNowPlaying);
   }
 
   @override
@@ -53,7 +54,10 @@ class _CurrentPlaylistViewState extends State<CurrentPlaylistView> {
           ),
           Expanded(
             child: ListenableBuilder(
-              listenable: playbackService.shuffle,
+              listenable: Listenable.merge([
+                playbackService.playlist,
+                playbackService.shuffle,
+              ]),
               builder: (context, _) {
                 return ListView.builder(
                   controller: scrollController,
@@ -75,6 +79,7 @@ class _CurrentPlaylistViewState extends State<CurrentPlaylistView> {
   void dispose() {
     super.dispose();
     playbackService.removeListener(_toNowPlaying);
+    playbackService.playlist.removeListener(_toNowPlaying);
     scrollController.dispose();
   }
 }

@@ -34,6 +34,7 @@ class AudioTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final audio = playlist[audioIndex];
+    final playbackService = PlayService.instance.playbackService;
 
     return MenuAnchor(
       consumeOutsideTap: true,
@@ -130,116 +131,137 @@ class AudioTile extends StatelessWidget {
         ),
       ],
       builder: (context, controller, _) {
-        final textColor = focus ? scheme.primary : scheme.onSurface;
-        final placeholder = Icon(
-          Symbols.broken_image,
-          size: 48.0,
-          color: scheme.onSurface,
-        );
+        return ListenableBuilder(
+          listenable: playbackService,
+          builder: (context, _) {
+            // 当前正在播放（或暂停在）的乐曲：高亮整行
+            final isPlaying =
+                playbackService.nowPlaying?.path == audio.path;
+            final textColor =
+                focus || isPlaying ? scheme.primary : scheme.onSurface;
+            final isSelected = multiSelectController?.selected.contains(audio) ??
+                false;
+            final backgroundColor = isSelected
+                ? scheme.secondaryContainer
+                : isPlaying
+                    ? scheme.primary.withValues(alpha: 0.14)
+                    : Colors.transparent;
+            final placeholder = Icon(
+              Symbols.broken_image,
+              size: 48.0,
+              color: scheme.onSurface,
+            );
 
-        return Ink(
-          height: 64.0,
-          decoration: BoxDecoration(
-            color: multiSelectController == null
-                ? Colors.transparent
-                : multiSelectController!.selected.contains(audio)
-                    ? scheme.secondaryContainer
-                    : Colors.transparent,
-            borderRadius: BorderRadius.circular(8.0),
-          ),
-          child: InkWell(
-            focusColor: Colors.transparent,
-            borderRadius: BorderRadius.circular(8.0),
-            onTap: () {
-              if (controller.isOpen) {
-                controller.close();
-                return;
-              }
+            return Ink(
+              height: 64.0,
+              decoration: BoxDecoration(
+                color: backgroundColor,
+                borderRadius: BorderRadius.circular(8.0),
+              ),
+              child: InkWell(
+                focusColor: Colors.transparent,
+                borderRadius: BorderRadius.circular(8.0),
+                onTap: () {
+                  if (controller.isOpen) {
+                    controller.close();
+                    return;
+                  }
 
-              if (multiSelectController == null ||
-                  !multiSelectController!.enableMultiSelectView) {
-                PlayService.instance.playbackService.play(audioIndex, playlist);
-              } else {
-                if (multiSelectController!.selected.contains(audio)) {
-                  multiSelectController!.unselect(audio);
-                } else {
-                  multiSelectController!.select(audio);
-                }
-              }
-            },
-            onSecondaryTapDown: (details) {
-              if (multiSelectController?.enableMultiSelectView == true) return;
-
-              controller.open(
-                  position: details.localPosition.translate(0, -240));
-            },
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8.0),
-              child: Row(children: [
-                if (leading != null)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 16.0),
-                    child: leading!,
-                  ),
-
-                /// cover
-                ScrollAwareFutureBuilder(
-                  future: () => audio.cover,
-                  builder: (context, snapshot) {
-                    if (snapshot.data == null) {
-                      return placeholder;
+                  if (multiSelectController == null ||
+                      !multiSelectController!.enableMultiSelectView) {
+                    PlayService.instance.playbackService
+                        .play(audioIndex, playlist);
+                  } else {
+                    if (multiSelectController!.selected.contains(audio)) {
+                      multiSelectController!.unselect(audio);
+                    } else {
+                      multiSelectController!.select(audio);
                     }
+                  }
+                },
+                onSecondaryTapDown: (details) {
+                  if (multiSelectController?.enableMultiSelectView == true) {
+                    return;
+                  }
 
-                    return ClipRRect(
-                      borderRadius: BorderRadius.circular(8.0),
-                      child: Image(
-                        image: snapshot.data!,
-                        width: 48.0,
-                        height: 48.0,
-                        errorBuilder: (_, __, ___) => placeholder,
+                  controller.open(
+                      position: details.localPosition.translate(0, -240));
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8.0),
+                  child: Row(children: [
+                    if (leading != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 16.0),
+                        child: leading!,
                       ),
-                    );
-                  },
-                ),
-                const SizedBox(width: 16.0),
 
-                /// title, artist and album
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        audio.title,
-                        style: TextStyle(color: textColor, fontSize: 16),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                    /// cover
+                    ScrollAwareFutureBuilder(
+                      future: () => audio.cover,
+                      builder: (context, snapshot) {
+                        if (snapshot.data == null) {
+                          return placeholder;
+                        }
+
+                        return ClipRRect(
+                          borderRadius: BorderRadius.circular(8.0),
+                          child: Image(
+                            image: snapshot.data!,
+                            width: 48.0,
+                            height: 48.0,
+                            errorBuilder: (_, __, ___) => placeholder,
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(width: 16.0),
+
+                    /// title, artist and album
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            audio.title,
+                            style: TextStyle(color: textColor, fontSize: 16),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(width: 4.0),
+                          Text(
+                            "${audio.artist} - ${audio.album}",
+                            style: TextStyle(color: textColor),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 4.0),
-                      Text(
-                        "${audio.artist} - ${audio.album}",
-                        style: TextStyle(color: textColor),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                    ),
+                    if (isPlaying) ...[
+                      const SizedBox(width: 8.0),
+                      Icon(
+                        Symbols.graphic_eq,
+                        size: 20.0,
+                        color: scheme.primary,
                       ),
                     ],
-                  ),
+                    const SizedBox(width: 8.0),
+                    Text(
+                      Duration(seconds: audio.duration).toStringHMMSS(),
+                      style: TextStyle(color: textColor),
+                    ),
+                    if (action != null)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 8.0),
+                        child: action!,
+                      ),
+                  ]),
                 ),
-                const SizedBox(width: 8.0),
-                Text(
-                  Duration(seconds: audio.duration).toStringHMMSS(),
-                  style: TextStyle(
-                    color: focus ? scheme.primary : scheme.onSurface,
-                  ),
-                ),
-                if (action != null)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 8.0),
-                    child: action!,
-                  ),
-              ]),
-            ),
-          ),
+              ),
+            );
+          },
         );
       },
     );

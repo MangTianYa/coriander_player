@@ -63,17 +63,57 @@ class PlaybackPreference {
   PlayMode playMode;
   double volumeDsp;
 
-  PlaybackPreference(this.playMode, this.volumeDsp);
+  /// 上一次关闭应用时正在播放的乐曲的 [Audio.path]（全局唯一标识）；为空表示没有记录。
+  String? lastPlayedPath;
+
+  /// 上一次关闭应用时的播放进度（秒）。
+  double lastPlayedPosition;
+
+  /// 上一次关闭应用时的播放列表（按顺序保存 [Audio.path]），用于重启后恢复完整列表。
+  List<String> lastPlayedPlaylistPaths;
+
+  /// 上一次关闭应用时的原始播放列表（未随机时的顺序），用于恢复随机播放开关。
+  List<String> lastPlayedPlaylistBackupPaths;
+
+  /// 上一次关闭应用时是否处于随机播放。
+  bool lastPlayedShuffle;
+
+  PlaybackPreference(
+    this.playMode,
+    this.volumeDsp, {
+    this.lastPlayedPath,
+    this.lastPlayedPosition = 0.0,
+    this.lastPlayedPlaylistPaths = const [],
+    this.lastPlayedPlaylistBackupPaths = const [],
+    this.lastPlayedShuffle = false,
+  });
 
   Map toMap() => {
         "playMode": playMode.name,
         "volumeDsp": volumeDsp,
+        "lastPlayedPath": lastPlayedPath,
+        "lastPlayedPosition": lastPlayedPosition,
+        "lastPlayedPlaylistPaths": lastPlayedPlaylistPaths,
+        "lastPlayedPlaylistBackupPaths": lastPlayedPlaylistBackupPaths,
+        "lastPlayedShuffle": lastPlayedShuffle,
       };
 
   factory PlaybackPreference.fromMap(Map map) => PlaybackPreference(
         PlayMode.fromString(map["playMode"]) ?? PlayMode.forward,
-        map["volumeDsp"] ?? 1.0,
+        (map["volumeDsp"] as num?)?.toDouble() ?? 1.0,
+        lastPlayedPath: map["lastPlayedPath"] as String?,
+        lastPlayedPosition:
+            (map["lastPlayedPosition"] as num?)?.toDouble() ?? 0.0,
+        lastPlayedPlaylistPaths: _stringList(map["lastPlayedPlaylistPaths"]),
+        lastPlayedPlaylistBackupPaths:
+            _stringList(map["lastPlayedPlaylistBackupPaths"]),
+        lastPlayedShuffle: map["lastPlayedShuffle"] as bool? ?? false,
       );
+
+  static List<String> _stringList(dynamic value) {
+    if (value is! List) return const [];
+    return value.whereType<String>().toList();
+  }
 }
 
 class AppPreference {

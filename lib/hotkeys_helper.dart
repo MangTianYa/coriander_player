@@ -47,9 +47,9 @@ class HotkeysHelper {
     },
   };
 
-  static void registerHotKeys() {
+  static Future<void> registerHotKeys() async {
     for (var item in _hotKeys.entries) {
-      hotKeyManager.register(
+      await hotKeyManager.register(
         item.key,
         keyDownHandler: item.value,
       );
@@ -58,11 +58,30 @@ class HotkeysHelper {
 
   static Future<void> unregisterAll() => hotKeyManager.unregisterAll();
 
-  static Future<void> onFocusChanges(focus) async {
+  /// 注册/注销操作共用的串行队列，避免快速切换焦点时异步调用乱序，
+  /// 导致最终热键停留在错误的状态（已注销或重复注册）。
+  static Future<void> _queue = Future.value();
+
+  static Future<void> _enqueue(Future<void> Function() action) {
+    final next = _queue.then((_) => action());
+    _queue = next.catchError((_) {});
+    return next;
+  }
+
+  /// 恢复全局快捷键，与 [onFocusChanges] 共用串行队列。
+  static Future<void> resumeHotKeys() => _enqueue(registerHotKeys);
+
+  /// 仅用于测试：重置串行队列，避免上一个测试遗留的未完成 Future 影响下一个测试。
+  @visibleForTesting
+  static void resetQueueForTest() {
+    _queue = Future.value();
+  }
+
+  static Future<void> onFocusChanges(focus) {
     if (focus) {
-      await unregisterAll();
+      return _enqueue(unregisterAll);
     } else {
-      registerHotKeys();
+      return _enqueue(registerHotKeys);
     }
   }
 }
