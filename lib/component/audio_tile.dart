@@ -4,7 +4,9 @@ import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/page/uni_page.dart';
 import 'package:coriander_player/library/playlist.dart';
 import 'package:coriander_player/app_paths.dart' as app_paths;
+import 'package:coriander_player/component/animated_playing_indicator.dart';
 import 'package:coriander_player/play_service/play_service.dart';
+import 'package:coriander_player/src/bass/bass_player.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -241,10 +243,15 @@ class AudioTile extends StatelessWidget {
                     ),
                     if (isPlaying) ...[
                       const SizedBox(width: 8.0),
-                      Icon(
-                        Symbols.graphic_eq,
-                        size: 20.0,
-                        color: scheme.primary,
+                      StreamBuilder<PlayerState>(
+                        stream: playbackService.playerStateStream,
+                        initialData: playbackService.playerState,
+                        builder: (context, snapshot) =>
+                            AnimatedPlayingIndicator(
+                          playing: snapshot.data == PlayerState.playing,
+                          color: scheme.primary,
+                          size: 20.0,
+                        ),
                       ),
                     ],
                     const SizedBox(width: 8.0),

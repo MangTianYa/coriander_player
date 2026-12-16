@@ -26,10 +26,7 @@ class UpdatingPage extends StatelessWidget {
     return ListenableBuilder(
       listenable: BackgroundProvider.instance,
       builder: (context, _) => Scaffold(
-        backgroundColor: backgroundAwareColor(
-          scheme.surface,
-          alpha: kBgContentSurfaceAlpha,
-        ),
+        backgroundColor: backgroundAwareColor(scheme.surface),
         body: Center(
           child: FutureBuilder(
             future: getAppDataDir(),

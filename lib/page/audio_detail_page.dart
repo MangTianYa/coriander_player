@@ -46,10 +46,7 @@ class AudioDetailPage extends StatelessWidget {
     return ListenableBuilder(
       listenable: BackgroundProvider.instance,
       builder: (context, _) => Material(
-        color: backgroundAwareColor(
-          scheme.surface,
-          alpha: kBgContentSurfaceAlpha,
-        ),
+        color: backgroundAwareColor(scheme.surface),
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16.0, 16.0, 16.0, 96.0),
           child: Column(

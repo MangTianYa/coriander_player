@@ -127,8 +127,10 @@ class BackgroundProvider extends ChangeNotifier {
   }
 }
 
-/// 当自定义背景启用时，把表面色变为半透明以透出背景图片。
-Color backgroundAwareColor(Color base, {required double alpha}) {
+/// 自定义背景启用时，页面/侧栏/标题栏不再各自绘制底色，
+/// 由 entry.dart 的全局背景层统一叠加半透明表面色（避免切换页面时
+/// 多层半透明表面叠加变暗，也让转场动画只作用于内容）。
+Color backgroundAwareColor(Color base) {
   if (!BackgroundProvider.instance.isActive) return base;
-  return base.withValues(alpha: alpha);
+  return Colors.transparent;
 }

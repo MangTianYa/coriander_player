@@ -40,10 +40,7 @@ class _AppShell_Small extends StatelessWidget {
       listenable: BackgroundProvider.instance,
       builder: (context, _) {
         final bgActive = BackgroundProvider.instance.isActive;
-        final surfaceColor = backgroundAwareColor(
-          scheme.surface,
-          alpha: kBgContentSurfaceAlpha,
-        );
+        final surfaceColor = backgroundAwareColor(scheme.surface);
         return Scaffold(
           backgroundColor: bgActive ? Colors.transparent : scheme.surface,
           appBar: PreferredSize(
@@ -54,7 +51,12 @@ class _AppShell_Small extends StatelessWidget {
             ),
           ),
           drawer: const SideNav(),
-          body: Stack(children: [page, const MiniNowPlaying()]),
+          body: Column(
+            children: [
+              Expanded(child: page),
+              const MiniNowPlaying(),
+            ],
+          ),
         );
       },
     );
@@ -73,10 +75,7 @@ class _AppShell_Large extends StatelessWidget {
       listenable: BackgroundProvider.instance,
       builder: (context, _) {
         final bgActive = BackgroundProvider.instance.isActive;
-        final surfaceColor = backgroundAwareColor(
-          scheme.surface,
-          alpha: kBgContentSurfaceAlpha,
-        );
+        final surfaceColor = backgroundAwareColor(scheme.surface);
         return Scaffold(
           backgroundColor: bgActive ? Colors.transparent : scheme.surface,
           appBar: PreferredSize(
@@ -86,13 +85,17 @@ class _AppShell_Large extends StatelessWidget {
               child: const TitleBar(),
             ),
           ),
-          body: Row(
+          body: Column(
             children: [
-              const SideNav(),
               Expanded(
-                child: Stack(
-                    children: [ClipRect(child: page), const MiniNowPlaying()]),
+                child: Row(
+                  children: [
+                    const SideNav(),
+                    Expanded(child: ClipRect(child: page)),
+                  ],
+                ),
               ),
+              const MiniNowPlaying(),
             ],
           ),
         );

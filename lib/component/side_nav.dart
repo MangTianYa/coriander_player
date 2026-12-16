@@ -56,18 +56,26 @@ class SideNav extends StatelessWidget {
           builder: (context, _) {
             // 与音乐列表等页面内容区使用相同的表面色与透明度，
             // 并去掉导航栏自带的圆角，保持整体视觉风格一致。
-            final navColor = backgroundAwareColor(
-              scheme.surface,
-              alpha: kBgContentSurfaceAlpha,
-            );
+            final navColor = backgroundAwareColor(scheme.surface);
             final navTheme = Theme.of(context).copyWith(
               drawerTheme: Theme.of(context).drawerTheme.copyWith(
                     backgroundColor: navColor,
                     surfaceTintColor: Colors.transparent,
                     shadowColor: Colors.transparent,
                     elevation: 0,
+                    width: 210.0,
                     shape: const RoundedRectangleBorder(),
                   ),
+              navigationDrawerTheme:
+                  Theme.of(context).navigationDrawerTheme.copyWith(
+                        backgroundColor: navColor,
+                        surfaceTintColor: Colors.transparent,
+                        shadowColor: Colors.transparent,
+                        elevation: 0,
+                        indicatorShape: const RoundedRectangleBorder(),
+                        indicatorSize: const Size(186.0, 40.0),
+                        tileHeight: 44.0,
+                      ),
             );
             // 不再额外包裹同色 ColoredBox，避免与 Drawer/Rail 自身的
             // backgroundColor 叠加导致侧栏颜色比内容区更深。
@@ -93,6 +101,7 @@ class SideNav extends StatelessWidget {
                   ),
                 ScreenType.medium => NavigationRail(
                     backgroundColor: navColor,
+                    minWidth: 72.0,
                     indicatorShape: const RoundedRectangleBorder(),
                     selectedIndex: selected,
                     onDestinationSelected: onDestinationSelected,

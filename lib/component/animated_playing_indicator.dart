@@ -1,0 +1,133 @@
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
+
+/// 正在播放指示器：播放时 5 根竖条上下跳动，暂停/停止时停在当前状态。
+class AnimatedPlayingIndicator extends StatefulWidget {
+  const AnimatedPlayingIndicator({
+    super.key,
+    required this.playing,
+    required this.color,
+    this.size = 20.0,
+  });
+
+  /// 当前是否正在播放。
+  final bool playing;
+
+  /// 竖条颜色。
+  final Color color;
+
+  /// 图标边长。
+  final double size;
+
+  @override
+  State<AnimatedPlayingIndicator> createState() =>
+      _AnimatedPlayingIndicatorState();
+}
+
+class _AnimatedPlayingIndicatorState extends State<AnimatedPlayingIndicator>
+    with SingleTickerProviderStateMixin {
+  late final Ticker _ticker;
+  final ValueNotifier<double> _time = ValueNotifier(0.0);
+  Duration _base = Duration.zero;
+  bool _ticking = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = createTicker((elapsed) {
+      _time.value = (_base + elapsed).inMicroseconds / 1000000.0;
+    });
+    _syncTicker();
+  }
+
+  @override
+  void didUpdateWidget(covariant AnimatedPlayingIndicator oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.playing != widget.playing) {
+      _syncTicker();
+    }
+  }
+
+  void _syncTicker() {
+    if (widget.playing && !_ticking) {
+      _ticker.start();
+      _ticking = true;
+    } else if (!widget.playing && _ticking) {
+      _ticker.stop();
+      _base = Duration(
+        microseconds: (_time.value * 1000000.0).round(),
+      );
+      _ticking = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    _time.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: widget.size,
+      height: widget.size,
+      child: RepaintBoundary(
+        child: CustomPaint(
+          painter: _EqualizerPainter(
+            time: _time,
+            color: widget.color,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EqualizerPainter extends CustomPainter {
+  _EqualizerPainter({required this.time, required this.color})
+      : super(repaint: time);
+
+  final ValueListenable<double> time;
+  final Color color;
+
+  /// 各竖条的基准相位（t=0 时呈现中间高两侧低的静止图案）。
+  static const _phases = [0.869, 0.989, 0.25, 0.989, 0.869];
+
+  /// 各竖条不同的摆动速度，让动画更自然。
+  static const _speeds = [1.05, 1.4, 0.85, 1.25, 1.0];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const count = 5;
+    final barWidth = size.width * 0.128;
+    final gap = (size.width - barWidth * count) / (count - 1);
+    final radius = Radius.circular(barWidth / 2);
+    final paint = Paint()
+      ..color = color
+      ..isAntiAlias = true;
+    final t = time.value;
+
+    for (var i = 0; i < count; i++) {
+      final wave = 0.5 + 0.5 * math.sin(2 * math.pi * (t * _speeds[i] + _phases[i]));
+      final factor = 0.25 + 0.75 * wave;
+      final barHeight = size.height * factor;
+      final left = i * (barWidth + gap);
+      final rect = Rect.fromLTWH(
+        left,
+        (size.height - barHeight) / 2,
+        barWidth,
+        barHeight,
+      );
+      canvas.drawRRect(RRect.fromRectAndRadius(rect, radius), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _EqualizerPainter oldDelegate) =>
+      oldDelegate.color != color;
+}

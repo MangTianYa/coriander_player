@@ -1,195 +1,605 @@
-import 'package:coriander_player/background_provider.dart';
-import 'package:coriander_player/component/rectangle_progress_indicator.dart';
-import 'package:coriander_player/component/responsive_builder.dart';
-import 'package:coriander_player/play_service/play_service.dart';
-import 'package:coriander_player/src/bass/bass_player.dart';
 import 'package:coriander_player/app_paths.dart' as app_paths;
+import 'package:coriander_player/background_provider.dart';
+import 'package:coriander_player/play_service/play_service.dart';
+import 'package:coriander_player/play_service/playback_service.dart';
+import 'package:coriander_player/src/bass/bass_player.dart';
+import 'package:coriander_player/utils.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+/// 底部播放栏：歌曲信息、切歌、播放/暂停、播放模式、进度与音量。
 class MiniNowPlaying extends StatelessWidget {
-  const MiniNowPlaying({
-    super.key,
-  });
+  const MiniNowPlaying({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return ResponsiveBuilder(builder: (context, screenType) {
-      return Align(
-        alignment: Alignment.bottomCenter,
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(
-            8.0,
-            0,
-            8.0,
-            screenType == ScreenType.small ? 8.0 : 32.0,
-          ),
-          child: SizedBox(
-            height: 64.0,
-            width: 600.0,
+    return ListenableBuilder(
+      listenable: BackgroundProvider.instance,
+      builder: (context, _) {
+        final theme = Theme.of(context);
+        final scheme = theme.colorScheme;
+        final bgActive = BackgroundProvider.instance.isActive;
+        final effectiveScheme = bgActive
+            ? scheme.copyWith(
+                secondaryContainer:
+                    scheme.secondaryContainer.withValues(alpha: 0.88),
+                surfaceContainer:
+                    scheme.surfaceContainer.withValues(alpha: 0.78),
+              )
+            : scheme;
+        return Theme(
+          data: theme.copyWith(colorScheme: effectiveScheme),
+          child: Material(
+            color: effectiveScheme.secondaryContainer,
             child: DecoratedBox(
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(8),
-                boxShadow: kElevationToShadow[4],
+                border: Border(
+                  top: BorderSide(
+                    color: effectiveScheme.outlineVariant
+                        .withValues(alpha: 0.45),
+                  ),
+                ),
               ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: ListenableBuilder(
-                  listenable: BackgroundProvider.instance,
-                  builder: (context, _) {
-                    final scheme = Theme.of(context).colorScheme;
-                    final bgActive = BackgroundProvider.instance.isActive;
-                    final effectiveScheme = bgActive
-                        ? scheme.copyWith(
-                            secondaryContainer: scheme.secondaryContainer
-                                .withValues(alpha: 0.88),
-                            surfaceContainer:
-                                scheme.surfaceContainer.withValues(alpha: 0.78),
-                          )
-                        : scheme;
-                    return Theme(
-                      data: Theme.of(context).copyWith(
-                        colorScheme: effectiveScheme,
-                      ),
-                      child: LayoutBuilder(builder: (context, constraints) {
-                        return RectangleProgressIndicator(
-                          size: Size(
-                            constraints.maxWidth,
-                            constraints.maxHeight,
+              child: SizedBox(
+                height: 84.0,
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final width = constraints.maxWidth;
+                    final showVolumeSlider = width >= 860;
+                    final compact = width < 700;
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12.0),
+                      child: Row(
+                        children: [
+                          const Expanded(
+                            flex: 3,
+                            child: _NowPlayingInfoSection(),
                           ),
-                          child: const _NowPlayingForeground(),
-                        );
-                      }),
+                          Expanded(
+                            flex: compact ? 5 : 4,
+                            child: _NowPlayingCenterControls(
+                              compact: compact,
+                            ),
+                          ),
+                          if (showVolumeSlider)
+                            const Expanded(
+                              flex: 3,
+                              child: Align(
+                                alignment: Alignment.centerRight,
+                                child: _BottomBarVolume(showSlider: true),
+                              ),
+                            )
+                          else
+                            const Padding(
+                              padding: EdgeInsets.only(left: 4.0),
+                              child: _BottomBarVolume(showSlider: false),
+                            ),
+                        ],
+                      ),
                     );
                   },
                 ),
               ),
             ),
           ),
-        ),
-      );
-    });
+        );
+      },
+    );
   }
 }
 
-class _NowPlayingForeground extends StatelessWidget {
-  const _NowPlayingForeground();
+/// 左侧：封面、歌曲名、艺术家，点击打开正在播放页。
+class _NowPlayingInfoSection extends StatelessWidget {
+  const _NowPlayingInfoSection();
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final playbackService = PlayService.instance.playbackService;
 
-    return Material(
-      type: MaterialType.transparency,
+    return InkWell(
       borderRadius: BorderRadius.circular(8.0),
-      child: InkWell(
-        onTap: () => context.push(app_paths.NOW_PLAYING_PAGE),
-        borderRadius: BorderRadius.circular(8.0),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8.0),
-          child: ListenableBuilder(
-            listenable: PlayService.instance.playbackService,
-            builder: (context, _) {
-              final playbackService = PlayService.instance.playbackService;
-              final nowPlaying = playbackService.nowPlaying;
-              final placeholder = Icon(
-                Symbols.broken_image,
-                size: 48.0,
-                color: scheme.onSecondaryContainer,
-              );
+      onTap: () => context.push(app_paths.NOW_PLAYING_PAGE),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4.0, vertical: 6.0),
+        child: ListenableBuilder(
+          listenable: playbackService,
+          builder: (context, _) {
+            final nowPlaying = playbackService.nowPlaying;
+            final placeholder = Icon(
+              Symbols.broken_image,
+              size: 44.0,
+              color: scheme.onSecondaryContainer,
+            );
 
-              return Row(
-                children: [
-                  /// now playing cover
-                  nowPlaying != null
-                      ? FutureBuilder(
-                          future: nowPlaying.cover,
-                          builder: (context, snapshot) =>
-                              switch (snapshot.connectionState) {
-                            ConnectionState.done => snapshot.data == null
-                                ? placeholder
-                                : ClipRRect(
-                                    borderRadius: BorderRadius.circular(8.0),
-                                    child: Image(
-                                      image: snapshot.data!,
-                                      width: 48.0,
-                                      height: 48.0,
-                                      errorBuilder: (_, __, ___) => placeholder,
-                                    ),
+            return Row(
+              children: [
+                nowPlaying != null
+                    ? FutureBuilder(
+                        future: nowPlaying.cover,
+                        builder: (context, snapshot) => switch (
+                            snapshot.connectionState) {
+                          ConnectionState.done => snapshot.data == null
+                              ? placeholder
+                              : ClipRRect(
+                                  borderRadius: BorderRadius.circular(8.0),
+                                  child: Image(
+                                    image: snapshot.data!,
+                                    width: 52.0,
+                                    height: 52.0,
+                                    errorBuilder: (_, __, ___) => placeholder,
                                   ),
-                            _ => const SizedBox(
-                                width: 48,
-                                height: 48,
-                                child: Center(
-                                  child: CircularProgressIndicator(),
+                                ),
+                          _ => const SizedBox(
+                              width: 52.0,
+                              height: 52.0,
+                              child: Center(
+                                child: SizedBox(
+                                  width: 20.0,
+                                  height: 20.0,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.0,
+                                  ),
                                 ),
                               ),
-                          },
-                        )
-                      : placeholder,
-                  const SizedBox(width: 8.0),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        /// title
-                        Text(
-                          nowPlaying != null
-                              ? nowPlaying.title
-                              : "Coriander Player",
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: scheme.onSecondaryContainer),
+                            ),
+                        },
+                      )
+                    : placeholder,
+                const SizedBox(width: 12.0),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        nowPlaying != null
+                            ? nowPlaying.title
+                            : "Coriander Player",
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: scheme.onSecondaryContainer,
+                          fontSize: 15.0,
+                          fontWeight: FontWeight.w600,
                         ),
-
-                        /// artist - album
-                        Text(
-                          nowPlaying != null
-                              ? "${nowPlaying.artist} - ${nowPlaying.album}"
-                              : "Enjoy music",
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: scheme.onSecondaryContainer),
+                      ),
+                      const SizedBox(height: 2.0),
+                      Text(
+                        nowPlaying != null
+                            ? "${nowPlaying.artist} - ${nowPlaying.album}"
+                            : "Enjoy music",
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: scheme.onSecondaryContainer
+                              .withValues(alpha: 0.75),
+                          fontSize: 12.0,
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 8.0),
-
-                  /// start or pause
-                  StreamBuilder(
-                    stream: playbackService.playerStateStream,
-                    initialData: playbackService.playerState,
-                    builder: (context, snapshot) {
-                      late void Function() onPressed;
-                      if (snapshot.data! == PlayerState.playing) {
-                        onPressed = playbackService.pause;
-                      } else if (snapshot.data! == PlayerState.completed) {
-                        onPressed = playbackService.playAgain;
-                      } else {
-                        onPressed = playbackService.start;
-                      }
-
-                      return IconButton.filled(
-                        tooltip:
-                            snapshot.data! == PlayerState.playing ? "暂停" : "播放",
-                        onPressed: onPressed,
-                        icon: Icon(
-                          snapshot.data! == PlayerState.playing
-                              ? Symbols.pause
-                              : Symbols.play_arrow,
-                        ),
-                      );
-                    },
-                  ),
-                ],
-              );
-            },
-          ),
+                ),
+              ],
+            );
+          },
         ),
       ),
+    );
+  }
+}
+
+/// 中间：播放控制按钮 + 进度条。
+class _NowPlayingCenterControls extends StatelessWidget {
+  const _NowPlayingCenterControls({required this.compact});
+
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const _ShuffleSwitch(),
+            const _PreviousButton(),
+            _PlayPauseButton(compact: compact),
+            const _NextButton(),
+            const _PlayModeSwitch(),
+          ],
+        ),
+        const SizedBox(height: 2.0),
+        const _BottomBarProgress(),
+      ],
+    );
+  }
+}
+
+class _ShuffleSwitch extends StatelessWidget {
+  const _ShuffleSwitch();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final playbackService = PlayService.instance.playbackService;
+
+    return ValueListenableBuilder<bool>(
+      valueListenable: playbackService.shuffle,
+      builder: (context, shuffle, _) => IconButton(
+        tooltip: "随机播放；现在：${shuffle ? "启用" : "禁用"}",
+        visualDensity: VisualDensity.compact,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 38.0, height: 38.0),
+        iconSize: 20.0,
+        onPressed: () => playbackService.useShuffle(!shuffle),
+        icon: Icon(shuffle ? Symbols.shuffle_on : Symbols.shuffle),
+        color: scheme.onSecondaryContainer,
+      ),
+    );
+  }
+}
+
+class _PlayModeSwitch extends StatelessWidget {
+  const _PlayModeSwitch();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final playbackService = PlayService.instance.playbackService;
+
+    return ValueListenableBuilder<PlayMode>(
+      valueListenable: playbackService.playMode,
+      builder: (context, playMode, _) {
+        final icon = switch (playMode) {
+          PlayMode.forward => Symbols.repeat,
+          PlayMode.loop => Symbols.repeat_on,
+          PlayMode.singleLoop => Symbols.repeat_one_on,
+        };
+        return IconButton(
+          tooltip: "播放模式；现在：${switch (playMode) {
+            PlayMode.forward => "顺序播放",
+            PlayMode.loop => "列表循环",
+            PlayMode.singleLoop => "单曲循环",
+          }}",
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints.tightFor(width: 38.0, height: 38.0),
+          iconSize: 20.0,
+          onPressed: () {
+            switch (playMode) {
+              case PlayMode.forward:
+                playbackService.setPlayMode(PlayMode.loop);
+                break;
+              case PlayMode.loop:
+                playbackService.setPlayMode(PlayMode.singleLoop);
+                break;
+              case PlayMode.singleLoop:
+                playbackService.setPlayMode(PlayMode.forward);
+                break;
+            }
+          },
+          icon: Icon(icon),
+          color: scheme.onSecondaryContainer,
+        );
+      },
+    );
+  }
+}
+
+class _PreviousButton extends StatelessWidget {
+  const _PreviousButton();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final playbackService = PlayService.instance.playbackService;
+
+    return ListenableBuilder(
+      listenable: playbackService,
+      builder: (context, _) => IconButton(
+        tooltip: "上一曲",
+        visualDensity: VisualDensity.compact,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 40.0, height: 40.0),
+        iconSize: 24.0,
+        onPressed: playbackService.nowPlaying == null
+            ? null
+            : playbackService.lastAudio,
+        icon: const Icon(Symbols.skip_previous),
+        color: scheme.onSecondaryContainer,
+      ),
+    );
+  }
+}
+
+class _NextButton extends StatelessWidget {
+  const _NextButton();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final playbackService = PlayService.instance.playbackService;
+
+    return ListenableBuilder(
+      listenable: playbackService,
+      builder: (context, _) => IconButton(
+        tooltip: "下一曲",
+        visualDensity: VisualDensity.compact,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 40.0, height: 40.0),
+        iconSize: 24.0,
+        onPressed: playbackService.nowPlaying == null
+            ? null
+            : playbackService.nextAudio,
+        icon: const Icon(Symbols.skip_next),
+        color: scheme.onSecondaryContainer,
+      ),
+    );
+  }
+}
+
+class _PlayPauseButton extends StatelessWidget {
+  const _PlayPauseButton({required this.compact});
+
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final playbackService = PlayService.instance.playbackService;
+    final size = compact ? 40.0 : 44.0;
+
+    return StreamBuilder(
+      stream: playbackService.playerStateStream,
+      initialData: playbackService.playerState,
+      builder: (context, snapshot) {
+        final playerState = snapshot.data!;
+        late void Function() onTap;
+        if (playerState == PlayerState.playing) {
+          onTap = playbackService.pause;
+        } else if (playerState == PlayerState.completed) {
+          onTap = playbackService.playAgain;
+        } else {
+          onTap = playbackService.start;
+        }
+
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4.0),
+          child: IconButton.filled(
+            tooltip: playerState == PlayerState.playing ? "暂停" : "播放",
+            onPressed: onTap,
+            iconSize: compact ? 22.0 : 26.0,
+            constraints: BoxConstraints.tightFor(width: size, height: size),
+            padding: EdgeInsets.zero,
+            icon: Icon(
+              playerState == PlayerState.playing
+                  ? Symbols.pause
+                  : Symbols.play_arrow,
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 中间下方的进度条与时间。
+class _BottomBarProgress extends StatefulWidget {
+  const _BottomBarProgress();
+
+  @override
+  State<_BottomBarProgress> createState() => _BottomBarProgressState();
+}
+
+class _BottomBarProgressState extends State<_BottomBarProgress> {
+  final dragPosition = ValueNotifier<double>(0.0);
+  bool isDragging = false;
+
+  @override
+  void dispose() {
+    dragPosition.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final playbackService = PlayService.instance.playbackService;
+
+    return ListenableBuilder(
+      listenable: playbackService,
+      builder: (context, _) {
+        return StreamBuilder<double>(
+          stream: playbackService.positionStream,
+          initialData: playbackService.position,
+          builder: (context, snapshot) {
+            // 每次重建时重新读取时长，避免切歌后进度条 max 停留在旧值。
+            final length = playbackService.length;
+            final hasTrack = playbackService.nowPlaying != null && length > 0;
+            final rawPos = snapshot.data ?? 0.0;
+            final pos = hasTrack ? rawPos.clamp(0.0, length) : 0.0;
+            return ValueListenableBuilder<double>(
+              valueListenable: dragPosition,
+              builder: (context, drag, _) {
+                final value =
+                    isDragging && hasTrack ? drag.clamp(0.0, length) : pos;
+                final shown = isDragging && hasTrack ? value : pos;
+                final timeStyle = TextStyle(
+                  color: scheme.onSecondaryContainer.withValues(alpha: 0.75),
+                  fontSize: 11.0,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                );
+                return SizedBox(
+                  height: 22.0,
+                  child: Row(
+                    children: [
+                      Text(
+                        Duration(milliseconds: (shown * 1000).toInt())
+                            .toStringHMMSS(),
+                        style: timeStyle,
+                      ),
+                      Expanded(
+                        child: SliderTheme(
+                          data: SliderThemeData(
+                            trackHeight: 2.5,
+                            thumbShape: const RoundSliderThumbShape(
+                              enabledThumbRadius: 4.5,
+                            ),
+                            overlayShape: const RoundSliderOverlayShape(
+                              overlayRadius: 9.0,
+                            ),
+                            activeTrackColor: scheme.onSecondaryContainer,
+                            inactiveTrackColor: scheme.onSecondaryContainer
+                                .withValues(alpha: 0.22),
+                            thumbColor: scheme.onSecondaryContainer,
+                            disabledActiveTrackColor:
+                                scheme.onSecondaryContainer
+                                    .withValues(alpha: 0.4),
+                            disabledInactiveTrackColor:
+                                scheme.onSecondaryContainer
+                                    .withValues(alpha: 0.18),
+                            disabledThumbColor: scheme.onSecondaryContainer
+                                .withValues(alpha: 0.5),
+                            overlayColor: scheme.onSecondaryContainer
+                                .withValues(alpha: 0.12),
+                          ),
+                          child: Slider(
+                            min: 0.0,
+                            max: hasTrack ? length : 1.0,
+                            value: value,
+                            onChanged: hasTrack
+                                ? (v) {
+                                    isDragging = true;
+                                    dragPosition.value = v;
+                                  }
+                                : null,
+                            onChangeEnd: hasTrack
+                                ? (v) {
+                                    setState(() {
+                                      isDragging = false;
+                                    });
+                                    playbackService.seek(v);
+                                  }
+                                : null,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        Duration(milliseconds: (length * 1000).toInt())
+                            .toStringHMMSS(),
+                        style: timeStyle,
+                      ),
+                    ],
+                  ),
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+/// 右侧：音量图标（可静音）+ 音量滑块。
+class _BottomBarVolume extends StatefulWidget {
+  const _BottomBarVolume({required this.showSlider});
+
+  final bool showSlider;
+
+  @override
+  State<_BottomBarVolume> createState() => _BottomBarVolumeState();
+}
+
+class _BottomBarVolumeState extends State<_BottomBarVolume> {
+  double? _dragValue;
+  double _lastNonZero = 1.0;
+
+  @override
+  void initState() {
+    super.initState();
+    final v = PlayService.instance.playbackService.volumeDsp;
+    if (v > 0.001) _lastNonZero = v;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final playbackService = PlayService.instance.playbackService;
+    final value = (_dragValue ?? playbackService.volumeDsp).clamp(0.0, 1.0);
+    final icon = value <= 0.001
+        ? Symbols.volume_off
+        : value < 0.5
+            ? Symbols.volume_down
+            : Symbols.volume_up;
+
+    final iconButton = IconButton(
+      tooltip: value <= 0.001 ? "取消静音" : "静音",
+      visualDensity: VisualDensity.compact,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 36.0, height: 36.0),
+      iconSize: 20.0,
+      color: scheme.onSecondaryContainer,
+      icon: Icon(icon),
+      onPressed: () {
+        if (playbackService.volumeDsp > 0.001) {
+          _lastNonZero = playbackService.volumeDsp;
+          playbackService.setVolumeDsp(0.0);
+        } else {
+          playbackService
+              .setVolumeDsp(_lastNonZero > 0.001 ? _lastNonZero : 1.0);
+        }
+        setState(() {
+          _dragValue = null;
+        });
+      },
+    );
+
+    if (!widget.showSlider) return iconButton;
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        iconButton,
+        SizedBox(
+          width: 130.0,
+          child: SliderTheme(
+            data: SliderThemeData(
+              trackHeight: 3.0,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5.0),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 10.0),
+              activeTrackColor: scheme.onSecondaryContainer,
+              inactiveTrackColor:
+                  scheme.onSecondaryContainer.withValues(alpha: 0.22),
+              thumbColor: scheme.onSecondaryContainer,
+              overlayColor:
+                  scheme.onSecondaryContainer.withValues(alpha: 0.12),
+            ),
+            child: Slider(
+              min: 0.0,
+              max: 1.0,
+              value: value,
+              onChanged: (v) {
+                if (v > 0.001) _lastNonZero = v;
+                setState(() {
+                  _dragValue = v;
+                });
+                playbackService.setVolumeDsp(v);
+              },
+              onChangeEnd: (v) {
+                if (v > 0.001) _lastNonZero = v;
+                setState(() {
+                  _dragValue = null;
+                });
+                playbackService.setVolumeDsp(v);
+              },
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

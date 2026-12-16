@@ -38,16 +38,12 @@ class SlideTransitionPage<T> extends CustomTransitionPage<T> {
     super.key,
   }) : super(
           transitionsBuilder: _transitionsBuilder,
-          // 自定义背景启用时页面底色半透明，保留滑动转场会在切换过程中
-          // 透出旧页面导致画面变暗/闪烁，因此改为即时切换。
-          transitionDuration: BackgroundProvider.instance.isActive
-              ? Duration.zero
-              : const Duration(milliseconds: 150),
-          reverseTransitionDuration: BackgroundProvider.instance.isActive
-              ? Duration.zero
-              : const Duration(milliseconds: 150),
+          transitionDuration: const Duration(milliseconds: 150),
+          reverseTransitionDuration: const Duration(milliseconds: 150),
         );
 
+  /// 原有滑动动画；自定义背景启用时页面底色透明（由全局背景层统一着色），
+  /// 切换期间隐藏被覆盖的旧页面，避免新旧内容重叠产生重影。
   static Widget _transitionsBuilder(
     BuildContext context,
     Animation<double> animation,
@@ -58,12 +54,21 @@ class SlideTransitionPage<T> extends CustomTransitionPage<T> {
       begin: const Offset(0, 0.10),
       end: const Offset(0, 0),
     );
-
-    return SlideTransition(
-      position: tween.animate(
-        CurvedAnimation(parent: animation, curve: Curves.fastOutSlowIn),
-      ),
+    final slide = tween.animate(
+      CurvedAnimation(parent: animation, curve: Curves.fastOutSlowIn),
+    );
+    return AnimatedBuilder(
+      animation: Listenable.merge([slide, secondaryAnimation]),
       child: child,
+      builder: (context, child) {
+        // 每帧动态判断背景状态，兼容「先打开页面再启用背景」的情况。
+        final hideOldPage = BackgroundProvider.instance.isActive &&
+            secondaryAnimation.value > 0.0;
+        return Opacity(
+          opacity: hideOldPage ? 0.0 : 1.0,
+          child: SlideTransition(position: slide, child: child),
+        );
+      },
     );
   }
 }
@@ -142,6 +147,12 @@ class Entry extends StatelessWidget {
                         blur: bg.blur,
                       ),
                     ),
+                    // 统一叠加半透明表面色：页面自身不再绘制底色，
+                    // 切换页面时底色保持稳定，不会因半透明页面叠加变暗。
+                    ColoredBox(
+                      color: scheme.surface
+                          .withValues(alpha: kBgContentSurfaceAlpha),
+                    ),
                     if (child != null) child,
                   ],
                 );
@@ -159,7 +170,30 @@ class Entry extends StatelessWidget {
         welcome ? app_paths.WELCOMING_PAGE : app_paths.UPDATING_DIALOG,
     routes: [
       ShellRoute(
-        builder: (context, state, page) => AppShell(page: page),
+        pageBuilder: (context, state, navigator) => CustomTransitionPage(
+          transitionDuration: const Duration(milliseconds: 300),
+          reverseTransitionDuration: const Duration(milliseconds: 300),
+          transitionsBuilder: (context, animation, secondaryAnimation, child) {
+            // 打开播放页时主界面快速淡出隐藏，避免透过半透明播放页看到
+            // 重影；关闭播放页时在末尾淡入恢复。
+            // 每帧动态判断背景状态，兼容「先打开页面再启用背景」的情况。
+            return AnimatedBuilder(
+              animation: secondaryAnimation,
+              child: child,
+              builder: (context, child) {
+                if (!BackgroundProvider.instance.isActive) return child!;
+                final s = secondaryAnimation.value;
+                final opacity = s <= 0.0
+                    ? 1.0
+                    : s < 0.25
+                        ? (1.0 - s / 0.25).clamp(0.0, 1.0)
+                        : 0.0;
+                return Opacity(opacity: opacity, child: child);
+              },
+            );
+          },
+          child: AppShell(page: navigator),
+        ),
         routes: [
           /// audios page
           GoRoute(
@@ -309,7 +343,10 @@ class Entry extends StatelessWidget {
 
             return SlideTransition(
               position: tween.animate(
-                CurvedAnimation(parent: animation, curve: Curves.fastOutSlowIn),
+                CurvedAnimation(
+                  parent: animation,
+                  curve: Curves.fastOutSlowIn,
+                ),
               ),
               child: child,
             );

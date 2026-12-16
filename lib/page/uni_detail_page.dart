@@ -162,10 +162,7 @@ class _UniDetailPageState<P, S, T> extends State<UniDetailPage<P, S, T>> {
     return ListenableBuilder(
       listenable: BackgroundProvider.instance,
       builder: (context, _) => ColoredBox(
-        color: backgroundAwareColor(
-          scheme.surface,
-          alpha: kBgContentSurfaceAlpha,
-        ),
+        color: backgroundAwareColor(scheme.surface),
         child: Padding(
           padding: const EdgeInsets.all(16.0),
           child: Column(

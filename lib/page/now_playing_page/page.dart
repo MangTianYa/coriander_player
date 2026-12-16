@@ -88,10 +88,7 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
         final bgActive = BackgroundProvider.instance.isActive;
         // 启用自定义背景时，与主页面保持一致：半透明 surface 底色 +
         // 自定义背景图，文字/图标改用 onSurface。
-        final pageSurface = backgroundAwareColor(
-          scheme.surface,
-          alpha: kBgContentSurfaceAlpha,
-        );
+        final pageSurface = backgroundAwareColor(scheme.surface);
         final pageTheme = bgActive
             ? theme.copyWith(
                 colorScheme: scheme.copyWith(

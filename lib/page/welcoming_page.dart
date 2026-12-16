@@ -20,10 +20,7 @@ class WelcomingPage extends StatelessWidget {
     return ListenableBuilder(
       listenable: BackgroundProvider.instance,
       builder: (context, _) => Scaffold(
-        backgroundColor: backgroundAwareColor(
-          scheme.surface,
-          alpha: kBgContentSurfaceAlpha,
-        ),
+        backgroundColor: backgroundAwareColor(scheme.surface),
         appBar: const PreferredSize(
           preferredSize: Size.fromHeight(48.0),
           child: _TitleBar(),
