@@ -1,0 +1,32 @@
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.buildDir = "../build"
+subprojects {
+    project.buildDir = "${rootProject.buildDir}/${project.name}"
+}
+
+// 统一把各插件子工程的 compileSdk 对齐到本机已安装的 android-35，
+// 避免部分插件声明 compileSdk 34 时触发自动下载 SDK 平台。
+// :app 使用 flutter.compileSdkVersion，不在此处覆盖。
+subprojects {
+    afterEvaluate { project ->
+        if (project.name != "app" && project.hasProperty("android")) {
+            project.android {
+                compileSdk = 35
+            }
+        }
+    }
+}
+
+subprojects {
+    project.evaluationDependsOn(":app")
+}
+
+tasks.register("clean", Delete) {
+    delete rootProject.buildDir
+}

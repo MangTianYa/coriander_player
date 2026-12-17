@@ -64,10 +64,15 @@ class _ThemeModeControlState extends State<ThemeModeControl> {
         ],
         selected: {settings.themeMode},
         onSelectionChanged: (newSelection) async {
-          if (newSelection.first == settings.themeMode) return;
+          if (newSelection.first == settings.themeMode &&
+              !settings.useSystemThemeMode) {
+            return;
+          }
 
           setState(() {
             settings.themeMode = newSelection.first;
+            // 手动选择深浅色时关闭「跟随系统主题模式」，立即生效
+            settings.useSystemThemeMode = false;
           });
           ThemeProvider.instance.applyThemeMode(settings.themeMode);
           await settings.saveSettings();
@@ -149,9 +154,11 @@ class _UseSystemThemeModeSwitchState extends State<UseSystemThemeModeSwitch> {
       action: Switch(
         value: settings.useSystemThemeMode,
         onChanged: (_) async {
+          final next = !settings.useSystemThemeMode;
           setState(() {
-            settings.useSystemThemeMode = !settings.useSystemThemeMode;
+            settings.useSystemThemeMode = next;
           });
+          ThemeProvider.instance.setUseSystemThemeMode(next);
           await settings.saveSettings();
         },
       ),

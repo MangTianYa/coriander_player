@@ -1,6 +1,6 @@
 # Coriander Player
 
-一款面向 Windows 的 **Material You** 风格本地音乐播放器，使用 **Flutter (Dart) + Rust + BASS** 构建。
+一款 **Material You** 风格的本地音乐播放器，使用 **Flutter (Dart) + Rust + BASS** 构建，支持 Windows 与 Android。
 
 ![音乐页](软件截图/音乐页.png)
 
@@ -38,14 +38,20 @@
 - **音量平衡（响度归一化）**：优先读取 ReplayGain / R128 标签；无标签的本地曲目用 BASS 解码 + EBU R128 在后台分析并缓存，目标 -14 LUFS、峰值上限 -1 dBFS，避免削波
 - **自动写入响度标签**：内置 [rsgain](https://github.com/complexlogic/rsgain)，检测到本地音乐缺少 ReplayGain 标签时自动写入（可在设置页关闭）；正在播放页与详细信息页会展示读取到的曲目/专辑增益与峰值，并提供音量平衡开关
 - **检查更新与一键覆盖安装**：指向本仓库 Releases，按版本号逐段比较并展示更新说明；点击「获取更新」直接下载最新安装包，静默覆盖安装后自动重启应用（安装到 Program Files 时会请求管理员权限）
-- **安装包与自动发布**：提供 Inno Setup 安装程序与便携版 zip；推送到 `main` 后 GitHub Actions 自动运行测试、递增版本号、构建并发布到 Releases（含详细更新日志与文件校验值）
+- **安装包与自动发布**：提供 Inno Setup 安装程序与便携版 zip；推送到 `main` 后 GitHub Actions 自动运行测试、递增版本号、构建并发布到 Releases（含详细更新日志与文件校验值）；Android 任务同时构建 **release** 与 **debug** 两个 APK（分别使用正式签名与调试签名并校验），上传 Actions 产物并附加到同一个 Release
+- **Android 版本**：原生前台播放服务与媒体通知（锁屏/通知栏控制、音频焦点、后台播放）、Android 15+ 120Hz 高刷新率适配、系统文件选择器导入自定义背景、SAF 文件夹授权、多用户安装脚本、应用内检查更新与 APK 安装
 - 新增单元与组件测试（`test/`），覆盖偏好序列化、搜索交互、音量平衡增益计算、响度标签显示、自动打标签筛选与版本号/安装包参数
 
 ## 安装
 
-1. 在 [Releases](https://github.com/MangTianYa/coriander_player/releases/latest) 下载安装包或便携版：
-   - `coriander_player-<版本号>-setup.exe`：安装程序，按向导安装即可（支持覆盖升级）
-   - `coriander_player-<版本号>-portable.zip`：便携版，解压后运行 `coriander_player.exe`
+1. 在 [Releases](https://github.com/MangTianYa/coriander_player/releases/latest) 下载安装包：
+   - Windows：
+     - `coriander_player-<版本号>-setup.exe`：安装程序，按向导安装即可（支持覆盖升级）
+     - `coriander_player-<版本号>-portable.zip`：便携版，解压后运行 `coriander_player.exe`
+   - Android（仅 arm64-v8a，要求 Android 5.0+）：
+     - `coriander_player-<版本号>-android-release.apk`：正式版，使用 **release 签名**，开启混淆与资源压缩，体积小、性能更好，推荐日常使用
+     - `coriander_player-<版本号>-android-debug.apk`：调试版，使用 **debug 签名**，包含调试信息与日志，便于排查问题
+     > release 与 debug 包签名不同，**不能相互覆盖安装**；切换版本前请先卸载旧包（会清除应用数据）。
 2. 也可以使用 scoop 安装（bucket 由社区维护）：
    ```sh
    scoop bucket add jin https://github.com/jinzhongjia/scoop-bucket
@@ -175,7 +181,81 @@ ISCC.exe installer\coriander_player.iss
   ```
   空值仅影响「反馈」功能，不影响其他功能；CI 会在构建前自动生成该空桩。
 - 桌面歌词为独立子进程，需要另行编译 [desktop_lyric](https://github.com/Ferry-200/desktop_lyric) 并将产物放到软件目录的 `desktop_lyric/` 下。
-- 发布流程见 `.github/workflows/release.yml`：推送到 `main` 后自动运行测试、递增版本号（patch）、构建并发布安装包与便携版到 Releases，并生成详细更新日志与 SHA-256 校验值；也可在 Actions 页面手动触发并选择递增类型（patch / minor / major）或预发布。版本号解析与写入脚本位于 `.github/scripts/`。
+- 发布流程见 `.github/workflows/release.yml`：推送到 `main` 后自动运行测试、递增版本号（patch）、构建并发布 Windows 安装包与便携版到 Releases，并生成详细更新日志与 SHA-256 校验值；随后 `android` 任务分别构建 Android release / debug APK，校验两者签名（release 必须与正式 keystore 一致，debug 必须为独立的调试签名），上传 Actions 产物（`coriander_player-<版本号>-android`）并附加到同一个 GitHub Release。也可在 Actions 页面手动触发并选择递增类型（patch / minor / major）或预发布。版本号解析与写入脚本位于 `.github/scripts/`。
+- Android CI 需要在仓库 `Settings → Secrets and variables → Actions` 配置以下 secrets（缺少任一时 `android` 任务会直接失败，避免 release 包误用调试签名）：
+
+  | Secret | 说明 |
+  | --- | --- |
+  | `ANDROID_KEYSTORE_BASE64` | `coriander-release.jks` 的 Base64 编码（Linux：`base64 -w0 android/app/coriander-release.jks`；PowerShell：`[Convert]::ToBase64String([IO.File]::ReadAllBytes("android/app/coriander-release.jks"))`） |
+  | `ANDROID_KEYSTORE_PASSWORD` | keystore 密码 |
+  | `ANDROID_KEY_ALIAS` | 密钥别名（如 `coriander`） |
+  | `ANDROID_KEY_PASSWORD` | 密钥密码 |
+
+### 安卓构建（release / debug 双版本）
+
+环境要求：
+
+- **Flutter 3.27.4**（Dart 3.6.x，stable）
+- **JDK 17**（Android Gradle 插件要求）
+- **Android SDK**（platform 35 / build-tools，需接受许可）
+- **Rust** 工具链 + Android 目标：`rustup target add aarch64-linux-android`
+- 仅支持 `arm64-v8a`（`android/app/build.gradle` 的 `abiFilters` 已限定），最低 Android 5.0（API 21），targetSdk 35
+
+签名配置（两个版本使用各自独立的签名）：
+
+| 版本 | 签名方式 | 说明 |
+| --- | --- | --- |
+| `release` | 正式签名（`android/key.properties`） | 配置后使用 `signingConfigs.release`（`android/app/coriander-release.jks`）；未配置时本地回退 debug 签名（仅用于测试，CI 中要求必须配置） |
+| `debug` | 调试签名（`signingConfigs.debug`） | Android Gradle 插件自动生成的 `~/.android/debug.keystore`，与 release 签名相互独立 |
+
+`android/key.properties` 格式（已被 `.gitignore` 排除，请勿提交）：
+
+```properties
+storeFile=coriander-release.jks
+storePassword=<keystore 密码>
+keyAlias=<别名>
+keyPassword=<key 密码>
+```
+
+生成 keystore 示例：
+
+```sh
+keytool -genkeypair -v -keystore android/app/coriander-release.jks -alias coriander \
+  -keyalg RSA -keysize 2048 -validity 10000 -storepass <密码> -keypass <密码> \
+  -dname "CN=Coriander Player"
+```
+
+构建命令：
+
+```sh
+flutter pub get
+flutter build apk --release   # 产物：build/app/outputs/flutter-apk/app-release.apk（release 签名）
+flutter build apk --debug     # 产物：build/app/outputs/flutter-apk/app-debug.apk（debug 签名）
+```
+
+安装到设备请使用下方「安卓安装」脚本（多用户系统仅安装到当前用户）。
+
+### 安卓安装（多用户系统仅安装到当前用户）
+
+Android 多用户（机主 / 工作资料 / 访客 / 隐私空间等）下，不带 `--user` 的 `adb install` 会把应用安装到所有用户。只安装到当前正在使用的用户请使用脚本：
+
+```powershell
+# Windows PowerShell
+scripts\install_android.ps1
+# 或指定 APK：scripts\install_android.ps1 -Apk build\app\outputs\flutter-apk\app-debug.apk
+```
+
+```sh
+# Git Bash / macOS / Linux
+scripts/install_android.sh
+# 或指定 APK：scripts/install_android.sh build/app/outputs/flutter-apk/app-debug.apk
+```
+
+脚本通过 `am get-current-user` 获取当前用户，执行 `adb install -r --user <当前用户>`，并清理其他用户中的同一应用（加 `--keep-others` / `-KeepOthers` 可跳过清理）；不指定 APK 时默认使用 `build/app/outputs/flutter-apk/` 下最新的 debug / profile / release 包。等价的手动命令：
+
+```sh
+adb install -r --user "$(adb shell am get-current-user | tr -d '\r')" build/app/outputs/flutter-apk/app-debug.apk
+```
 
 ## 运行测试
 
@@ -202,9 +282,11 @@ lib/
   src/bass/                       BASS / BASSWASAPI 的 dart:ffi 绑定与 BassPlayer 封装
   src/rust/                       flutter_rust_bridge 生成代码
 rust/src/api/                     Rust 原生能力（标签读取、SMTC、系统主题、字体、日志等）
+android/                          Android 工程（Kotlin 原生桥 MainActivity、前台播放服务 MediaPlaybackService、BASS jniLibs 等）
 installer/                        Inno Setup 安装脚本
+scripts/                          安卓安装脚本（多用户系统仅安装到当前用户）
 test/                             Dart 单元与组件测试
-.github/workflows/                GitHub Actions 发布流程
+.github/workflows/                GitHub Actions 发布流程（Windows 与 Android release/debug 构建）
 ```
 
 用户数据保存在 `文档\coriander_player\` 目录下（`index.json`、`playlists.json`、`lyric_source.json`、`settings.json`、`app_preference.json`、`jellyfin.json`、`jellyfin_songs.json`）。
@@ -214,6 +296,7 @@ test/                             Dart 单元与组件测试
 - **UI**：Flutter（Material 3 / Material You）、`go_router`、`provider`
 - **音频播放**：Un4seen BASS（`bass.dll`）、BASSWASAPI（`basswasapi.dll`）与 BASSMIX（`bassmix.dll`），通过 `dart:ffi` 调用
 - **原生能力**：Rust + `flutter_rust_bridge`，使用 `lofty` 读取音频标签、`windows-rs` 接入 SMTC / 系统主题
+- **Android 原生**：Kotlin（`MainActivity` 平台桥、`MediaPlaybackService` 前台播放服务与 MediaSession、BASS `jniLibs`）
 - **平台集成**：`window_manager`、`hotkey_manager`、`tray_manager` 等
 
 ## 致谢

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 允许明文 HTTP：局域网 Jellyfin 等自建服务常用 http:// 地址。
+     默认 targetSdk >= 28 会阻止明文流量，这里显式放开。 -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

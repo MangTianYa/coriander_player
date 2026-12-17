@@ -1,7 +1,4 @@
 use flutter_rust_bridge::frb;
-use windows::UI::ViewManagement::{UIColorType, UISettings};
-
-use super::logger::log_to_dart;
 
 pub struct SystemTheme {
     /// a, r, g, b
@@ -11,35 +8,61 @@ pub struct SystemTheme {
 }
 
 impl SystemTheme {
+    #[allow(dead_code)]
     fn default() -> Self {
         SystemTheme {
+            // 白色前景 → 判定为暗色主题
             fore: (255, 255, 255, 255),
-            accent: (0, 0, 0, 0),
+            // 默认强调色（Material 紫）
+            accent: (255, 103, 80, 164),
         }
     }
+}
 
-    fn from_ui_settings(ui_settings: UISettings) -> Result<Self, windows::core::Error> {
-        let fore = ui_settings.GetColorValue(UIColorType::Foreground)?;
-        let accent = ui_settings.GetColorValue(UIColorType::Accent)?;
+#[cfg(target_os = "windows")]
+mod imp {
+    use super::super::logger::log_to_dart;
+    use super::SystemTheme;
+    use flutter_rust_bridge::frb;
+    use windows::UI::ViewManagement::{UIColorType, UISettings};
 
-        Ok(SystemTheme {
-            fore: (fore.A, fore.R, fore.G, fore.B),
-            accent: (accent.A, accent.R, accent.G, accent.B),
-        })
-    }
+    impl SystemTheme {
+        fn from_ui_settings(ui_settings: UISettings) -> Result<Self, windows::core::Error> {
+            let fore = ui_settings.GetColorValue(UIColorType::Foreground)?;
+            let accent = ui_settings.GetColorValue(UIColorType::Accent)?;
 
-    fn _get_system_theme() -> Result<SystemTheme, windows::core::Error> {
-        SystemTheme::from_ui_settings(UISettings::new()?)
-    }
+            Ok(SystemTheme {
+                fore: (fore.A, fore.R, fore.G, fore.B),
+                accent: (accent.A, accent.R, accent.G, accent.B),
+            })
+        }
 
-    #[frb(sync)]
-    pub fn get_system_theme() -> SystemTheme {
-        match Self::_get_system_theme() {
-            Ok(value) => value,
-            Err(err) => {
-                log_to_dart(format!("fail to get sys theme: {}", err));
-                return SystemTheme::default();
+        fn _get_system_theme() -> Result<SystemTheme, windows::core::Error> {
+            SystemTheme::from_ui_settings(UISettings::new()?)
+        }
+
+        #[frb(sync)]
+        pub fn get_system_theme() -> SystemTheme {
+            match Self::_get_system_theme() {
+                Ok(value) => value,
+                Err(err) => {
+                    log_to_dart(format!("fail to get sys theme: {}", err));
+                    return SystemTheme::default();
+                }
             }
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+mod imp {
+    use super::SystemTheme;
+    use flutter_rust_bridge::frb;
+
+    impl SystemTheme {
+        #[frb(sync)]
+        pub fn get_system_theme() -> SystemTheme {
+            SystemTheme::default()
         }
     }
 }

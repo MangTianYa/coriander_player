@@ -26,6 +26,8 @@ class DesktopLyricService extends ChangeNotifier {
   bool isLocked = false;
 
   Future<void> startDesktopLyric() async {
+    // 桌面歌词仅 Windows 支持
+    if (!Platform.isWindows) return;
     final desktopLyricPath = path.join(
       path.dirname(Platform.resolvedExecutable),
       "desktop_lyric",

@@ -1,13 +1,16 @@
+import 'dart:io';
+
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/app_settings.dart';
 import 'package:coriander_player/component/build_index_state_view.dart';
+import 'package:coriander_player/component/folder_picker.dart';
 import 'package:coriander_player/component/settings_tile.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/library/playlist.dart';
 import 'package:coriander_player/lyric/lyric_source.dart';
 import 'package:coriander_player/play_service/auto_tag_service.dart';
 import 'package:coriander_player/play_service/play_service.dart';
-import 'package:filepicker_windows/filepicker_windows.dart';
+import 'package:coriander_player/src/bass/bass_player.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
@@ -25,7 +28,9 @@ class _VolumeBalanceControlState extends State<VolumeBalanceControl> {
   Widget build(BuildContext context) {
     return SettingsTile(
       description: "音量平衡",
-      subtitle: "自动统一不同歌曲的响度，本地音乐首次播放时后台分析（目标 -14 LUFS）",
+      subtitle: Platform.isAndroid
+          ? "自动统一不同歌曲的响度，仅使用音乐文件中的 ReplayGain / R128 响度标签（不做本地分析）"
+          : "自动统一不同歌曲的响度，本地音乐首次播放时后台分析（目标 -14 LUFS）",
       action: Switch(
         value: playbackService.volumeBalanceEnabled,
         onChanged: (value) async {
@@ -35,6 +40,73 @@ class _VolumeBalanceControlState extends State<VolumeBalanceControl> {
           await AppPreference.instance.save();
         },
       ),
+    );
+  }
+}
+
+/// 安卓音频输出模式（AAudio / OpenSL ES / AudioTrack）切换。
+class AndroidOutputControl extends StatelessWidget {
+  const AndroidOutputControl({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final playbackService = PlayService.instance.playbackService;
+
+    return ValueListenableBuilder<AndroidAudioOutput>(
+      valueListenable: playbackService.androidOutput,
+      builder: (context, mode, _) {
+        return Material(
+          color: scheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(24.0),
+          clipBehavior: Clip.antiAlias,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20.0, 16.0, 20.0, 20.0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  "音频输出模式",
+                  style: TextStyle(
+                    color: scheme.onSurface,
+                    fontSize: 16.0,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                const SizedBox(height: 2.0),
+                Text(
+                  "切换安卓音频输出后端，立即生效并自动保存；若出现无声或卡顿可尝试其它模式",
+                  style: TextStyle(
+                    color: scheme.onSurfaceVariant,
+                    fontSize: 13.0,
+                  ),
+                ),
+                const SizedBox(height: 14.0),
+                SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<AndroidAudioOutput>(
+                    showSelectedIcon: false,
+                    expandedInsets: EdgeInsets.zero,
+                    segments: [
+                      for (final item in AndroidAudioOutput.values)
+                        ButtonSegment<AndroidAudioOutput>(
+                          value: item,
+                          label: Text(item.label),
+                        ),
+                    ],
+                    selected: {mode},
+                    onSelectionChanged: (selection) async {
+                      final target = selection.first;
+                      if (target == mode) return;
+                      await playbackService.setAndroidOutput(target);
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -159,15 +231,21 @@ class _AudioLibraryEditorDialogState extends State<AudioLibraryEditorDialog> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final screenSize = MediaQuery.sizeOf(context);
+    final dialogWidth =
+        (screenSize.width - 48.0).clamp(280.0, 450.0).toDouble();
+    final dialogHeight =
+        (screenSize.height * 0.75).clamp(280.0, 450.0).toDouble();
 
     return Dialog(
-      insetPadding: EdgeInsets.zero,
+      insetPadding:
+          const EdgeInsets.symmetric(horizontal: 16.0, vertical: 24.0),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12.0),
       ),
       child: SizedBox(
-        height: 450.0,
-        width: 450.0,
+        height: dialogHeight,
+        width: dialogWidth,
         child: Padding(
           padding: const EdgeInsets.all(16.0),
           child: Column(
@@ -223,7 +301,10 @@ class _AudioLibraryEditorDialogState extends State<AudioLibraryEditorDialog> {
                                     readPlaylists(),
                                     readLyricSources(),
                                   ]);
-                                  AutoTagService.instance.start();
+                                  // 安卓端没有内置 rsgain，跳过自动写入标签
+                                  if (!Platform.isAndroid) {
+                                    AutoTagService.instance.start();
+                                  }
                                   if (context.mounted) {
                                     Navigator.pop(context);
                                   }
@@ -240,14 +321,11 @@ class _AudioLibraryEditorDialogState extends State<AudioLibraryEditorDialog> {
                 children: [
                   TextButton(
                     onPressed: () async {
-                      final dirPicker = DirectoryPicker();
-                      dirPicker.title = "选择文件夹";
-
-                      final dir = dirPicker.getDirectory();
-                      if (dir == null) return;
+                      final folder = await pickMusicFolder(context);
+                      if (folder == null || !mounted) return;
 
                       setState(() {
-                        folders.add(dir.path);
+                        folders.add(folder);
                       });
                     },
                     child: const Text("添加"),

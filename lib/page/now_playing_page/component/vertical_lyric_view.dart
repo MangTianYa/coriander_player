@@ -180,7 +180,7 @@ class _VerticalLyricScrollViewState extends State<_VerticalLyricScrollView> {
     });
   }
 
-  /// 当前歌词行100%不透明度，其他歌词行18%透明度
+  /// 当前歌词行100%不透明度，其他歌词行38%透明度（保证在毛玻璃背景上可读）
   /// 把[lyricTileKeys]绑在当前歌词行上
   List<LyricViewTile> _generateLyricTiles(int mainLine) {
     return List.generate(
@@ -189,7 +189,7 @@ class _VerticalLyricScrollViewState extends State<_VerticalLyricScrollView> {
         double opacity = 1.0;
         if ((mainLine >= 1 && i <= mainLine - 1) ||
             (mainLine < widget.lyric.lines.length - 1 && i >= mainLine + 1)) {
-          opacity = 0.18;
+          opacity = 0.38;
         }
         return LyricViewTile(
           key: lyricTileKeys[i],

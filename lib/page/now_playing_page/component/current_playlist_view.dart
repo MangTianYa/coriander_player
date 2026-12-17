@@ -42,7 +42,7 @@ class _CurrentPlaylistViewState extends State<CurrentPlaylistView> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.all(8.0),
+            padding: const EdgeInsets.fromLTRB(20.0, 14.0, 64.0, 6.0),
             child: Text(
               "播放列表",
               style: TextStyle(
@@ -94,27 +94,50 @@ class _PlaylistViewItem extends StatelessWidget {
     var playbackService = PlayService.instance.playbackService;
     final item = playbackService.playlist.value[index];
     final scheme = Theme.of(context).colorScheme;
-    return InkWell(
-      borderRadius: BorderRadius.circular(8.0),
-      onTap: () {
-        playbackService.playIndexOfPlaylist(index);
-      },
-      child: Padding(
-        padding: const EdgeInsets.all(8.0),
-        child: DefaultTextStyle(
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(color: scheme.onSecondaryContainer, fontSize: 14),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(item.title),
-              Text("${item.artist} - ${item.album}"),
-            ],
+    return ListenableBuilder(
+      listenable: playbackService,
+      builder: (context, _) {
+        final isCurrent = playbackService.playlistIndex == index;
+        final primaryColor =
+            isCurrent ? scheme.primary : scheme.onSecondaryContainer;
+        return InkWell(
+          borderRadius: BorderRadius.circular(8.0),
+          onTap: () {
+            playbackService.playIndexOfPlaylist(index);
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 6.0),
+            child: DefaultTextStyle(
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: primaryColor, fontSize: 14),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.title,
+                    style: TextStyle(
+                      color: primaryColor,
+                      fontSize: 15,
+                      fontWeight: isCurrent ? FontWeight.w600 : FontWeight.w500,
+                    ),
+                  ),
+                  Text(
+                    "${item.artist} - ${item.album}",
+                    style: TextStyle(
+                      color: isCurrent
+                          ? scheme.primary.withValues(alpha: 0.82)
+                          : scheme.onSecondaryContainer.withValues(alpha: 0.72),
+                      fontSize: 13,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

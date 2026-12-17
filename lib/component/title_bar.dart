@@ -1,5 +1,7 @@
 // ignore_for_file: camel_case_types
 
+import 'dart:io';
+
 import 'package:coriander_player/app_exit.dart';
 import 'package:coriander_player/app_settings.dart';
 import 'package:coriander_player/component/horizontal_lyric_view.dart';
@@ -8,6 +10,12 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:window_manager/window_manager.dart';
+
+/// 桌面端用 [DragToMoveArea] 支持拖动窗口，安卓端直接返回子组件。
+Widget dragArea({required Widget child}) {
+  if (!Platform.isWindows) return child;
+  return DragToMoveArea(child: child);
+}
 
 class TitleBar extends StatelessWidget {
   const TitleBar({super.key});
@@ -46,7 +54,7 @@ class _TitleBar_Small extends StatelessWidget {
             const SizedBox(width: 8.0),
             const NavBackBtn(),
             Expanded(
-              child: DragToMoveArea(
+              child: dragArea(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8.0),
                   child: Text(
@@ -78,7 +86,7 @@ class _TitleBar_Medium extends StatelessWidget {
           child: Center(child: NavBackBtn()),
         ),
         Expanded(
-          child: DragToMoveArea(
+          child: dragArea(
             child: Row(
               children: [
                 Text(
@@ -119,7 +127,7 @@ class _TitleBar_Large extends StatelessWidget {
           const NavBackBtn(),
           const SizedBox(width: 8.0),
           Expanded(
-            child: DragToMoveArea(
+            child: dragArea(
               child: Row(
                 children: [
                   SizedBox(
@@ -201,6 +209,7 @@ class _WindowControllsState extends State<WindowControlls> with WindowListener {
   @override
   void initState() {
     super.initState();
+    if (!Platform.isWindows) return;
     windowManager.addListener(this);
     // 拦截系统关闭（如 Alt+F4），统一走 _exitApp 的保存流程
     windowManager.setPreventClose(true);
@@ -272,7 +281,7 @@ class _WindowControllsState extends State<WindowControlls> with WindowListener {
 
   @override
   void dispose() {
-    windowManager.removeListener(this);
+    if (Platform.isWindows) windowManager.removeListener(this);
     super.dispose();
   }
 
@@ -315,6 +324,8 @@ class _WindowControllsState extends State<WindowControlls> with WindowListener {
 
   @override
   Widget build(BuildContext context) {
+    // 安卓端没有桌面窗口控制按钮
+    if (!Platform.isWindows) return const SizedBox.shrink();
     return Wrap(
       spacing: 8.0,
       children: [

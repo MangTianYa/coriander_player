@@ -20,10 +20,12 @@ Future<void> exitApplication() async {
   _exitingApp = true;
 
   // 先隐藏窗口，避免等待保存与释放音频资源期间窗口滞留造成退出卡顿。
-  try {
-    await windowManager.hide();
-  } catch (err, trace) {
-    LOGGER.e("[exit app] hide window failed: $err", stackTrace: trace);
+  if (Platform.isWindows) {
+    try {
+      await windowManager.hide();
+    } catch (err, trace) {
+      LOGGER.e("[exit app] hide window failed: $err", stackTrace: trace);
+    }
   }
 
   try {
@@ -38,6 +40,12 @@ Future<void> exitApplication() async {
     ]);
   } catch (err, trace) {
     LOGGER.e("[exit app] $err", stackTrace: trace);
+  }
+
+  if (!Platform.isWindows) {
+    // 安卓端没有窗口可关闭，保存与释放资源后直接返回
+    PlayService.instance.close();
+    return;
   }
 
   try {

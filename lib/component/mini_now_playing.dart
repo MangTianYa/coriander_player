@@ -1,5 +1,7 @@
+import 'dart:async';
+
 import 'package:coriander_player/app_paths.dart' as app_paths;
-import 'package:coriander_player/background_provider.dart';
+import 'package:coriander_player/component/pixel_ui.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/play_service/playback_service.dart';
 import 'package:coriander_player/src/bass/bass_player.dart';
@@ -9,107 +11,156 @@ import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 /// 底部播放栏：歌曲信息、切歌、播放/暂停、播放模式、进度与音量。
-class MiniNowPlaying extends StatelessWidget {
+class MiniNowPlaying extends StatefulWidget {
   const MiniNowPlaying({super.key});
 
   @override
+  State<MiniNowPlaying> createState() => _MiniNowPlayingState();
+}
+
+class _MiniNowPlayingState extends State<MiniNowPlaying> {
+  /// 本次竖向拖拽向上累计的距离（像素），用于判断上滑手势
+  double _upDragDistance = 0.0;
+
+  void _openNowPlaying() {
+    context.push(app_paths.NOW_PLAYING_PAGE);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: BackgroundProvider.instance,
-      builder: (context, _) {
-        final theme = Theme.of(context);
-        final scheme = theme.colorScheme;
-        final bgActive = BackgroundProvider.instance.isActive;
-        final effectiveScheme = bgActive
-            ? scheme.copyWith(
-                secondaryContainer:
-                    scheme.secondaryContainer.withValues(alpha: 0.88),
-                surfaceContainer:
-                    scheme.surfaceContainer.withValues(alpha: 0.78),
-              )
-            : scheme;
-        return Theme(
-          data: theme.copyWith(colorScheme: effectiveScheme),
-          child: Material(
-            color: effectiveScheme.secondaryContainer,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                border: Border(
-                  top: BorderSide(
-                    color: effectiveScheme.outlineVariant
-                        .withValues(alpha: 0.45),
-                  ),
-                ),
-              ),
-              child: SizedBox(
-                height: 84.0,
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final width = constraints.maxWidth;
-                    final showVolumeSlider = width >= 860;
-                    final compact = width < 700;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    // 启用自定义背景时，主题配色已替换为半透明版本（见 BackgroundProvider）
+    // RepaintBoundary 隔离迷你播放栏，进度条每 50ms 刷新时不会连带重绘整页背景
+    return RepaintBoundary(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onVerticalDragStart: (_) => _upDragDistance = 0.0,
+        onVerticalDragUpdate: (details) {
+          // 向上滑动时 delta.dy 为负
+          _upDragDistance += -details.delta.dy;
+        },
+        onVerticalDragEnd: (details) {
+          final velocity = details.primaryVelocity ?? 0.0;
+          final distance = _upDragDistance;
+          _upDragDistance = 0.0;
+          // 慢速上滑超过 24 像素，或快速上滑（速度超过阈值）都打开播放页
+          if (distance > 24.0 || velocity < -250.0) {
+            _openNowPlaying();
+          }
+        },
+        child: Material(
+          color: scheme.secondaryContainer,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              // Pixel 风格下迷你播放栏为圆角卡片，无需顶部分割线
+              border: isPixelUi
+                  ? null
+                  : Border(
+                      top: BorderSide(
+                        color: scheme.outlineVariant.withValues(alpha: 0.45),
+                      ),
+                    ),
+            ),
+            child: SizedBox(
+              height: 84.0,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final width = constraints.maxWidth;
+                  // 手机竖屏等窄屏：信息 + 播放/下一曲，进度条单独占一行
+                  if (width < 600.0) {
                     return Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12.0),
-                      child: Row(
+                      padding: const EdgeInsets.fromLTRB(8.0, 4.0, 8.0, 2.0),
+                      child: Column(
                         children: [
                           const Expanded(
-                            flex: 3,
-                            child: _NowPlayingInfoSection(),
-                          ),
-                          Expanded(
-                            flex: compact ? 5 : 4,
-                            child: _NowPlayingCenterControls(
-                              compact: compact,
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: _NowPlayingInfoSection(compact: true),
+                                ),
+                                _PlayPauseButton(compact: true),
+                                _NextButton(),
+                              ],
                             ),
                           ),
-                          if (showVolumeSlider)
-                            const Expanded(
-                              flex: 3,
-                              child: Align(
-                                alignment: Alignment.centerRight,
-                                child: _BottomBarVolume(showSlider: true),
-                              ),
-                            )
-                          else
-                            const Padding(
-                              padding: EdgeInsets.only(left: 4.0),
-                              child: _BottomBarVolume(showSlider: false),
-                            ),
+                          const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 8.0),
+                            child: _BottomBarProgress(),
+                          ),
                         ],
                       ),
                     );
-                  },
-                ),
+                  }
+                  final showVolumeSlider = width >= 860;
+                  final compact = width < 700;
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12.0),
+                    child: Row(
+                      children: [
+                        const Expanded(
+                          flex: 3,
+                          child: _NowPlayingInfoSection(),
+                        ),
+                        Expanded(
+                          flex: compact ? 5 : 4,
+                          child: _NowPlayingCenterControls(
+                            compact: compact,
+                          ),
+                        ),
+                        if (showVolumeSlider)
+                          const Expanded(
+                            flex: 3,
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: _BottomBarVolume(showSlider: true),
+                            ),
+                          )
+                        else
+                          const Padding(
+                            padding: EdgeInsets.only(left: 4.0),
+                            child: _BottomBarVolume(showSlider: false),
+                          ),
+                      ],
+                    ),
+                  );
+                },
               ),
             ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }
 
 /// 左侧：封面、歌曲名、艺术家，点击打开正在播放页。
 class _NowPlayingInfoSection extends StatelessWidget {
-  const _NowPlayingInfoSection();
+  const _NowPlayingInfoSection({this.compact = false});
+
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final playbackService = PlayService.instance.playbackService;
+    final coverSize = compact ? 42.0 : 52.0;
 
     return InkWell(
       borderRadius: BorderRadius.circular(8.0),
       onTap: () => context.push(app_paths.NOW_PLAYING_PAGE),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4.0, vertical: 6.0),
+        padding: EdgeInsets.symmetric(
+          horizontal: 4.0,
+          vertical: compact ? 2.0 : 6.0,
+        ),
         child: ListenableBuilder(
           listenable: playbackService,
           builder: (context, _) {
             final nowPlaying = playbackService.nowPlaying;
             final placeholder = Icon(
               Symbols.broken_image,
-              size: 44.0,
+              size: coverSize,
               color: scheme.onSecondaryContainer,
             );
 
@@ -118,23 +169,23 @@ class _NowPlayingInfoSection extends StatelessWidget {
                 nowPlaying != null
                     ? FutureBuilder(
                         future: nowPlaying.cover,
-                        builder: (context, snapshot) => switch (
-                            snapshot.connectionState) {
+                        builder: (context, snapshot) =>
+                            switch (snapshot.connectionState) {
                           ConnectionState.done => snapshot.data == null
                               ? placeholder
                               : ClipRRect(
                                   borderRadius: BorderRadius.circular(8.0),
                                   child: Image(
                                     image: snapshot.data!,
-                                    width: 52.0,
-                                    height: 52.0,
+                                    width: coverSize,
+                                    height: coverSize,
                                     errorBuilder: (_, __, ___) => placeholder,
                                   ),
                                 ),
-                          _ => const SizedBox(
-                              width: 52.0,
-                              height: 52.0,
-                              child: Center(
+                          _ => SizedBox(
+                              width: coverSize,
+                              height: coverSize,
+                              child: const Center(
                                 child: SizedBox(
                                   width: 20.0,
                                   height: 20.0,
@@ -374,10 +425,20 @@ class _PlayPauseButton extends StatelessWidget {
             iconSize: compact ? 22.0 : 26.0,
             constraints: BoxConstraints.tightFor(width: size, height: size),
             padding: EdgeInsets.zero,
-            icon: Icon(
-              playerState == PlayerState.playing
-                  ? Symbols.pause
-                  : Symbols.play_arrow,
+            icon: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 180),
+              switchInCurve: Curves.easeOutBack,
+              switchOutCurve: Curves.easeIn,
+              transitionBuilder: (child, animation) => ScaleTransition(
+                scale: animation,
+                child: FadeTransition(opacity: animation, child: child),
+              ),
+              child: Icon(
+                playerState == PlayerState.playing
+                    ? Symbols.pause
+                    : Symbols.play_arrow,
+                key: ValueKey(playerState == PlayerState.playing),
+              ),
             ),
           ),
         );
@@ -396,11 +457,35 @@ class _BottomBarProgress extends StatefulWidget {
 
 class _BottomBarProgressState extends State<_BottomBarProgress> {
   final dragPosition = ValueNotifier<double>(0.0);
+  final displayPosition = ValueNotifier<double>(0.0);
   bool isDragging = false;
+  StreamSubscription<double>? _positionSub;
+  DateTime _lastUpdate = DateTime.fromMillisecondsSinceEpoch(0);
+  double _lastPos = -1;
+
+  @override
+  void initState() {
+    super.initState();
+    final playbackService = PlayService.instance.playbackService;
+    displayPosition.value = playbackService.position;
+    // 进度条只需约 4Hz 刷新（时间显示精确到秒、滑块视觉平滑）；
+    // 避免按播放器 20Hz 的进度流重建界面，持续以 20fps 调度整机渲染帧。
+    _positionSub = playbackService.positionStream.listen((pos) {
+      final now = DateTime.now();
+      final jumped = _lastPos < 0 || (pos - _lastPos).abs() > 1.0;
+      if (jumped || now.difference(_lastUpdate).inMilliseconds >= 250) {
+        _lastUpdate = now;
+        _lastPos = pos;
+        displayPosition.value = pos;
+      }
+    });
+  }
 
   @override
   void dispose() {
+    _positionSub?.cancel();
     dragPosition.dispose();
+    displayPosition.dispose();
     super.dispose();
   }
 
@@ -409,97 +494,97 @@ class _BottomBarProgressState extends State<_BottomBarProgress> {
     final scheme = Theme.of(context).colorScheme;
     final playbackService = PlayService.instance.playbackService;
 
-    return ListenableBuilder(
-      listenable: playbackService,
-      builder: (context, _) {
-        return StreamBuilder<double>(
-          stream: playbackService.positionStream,
-          initialData: playbackService.position,
-          builder: (context, snapshot) {
-            // 每次重建时重新读取时长，避免切歌后进度条 max 停留在旧值。
-            final length = playbackService.length;
-            final hasTrack = playbackService.nowPlaying != null && length > 0;
-            final rawPos = snapshot.data ?? 0.0;
-            final pos = hasTrack ? rawPos.clamp(0.0, length) : 0.0;
-            return ValueListenableBuilder<double>(
-              valueListenable: dragPosition,
-              builder: (context, drag, _) {
-                final value =
-                    isDragging && hasTrack ? drag.clamp(0.0, length) : pos;
-                final shown = isDragging && hasTrack ? value : pos;
-                final timeStyle = TextStyle(
-                  color: scheme.onSecondaryContainer.withValues(alpha: 0.75),
-                  fontSize: 11.0,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                );
-                return SizedBox(
-                  height: 22.0,
-                  child: Row(
-                    children: [
-                      Text(
-                        Duration(milliseconds: (shown * 1000).toInt())
-                            .toStringHMMSS(),
-                        style: timeStyle,
-                      ),
-                      Expanded(
-                        child: SliderTheme(
-                          data: SliderThemeData(
-                            trackHeight: 2.5,
-                            thumbShape: const RoundSliderThumbShape(
-                              enabledThumbRadius: 4.5,
+    return RepaintBoundary(
+      child: ListenableBuilder(
+        listenable: playbackService,
+        builder: (context, _) {
+          return ValueListenableBuilder<double>(
+            valueListenable: displayPosition,
+            builder: (context, rawPos, _) {
+              // 每次重建时重新读取时长，避免切歌后进度条 max 停留在旧值。
+              final length = playbackService.length;
+              final hasTrack = playbackService.nowPlaying != null && length > 0;
+              final pos = hasTrack ? rawPos.clamp(0.0, length) : 0.0;
+              return ValueListenableBuilder<double>(
+                valueListenable: dragPosition,
+                builder: (context, drag, _) {
+                  final value =
+                      isDragging && hasTrack ? drag.clamp(0.0, length) : pos;
+                  final shown = isDragging && hasTrack ? value : pos;
+                  final timeStyle = TextStyle(
+                    color: scheme.onSecondaryContainer.withValues(alpha: 0.75),
+                    fontSize: 11.0,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  );
+                  return SizedBox(
+                    height: 22.0,
+                    child: Row(
+                      children: [
+                        Text(
+                          Duration(milliseconds: (shown * 1000).toInt())
+                              .toStringHMMSS(),
+                          style: timeStyle,
+                        ),
+                        Expanded(
+                          child: SliderTheme(
+                            data: SliderThemeData(
+                              trackHeight: 2.5,
+                              thumbShape: const RoundSliderThumbShape(
+                                enabledThumbRadius: 4.5,
+                              ),
+                              overlayShape: const RoundSliderOverlayShape(
+                                overlayRadius: 9.0,
+                              ),
+                              activeTrackColor: scheme.onSecondaryContainer,
+                              inactiveTrackColor: scheme.onSecondaryContainer
+                                  .withValues(alpha: 0.22),
+                              thumbColor: scheme.onSecondaryContainer,
+                              disabledActiveTrackColor: scheme
+                                  .onSecondaryContainer
+                                  .withValues(alpha: 0.4),
+                              disabledInactiveTrackColor: scheme
+                                  .onSecondaryContainer
+                                  .withValues(alpha: 0.18),
+                              disabledThumbColor: scheme.onSecondaryContainer
+                                  .withValues(alpha: 0.5),
+                              overlayColor: scheme.onSecondaryContainer
+                                  .withValues(alpha: 0.12),
                             ),
-                            overlayShape: const RoundSliderOverlayShape(
-                              overlayRadius: 9.0,
+                            child: Slider(
+                              min: 0.0,
+                              max: hasTrack ? length : 1.0,
+                              value: value,
+                              onChanged: hasTrack
+                                  ? (v) {
+                                      isDragging = true;
+                                      dragPosition.value = v;
+                                    }
+                                  : null,
+                              onChangeEnd: hasTrack
+                                  ? (v) {
+                                      setState(() {
+                                        isDragging = false;
+                                      });
+                                      playbackService.seek(v);
+                                    }
+                                  : null,
                             ),
-                            activeTrackColor: scheme.onSecondaryContainer,
-                            inactiveTrackColor: scheme.onSecondaryContainer
-                                .withValues(alpha: 0.22),
-                            thumbColor: scheme.onSecondaryContainer,
-                            disabledActiveTrackColor:
-                                scheme.onSecondaryContainer
-                                    .withValues(alpha: 0.4),
-                            disabledInactiveTrackColor:
-                                scheme.onSecondaryContainer
-                                    .withValues(alpha: 0.18),
-                            disabledThumbColor: scheme.onSecondaryContainer
-                                .withValues(alpha: 0.5),
-                            overlayColor: scheme.onSecondaryContainer
-                                .withValues(alpha: 0.12),
-                          ),
-                          child: Slider(
-                            min: 0.0,
-                            max: hasTrack ? length : 1.0,
-                            value: value,
-                            onChanged: hasTrack
-                                ? (v) {
-                                    isDragging = true;
-                                    dragPosition.value = v;
-                                  }
-                                : null,
-                            onChangeEnd: hasTrack
-                                ? (v) {
-                                    setState(() {
-                                      isDragging = false;
-                                    });
-                                    playbackService.seek(v);
-                                  }
-                                : null,
                           ),
                         ),
-                      ),
-                      Text(
-                        Duration(milliseconds: (length * 1000).toInt())
-                            .toStringHMMSS(),
-                        style: timeStyle,
-                      ),
-                    ],
-                  ),
-                );
-              },
-            );
-          },
-        );
-      },
+                        Text(
+                          Duration(milliseconds: (length * 1000).toInt())
+                              .toStringHMMSS(),
+                          style: timeStyle,
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              );
+            },
+          );
+        },
+      ),
     );
   }
 }
@@ -575,8 +660,7 @@ class _BottomBarVolumeState extends State<_BottomBarVolume> {
               inactiveTrackColor:
                   scheme.onSecondaryContainer.withValues(alpha: 0.22),
               thumbColor: scheme.onSecondaryContainer,
-              overlayColor:
-                  scheme.onSecondaryContainer.withValues(alpha: 0.12),
+              overlayColor: scheme.onSecondaryContainer.withValues(alpha: 0.12),
             ),
             child: Slider(
               min: 0.0,

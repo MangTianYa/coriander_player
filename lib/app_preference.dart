@@ -6,7 +6,9 @@ import 'package:coriander_player/page/now_playing_page/component/lyric_view_cont
 import 'package:coriander_player/page/now_playing_page/page.dart';
 import 'package:coriander_player/page/uni_page.dart';
 import 'package:coriander_player/play_service/playback_service.dart';
+import 'package:coriander_player/src/bass/bass_player.dart';
 import 'package:coriander_player/utils.dart';
+import 'package:path/path.dart' as path;
 
 class PagePreference {
   int sortMethod;
@@ -84,6 +86,12 @@ class PlaybackPreference {
   /// 上一次关闭应用时是否处于随机播放。
   bool lastPlayedShuffle;
 
+  /// 上一次关闭应用时是否正在播放（用于重启后恢复播放/暂停状态）。
+  bool lastPlayedPlaying;
+
+  /// 安卓音频输出后端（AAudio / OpenSL ES / AudioTrack）。
+  AndroidAudioOutput androidOutput;
+
   PlaybackPreference(
     this.playMode,
     this.volumeDsp, {
@@ -94,6 +102,8 @@ class PlaybackPreference {
     this.lastPlayedPlaylistPaths = const [],
     this.lastPlayedPlaylistBackupPaths = const [],
     this.lastPlayedShuffle = false,
+    this.lastPlayedPlaying = false,
+    this.androidOutput = AndroidAudioOutput.aaudio,
   });
 
   Map toMap() => {
@@ -106,6 +116,8 @@ class PlaybackPreference {
         "lastPlayedPlaylistPaths": lastPlayedPlaylistPaths,
         "lastPlayedPlaylistBackupPaths": lastPlayedPlaylistBackupPaths,
         "lastPlayedShuffle": lastPlayedShuffle,
+        "lastPlayedPlaying": lastPlayedPlaying,
+        "androidOutput": androidOutput.name,
       };
 
   factory PlaybackPreference.fromMap(Map map) => PlaybackPreference(
@@ -120,6 +132,9 @@ class PlaybackPreference {
         lastPlayedPlaylistBackupPaths:
             _stringList(map["lastPlayedPlaylistBackupPaths"]),
         lastPlayedShuffle: map["lastPlayedShuffle"] as bool? ?? false,
+        lastPlayedPlaying: map["lastPlayedPlaying"] as bool? ?? false,
+        androidOutput:
+            AndroidAudioOutput.fromString(map["androidOutput"] as String?),
       );
 
   static List<String> _stringList(dynamic value) {
@@ -168,7 +183,7 @@ class AppPreference {
   Future<void> save() async {
     try {
       final supportPath = (await getAppDataDir()).path;
-      final appPreferencePath = "$supportPath\\app_preference.json";
+      final appPreferencePath = path.join(supportPath, "app_preference.json");
 
       Map prefMap = {
         "audiosPagePref": audiosPagePref.toMap(),
@@ -197,7 +212,7 @@ class AppPreference {
   static Future<void> read() async {
     try {
       final supportPath = (await getAppDataDir()).path;
-      final appPreferencePath = "$supportPath\\app_preference.json";
+      final appPreferencePath = path.join(supportPath, "app_preference.json");
 
       final prefJson = await File(appPreferencePath).readAsString();
       final Map prefMap = json.decode(prefJson);

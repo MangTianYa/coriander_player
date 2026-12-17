@@ -86,6 +86,16 @@ class AppSettings {
   /// 自定义背景图片模糊程度（0 ~ 40）。
   double customBackgroundBlur = 0.0;
 
+  /// 启用自定义背景时，界面卡片 / 面板的不透明度（0.15 ~ 1.0），
+  /// 越小界面越透明，越能透出背景图片（毛玻璃效果）。
+  double customBackgroundSurfaceOpacity = 0.62;
+
+  /// 播放页全屏高斯模糊强度（0 ~ 60）。
+  double nowPlayingBlur = 24.0;
+
+  /// 全局高斯模糊强度（0 ~ 60）：统一控制应用背景、各半透明毛玻璃面板与播放页的模糊程度。
+  double uiBlur = 24.0;
+
   late String artistSplitPattern = artistSeparator.join("|");
 
   static final AppSettings _instance = AppSettings._();
@@ -93,6 +103,11 @@ class AppSettings {
   static AppSettings get instance => _instance;
 
   static ThemeMode getWindowsThemeMode() {
+    if (Platform.isAndroid) {
+      final brightness =
+          WidgetsBinding.instance.platformDispatcher.platformBrightness;
+      return brightness == Brightness.dark ? ThemeMode.dark : ThemeMode.light;
+    }
     final systemTheme = SystemTheme.getSystemTheme();
 
     final isDarkMode = (((5 * systemTheme.fore.$3) +
@@ -103,6 +118,10 @@ class AppSettings {
   }
 
   static int getWindowsTheme() {
+    if (Platform.isAndroid) {
+      // 安卓端默认使用 Material 紫色主题色
+      return 0xFF6750A4;
+    }
     final systemTheme = SystemTheme.getSystemTheme();
     return Color.fromARGB(
       systemTheme.accent.$1,
@@ -158,7 +177,7 @@ class AppSettings {
   static Future<void> readFromJson() async {
     try {
       final supportPath = (await getAppDataDir()).path;
-      final settingsPath = "$supportPath\\settings.json";
+      final settingsPath = path.join(supportPath, "settings.json");
 
       final settingsStr = File(settingsPath).readAsStringSync();
       Map settingsMap = json.decode(settingsStr);
@@ -237,6 +256,19 @@ class AppSettings {
       if (cbb is num) {
         _instance.customBackgroundBlur = cbb.toDouble();
       }
+      final cbs = settingsMap["CustomBackgroundSurfaceOpacity"];
+      if (cbs is num) {
+        _instance.customBackgroundSurfaceOpacity =
+            cbs.toDouble().clamp(0.15, 1.0);
+      }
+      final npb = settingsMap["NowPlayingBlur"];
+      if (npb is num) {
+        _instance.nowPlayingBlur = npb.toDouble().clamp(0.0, 60.0);
+      }
+      final ublur = settingsMap["UiBlur"];
+      if (ublur is num) {
+        _instance.uiBlur = ublur.toDouble().clamp(0.0, 60.0);
+      }
     } catch (err, trace) {
       LOGGER.e(err, stackTrace: trace);
     }
@@ -244,8 +276,12 @@ class AppSettings {
 
   Future<void> saveSettings() async {
     try {
-      final isMaximized = await windowManager.isMaximized();
-      final isFullScreen = await windowManager.isFullScreen();
+      var isMaximized = false;
+      var isFullScreen = false;
+      if (Platform.isWindows) {
+        isMaximized = await windowManager.isMaximized();
+        isFullScreen = await windowManager.isFullScreen();
+      }
       final settingsMap = {
         "Version": version,
         "ThemeMode": themeMode == ThemeMode.dark,
@@ -262,12 +298,15 @@ class AppSettings {
         "CustomBackgroundPath": customBackgroundPath,
         "CustomBackgroundOpacity": customBackgroundOpacity,
         "CustomBackgroundBlur": customBackgroundBlur,
+        "CustomBackgroundSurfaceOpacity": customBackgroundSurfaceOpacity,
+        "NowPlayingBlur": nowPlayingBlur,
+        "UiBlur": uiBlur,
       };
 
       // 只有在窗口不是最大化且不是全屏时才保存窗口尺寸
       // 这样windowSize始终保存的是窗口化时的尺寸
       Size sizeToSave = windowSize;
-      if (!isMaximized && !isFullScreen) {
+      if (Platform.isWindows && !isMaximized && !isFullScreen) {
         sizeToSave = await windowManager.getSize();
       }
       settingsMap["WindowSize"] =
@@ -275,7 +314,7 @@ class AppSettings {
 
       final settingsStr = json.encode(settingsMap);
       final supportPath = (await getAppDataDir()).path;
-      final settingsPath = "$supportPath\\settings.json";
+      final settingsPath = path.join(supportPath, "settings.json");
       final output = await File(settingsPath).create(recursive: true);
       output.writeAsStringSync(settingsStr);
     } catch (err, trace) {

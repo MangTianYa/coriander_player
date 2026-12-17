@@ -1,5 +1,9 @@
 import 'package:coriander_player/app_preference.dart';
+import 'package:coriander_player/app_settings.dart';
 import 'package:coriander_player/component/audio_tile.dart';
+import 'package:coriander_player/component/pixel_ui.dart';
+import 'package:coriander_player/play_service/play_service.dart';
+import 'package:coriander_player/src/rust/api/tag_reader.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/page/uni_page.dart';
@@ -15,9 +19,40 @@ final _searchTextCache = Expando<String>("audioSearchText");
 String _searchTextOf(Audio audio) => _searchTextCache[audio] ??=
     "${audio.title}\n${audio.artist}\n${audio.album}".toLowerCase();
 
-class AudiosPage extends StatelessWidget {
+class AudiosPage extends StatefulWidget {
   final Audio? locateTo;
   const AudiosPage({super.key, this.locateTo});
+
+  @override
+  State<AudiosPage> createState() => _AudiosPageState();
+}
+
+class _AudiosPageState extends State<AudiosPage> {
+  bool _refreshing = false;
+
+  /// 重新读取音乐文件：更新索引（重新扫描新增 / 修改的音乐标签）并重新载入曲库。
+  Future<void> _refreshLibrary() async {
+    if (_refreshing) return;
+    setState(() => _refreshing = true);
+    try {
+      final supportPath = (await getAppDataDir()).path;
+      await for (final action in updateIndex(indexPath: supportPath)) {
+        LOGGER.i("[update index] ${action.progress}: ${action.message}");
+      }
+      await AudioLibrary.initFromIndex();
+      PlayService.instance.playbackService.startBalanceScan();
+      if (!mounted) return;
+      setState(() {});
+      showTextOnSnackBar(
+        "音乐库已刷新：${AudioLibrary.instance.audioCollection.length} 首乐曲",
+      );
+    } catch (err, trace) {
+      LOGGER.e("[refresh library] $err", stackTrace: trace);
+      if (mounted) showTextOnSnackBar("刷新失败：$err");
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -31,10 +66,10 @@ class AudiosPage extends StatelessWidget {
       contentBuilder: (context, item, i, multiSelectController) => AudioTile(
         audioIndex: i,
         playlist: contentList,
-        focus: item == locateTo,
+        focus: item == widget.locateTo,
         multiSelectController: multiSelectController,
       ),
-      enableShufflePlay: true,
+      enableShufflePlay: !isPixelUi,
       enableSortMethod: true,
       enableSortOrder: true,
       enableContentViewSwitch: true,
@@ -42,7 +77,19 @@ class AudiosPage extends StatelessWidget {
       searchHintText: "搜索歌曲",
       searchPredicate: (audio, query) => _searchTextOf(audio).contains(query),
       searchResultSubtitle: (matched, total) => "$matched / $total 首乐曲",
-      locateTo: locateTo,
+      onRefresh: _refreshLibrary,
+      refreshing: _refreshing,
+      locateTo: widget.locateTo,
+      header: isPixelUi ? const PixelAtAGlanceCard() : null,
+      floatingActionButton: isPixelUi
+          ? FloatingActionButton.extended(
+              tooltip: "随机播放",
+              onPressed: () => PlayService.instance.playbackService
+                  .shuffleAndPlay(contentList),
+              icon: const Icon(Symbols.shuffle),
+              label: const Text("随机播放"),
+            )
+          : null,
       multiSelectController: multiSelectController,
       multiSelectViewActions: [
         AddAllToPlaylist(multiSelectController: multiSelectController),

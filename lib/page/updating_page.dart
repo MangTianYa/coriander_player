@@ -68,10 +68,15 @@ class _UpdatingStateViewState extends State<UpdatingStateView> {
     ]);
     // 恢复上一次关闭应用时正在播放的乐曲与进度（保持暂停，等待用户继续播放）
     PlayService.instance.playbackService.restoreLastPlayed();
-    // 先为缺少 ReplayGain 标签的本地曲目自动写入标签，完成后再启动响度分析
-    AutoTagService.instance.start().whenComplete(() {
+    // 先为缺少 ReplayGain 标签的本地曲目自动写入标签（仅桌面端有内置 rsgain），
+    // 完成后再启动响度分析
+    if (Platform.isAndroid) {
       PlayService.instance.playbackService.startBalanceScan();
-    });
+    } else {
+      AutoTagService.instance.start().whenComplete(() {
+        PlayService.instance.playbackService.startBalanceScan();
+      });
+    }
     _subscription?.cancel();
     final ctx = context;
     if (ctx.mounted) {

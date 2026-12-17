@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'package:coriander_player/app_settings.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 class ThemeProvider extends ChangeNotifier {
   ColorScheme lightScheme = ColorScheme.fromSeed(
@@ -14,12 +17,50 @@ class ThemeProvider extends ChangeNotifier {
     brightness: Brightness.dark,
   );
 
+  /// Android 12+ 系统动态取色（Monet）主色，null 表示系统不支持。
+  int? systemAccentColor;
+
   String? fontFamily = AppSettings.instance.fontFamily;
+
+  /// 安卓端使用系统动态取色（Material You）初始化主题。
+  Future<void> initAndroidDynamicColor() async {
+    if (!Platform.isAndroid) return;
+    try {
+      final accent = await const MethodChannel("coriander_player/platform")
+          .invokeMethod<int>("getSystemAccentColor");
+      if (accent != null) {
+        systemAccentColor = accent;
+      }
+    } catch (_) {}
+    final seed = Color(
+      AppSettings.instance.useSystemTheme
+          ? (systemAccentColor ?? AppSettings.instance.defaultTheme)
+          : AppSettings.instance.defaultTheme,
+    );
+    lightScheme = ColorScheme.fromSeed(
+      seedColor: seed,
+      brightness: Brightness.light,
+    );
+    darkScheme = ColorScheme.fromSeed(
+      seedColor: seed,
+      brightness: Brightness.dark,
+    );
+    notifyListeners();
+  }
 
   ColorScheme get currScheme =>
       themeMode == ThemeMode.dark ? darkScheme : lightScheme;
 
   ThemeMode themeMode = AppSettings.instance.themeMode;
+
+  /// 是否跟随系统深浅色模式（运行中也会随系统切换实时变化）。
+  bool get useSystemThemeMode => AppSettings.instance.useSystemThemeMode;
+
+  /// 开关「跟随系统主题模式」，立即生效并通知界面重建。
+  void setUseSystemThemeMode(bool value) {
+    AppSettings.instance.useSystemThemeMode = value;
+    notifyListeners();
+  }
 
   static ThemeProvider? _instance;
 
@@ -99,6 +140,8 @@ class ThemeProvider extends ChangeNotifier {
   }
 
   void applyThemeFromAudio(Audio audio) {
+    // 安卓端保持 Material You 系统动态取色，不随封面变色
+    if (Platform.isAndroid) return;
     if (!AppSettings.instance.dynamicTheme) return;
 
     audio.cover.then((image) {

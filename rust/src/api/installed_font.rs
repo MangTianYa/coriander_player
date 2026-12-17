@@ -83,14 +83,23 @@ fn _read_fonts_in_folder(path: &Path, result: &mut Vec<InstalledFont>) -> anyhow
 }
 
 fn _get_installed_fonts() -> Result<Vec<InstalledFont>, anyhow::Error> {
-    let mut installed_fonts: Vec<InstalledFont> = vec![];
+    #[cfg(not(target_os = "windows"))]
+    {
+        // 非 Windows 平台暂不枚举系统字体
+        Ok(vec![])
+    }
 
-    let system_installed_fonts_path = Path::new("C:\\Windows\\Fonts");
-    let _ = _read_fonts_in_folder(system_installed_fonts_path, &mut installed_fonts);
+    #[cfg(target_os = "windows")]
+    {
+        let mut installed_fonts: Vec<InstalledFont> = vec![];
 
-    let user_installed_fonts_path =
-        PathBuf::from(env::var("USERPROFILE")?).join("AppData\\Local\\Microsoft\\Windows\\Fonts");
-    let _ = _read_fonts_in_folder(&user_installed_fonts_path, &mut installed_fonts);
+        let system_installed_fonts_path = Path::new("C:\\Windows\\Fonts");
+        let _ = _read_fonts_in_folder(system_installed_fonts_path, &mut installed_fonts);
 
-    Ok(installed_fonts)
+        let user_installed_fonts_path =
+            PathBuf::from(env::var("USERPROFILE")?).join("AppData\\Local\\Microsoft\\Windows\\Fonts");
+        let _ = _read_fonts_in_folder(&user_installed_fonts_path, &mut installed_fonts);
+
+        Ok(installed_fonts)
+    }
 }

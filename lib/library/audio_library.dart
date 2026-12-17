@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'dart:ui';
 import 'package:coriander_player/app_settings.dart';
 import 'package:coriander_player/src/rust/api/tag_reader.dart';
@@ -31,6 +32,87 @@ String? Function(String sourceId)? jellyfinStreamUrlResolver;
 
 /// 由 Jellyfin 模块注册：根据封面所在 item id 实时生成带鉴权的图片地址。
 String? Function(String coverItemId)? jellyfinCoverUrlResolver;
+
+Future<Directory>? _coverCacheDirFuture;
+bool _coverCachePruned = false;
+
+/// 封面缩略图磁盘缓存目录（应用数据目录下的 cover_cache）。
+Future<Directory> _getCoverCacheDir() async {
+  final future = _coverCacheDirFuture ??= () async {
+    final base = await getAppDataDir();
+    final dir = Directory("${base.path}${Platform.pathSeparator}cover_cache");
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    if (!_coverCachePruned) {
+      _coverCachePruned = true;
+      // 后台清理过期缓存，不阻塞封面加载
+      _pruneCoverCache(dir);
+    }
+    return dir;
+  }();
+  try {
+    return await future;
+  } catch (_) {
+    _coverCacheDirFuture = null;
+    rethrow;
+  }
+}
+
+/// 清理封面缓存：删除 30 天未访问的文件；若文件数仍超过 2000，
+/// 按最近访问时间从旧到新删除多余部分。
+Future<void> _pruneCoverCache(Directory dir) async {
+  try {
+    const maxAge = Duration(days: 30);
+    const maxFiles = 2000;
+    final now = DateTime.now();
+    final entries = <MapEntry<File, DateTime>>[];
+    await for (final entity in dir.list()) {
+      if (entity is! File || !entity.path.endsWith(".img")) continue;
+      try {
+        final stat = await entity.stat();
+        if (now.difference(stat.modified) > maxAge) {
+          await entity.delete();
+        } else {
+          entries.add(MapEntry(entity, stat.modified));
+        }
+      } catch (_) {}
+    }
+    if (entries.length > maxFiles) {
+      entries.sort((a, b) => a.value.compareTo(b.value));
+      final removeCount = entries.length - maxFiles;
+      for (var i = 0; i < removeCount; i++) {
+        try {
+          await entries[i].key.delete();
+        } catch (_) {}
+      }
+    }
+  } catch (_) {
+    // 清理失败不影响正常使用
+  }
+}
+
+/// 稳定的 32 位 FNV-1a 哈希，用于生成缓存文件名（不依赖运行时随机种子）。
+String _coverCacheKey(String input) {
+  var hash = 0x811c9dc5;
+  for (final code in input.codeUnits) {
+    hash ^= code;
+    hash = (hash * 0x01000193) & 0xFFFFFFFF;
+  }
+  return "${input.length.toRadixString(16)}_${hash.toRadixString(16).padLeft(8, '0')}";
+}
+
+Future<void> _writeCoverCache(File file, Uint8List bytes) async {
+  try {
+    final tmp = File(
+      "${file.path}.${DateTime.now().microsecondsSinceEpoch}.tmp",
+    );
+    await tmp.writeAsBytes(bytes, flush: false);
+    await tmp.rename(file.path);
+  } catch (_) {
+    // 缓存写入失败不影响正常显示
+  }
+}
 
 /// from index.json
 class AudioLibrary {
@@ -72,7 +154,7 @@ class AudioLibrary {
   static Future<void> initFromIndex() async {
     try {
       final supportPath = (await getAppDataDir()).path;
-      final indexPath = "$supportPath\\index.json";
+      final indexPath = "$supportPath${Platform.pathSeparator}index.json";
 
       final indexStr = File(indexPath).readAsStringSync();
       final Map indexJson = json.decode(indexStr);
@@ -99,6 +181,7 @@ class AudioLibrary {
   }
 
   void _buildCollections() {
+    audioCollection.clear();
     for (var f in folders) {
       audioCollection.addAll(f.audios);
     }
@@ -242,7 +325,7 @@ class Audio {
   /// ReplayGain 专辑峰值（线性）。
   double? replayGainAlbumPeak;
 
-  ImageProvider? _cover;
+  Future<ImageProvider?>? _coverFuture;
 
   /// 是否为远程音源
   bool get isRemote => source != AudioSourceType.local;
@@ -345,6 +428,38 @@ class Audio {
       return ResizeImage(NetworkImage(sizedUrl), width: w, height: h);
     }
 
+    // 安卓端：封面缩略图缓存到磁盘，重启应用后无需重新读取音频文件标签。
+    if (Platform.isAndroid) {
+      try {
+        final cacheDir = await _getCoverCacheDir();
+        final key = _coverCacheKey("$path|$modified|$w|$h");
+        final cacheFile =
+            File("${cacheDir.path}${Platform.pathSeparator}$key.img");
+        if (await cacheFile.exists()) {
+          final bytes = await cacheFile.readAsBytes();
+          if (bytes.isNotEmpty) {
+            // 更新访问时间，供 LRU 清理判断
+            cacheFile
+                .setLastModified(DateTime.now())
+                .then((_) {}, onError: (_) {});
+            return MemoryImage(bytes);
+          }
+        }
+
+        final pic = await getPictureFromPath(
+          path: path,
+          width: w,
+          height: h,
+        );
+        if (pic == null) return null;
+        // 后台写入磁盘缓存，不阻塞当前显示
+        _writeCoverCache(cacheFile, pic);
+        return MemoryImage(pic);
+      } catch (err) {
+        LOGGER.w("[cover cache] $err");
+      }
+    }
+
     return getPictureFromPath(
       path: path,
       width: w,
@@ -356,31 +471,68 @@ class Audio {
     });
   }
 
-  /// 缓存ImageProvider而不是Uint8List（bytes）
+  /// 缓存 ImageProvider而不是Uint8List（bytes）
   /// 缓存bytes时，每次加载图片都要重新解码，内存占用很大。快速滚动时能到700mb
   /// 缓存ImageProvider不用重新解码。快速滚动时最多250mb
   /// 48*48
   Future<ImageProvider?> get cover {
-    if (_cover == null) {
-      return _getResizedPic(width: 48, height: 48).then((value) {
-        if (value == null) return null;
-
-        _cover = value;
-        return _cover;
-      });
-    }
-    return Future.value(_cover);
+    // 复用同一个 Future，避免同一首歌被重复读取封面（例如列表项重建/多个组件同时请求）
+    return _coverFuture ??= _getResizedPic(width: 48, height: 48)
+        .then<ImageProvider?>((value) => value)
+        .catchError((_) => null);
   }
 
-  /// audio detail page 不需要频繁调用，所以不缓存图片
+  /// audio detail page 不需要频繁调用，缓存 Future 避免重建时重复读取
   /// 200 * 200
-  Future<ImageProvider?> get mediumCover =>
-      _getResizedPic(width: 200, height: 200);
+  Future<ImageProvider?>? _mediumCoverFuture;
+  Future<ImageProvider?> get mediumCover => _mediumCoverFuture ??=
+      _getResizedPic(width: 200, height: 200).catchError((_) => null);
 
   /// now playing 不需要频繁调用，所以不缓存图片
   /// size: 400 * devicePixelRatio（屏幕缩放大小）
   Future<ImageProvider?> get largeCover =>
       _getResizedPic(width: 400, height: 400);
+
+  Future<Uint8List?>? _artworkFuture;
+
+  /// 获取用于系统媒体控制（通知栏 / 锁屏 / 状态栏媒体卡片）的封面原始字节。
+  /// 本地音源从文件标签读取，远程音源从服务器下载；结果按曲目实例缓存。
+  Future<Uint8List?> getArtworkBytes({int size = 512}) {
+    return _artworkFuture ??= () async {
+      try {
+        if (isRemote) {
+          if (coverItemId == null) return null;
+          final base = jellyfinCoverUrlResolver?.call(coverItemId!);
+          if (base == null) return null;
+          final sep = base.contains("?") ? "&" : "?";
+          final url = "$base${sep}fillWidth=$size&fillHeight=$size";
+          final client = HttpClient();
+          try {
+            final request = await client.getUrl(Uri.parse(url));
+            final response = await request.close();
+            if (response.statusCode != 200) return null;
+            final builder = BytesBuilder(copy: false);
+            await for (final chunk in response) {
+              builder.add(chunk);
+            }
+            final bytes = builder.takeBytes();
+            return bytes.isEmpty ? null : bytes;
+          } finally {
+            client.close();
+          }
+        }
+        final bytes = await getPictureFromPath(
+          path: path,
+          width: size,
+          height: size,
+        );
+        return (bytes == null || bytes.isEmpty) ? null : bytes;
+      } catch (err) {
+        LOGGER.w("[artwork] $err");
+        return null;
+      }
+    }();
+  }
 
   @override
   String toString() {
@@ -407,8 +559,7 @@ class Artist {
 
   /// 只能用在artist detail page
   /// 200*200
-  Future<ImageProvider?> get picture =>
-      works.first._getResizedPic(width: 200, height: 200);
+  Future<ImageProvider?> get picture => works.first.mediumCover;
 
   Artist({required this.name});
 }
@@ -424,8 +575,7 @@ class Album {
 
   /// 只能用在album detail page
   /// 200*200
-  Future<ImageProvider?> get cover =>
-      works.first._getResizedPic(width: 200, height: 200);
+  Future<ImageProvider?> get cover => works.first.mediumCover;
 
   Album({required this.name});
 }

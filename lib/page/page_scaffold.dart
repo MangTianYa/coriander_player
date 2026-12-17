@@ -1,4 +1,5 @@
 import 'package:coriander_player/background_provider.dart';
+import 'package:coriander_player/component/pixel_ui.dart';
 import 'package:coriander_player/component/responsive_builder.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -37,28 +38,29 @@ class PageScaffold extends StatelessWidget {
         switch (screenType) {
           case ScreenType.small:
             {
-              final List<Widget> foldedRow1 = [];
-              int count = 0;
-              for (int i = actions.length - 1;
-                  i > 0 && count < 2;
-                  --i, ++count) {
-                if (count == 1) foldedRow1.add(const SizedBox(width: 8.0));
+              // 小屏幕直接展示前两个操作（如搜索 + 刷新），其余折叠进「更多」菜单
+              final directCount = actions.length >= 2 ? 2 : 1;
+              final direct = actions.sublist(0, directCount);
+              final folded = actions.sublist(directCount);
 
-                foldedRow1.add(actions[i]);
-              }
-
-              final List<Widget> foldedColumn = [];
-              if (foldedRow1.isNotEmpty) {
+              final foldedColumn = <Widget>[];
+              if (folded.length >= 2) {
+                final row = <Widget>[];
+                for (int i = folded.length - 1, count = 0;
+                    i >= 0 && count < 2;
+                    --i, ++count) {
+                  if (count == 1) row.add(const SizedBox(width: 8.0));
+                  row.add(folded[i]);
+                }
                 foldedColumn.add(Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: foldedRow1,
+                  children: row,
                 ));
-              }
-
-              if (actions.length >= 4) {
-                for (var i = actions.length - 1 - count; i > 0; --i) {
-                  foldedColumn.add(actions[i]);
+                for (var i = folded.length - 3; i >= 0; --i) {
+                  foldedColumn.add(folded[i]);
                 }
+              } else {
+                foldedColumn.addAll(folded);
               }
 
               final menuStyle = MenuStyle(
@@ -71,11 +73,14 @@ class PageScaffold extends StatelessWidget {
 
               rowChildren = [
                 subtitle == null ? onlyTitle(scheme) : withSubtitle(scheme),
-                const SizedBox(width: 16.0),
-                actions.first,
+                const SizedBox(width: 12.0),
+                for (int i = 0; i < direct.length; ++i) ...[
+                  if (i > 0) const SizedBox(width: 4.0),
+                  direct[i],
+                ],
                 if (foldedColumn.isNotEmpty)
                   Padding(
-                    padding: const EdgeInsets.only(left: 16.0),
+                    padding: const EdgeInsets.only(left: 8.0),
                     child: MenuAnchor(
                       style: menuStyle,
                       menuChildren: foldedColumn,
@@ -137,7 +142,11 @@ class PageScaffold extends StatelessWidget {
     return Expanded(
       child: Text(
         title,
-        style: TextStyle(fontSize: 32.0, color: scheme.onSurface),
+        style: TextStyle(
+          fontSize: 32.0,
+          color: scheme.onSurface,
+          fontWeight: isPixelUi ? FontWeight.w500 : null,
+        ),
         overflow: TextOverflow.ellipsis,
       ),
     );
@@ -150,12 +159,19 @@ class PageScaffold extends StatelessWidget {
         children: [
           Text(
             title,
-            style: TextStyle(fontSize: 28.0, color: scheme.onSurface),
+            style: TextStyle(
+              fontSize: 28.0,
+              color: scheme.onSurface,
+              fontWeight: isPixelUi ? FontWeight.w500 : null,
+            ),
             overflow: TextOverflow.ellipsis,
           ),
           Text(
             subtitle!,
-            style: TextStyle(fontSize: 14.0, color: scheme.onSurface),
+            style: TextStyle(
+              fontSize: 14.0,
+              color: isPixelUi ? scheme.onSurfaceVariant : scheme.onSurface,
+            ),
             overflow: TextOverflow.ellipsis,
           )
         ],

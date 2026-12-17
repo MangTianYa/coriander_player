@@ -1,17 +1,28 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:coriander_player/android_media_session.dart';
+import 'package:coriander_player/app_lifecycle.dart';
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/app_settings.dart';
 import 'package:coriander_player/background_provider.dart';
 import 'package:coriander_player/entry.dart';
 import 'package:coriander_player/hotkeys_helper.dart';
+import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/library/jellyfin/jellyfin_source.dart';
+import 'package:coriander_player/library/playlist.dart';
+import 'package:coriander_player/lyric/lyric_source.dart';
+import 'package:coriander_player/play_service/loudness_service.dart';
+import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/src/rust/api/logger.dart';
+import 'package:coriander_player/src/rust/api/tag_reader.dart';
 import 'package:coriander_player/src/rust/frb_generated.dart';
 import 'package:coriander_player/theme_provider.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as path;
 import 'package:window_manager/window_manager.dart';
 
 Future<void> initWindow() async {
@@ -49,37 +60,135 @@ Future<void> loadPrefFont() async {
   }
 }
 
+/// 安卓端启动初始化（替代 UpdatingPage 的加载流程）：
+/// 更新索引 → 载入曲库 / 歌单 / 歌词来源 / 响度数据 → 恢复上次播放状态。
+Future<void> initAndroidStartup(String supportPath) async {
+  try {
+    await for (final action in updateIndex(indexPath: supportPath)) {
+      LOGGER.i("[update index] ${action.progress}: ${action.message}");
+    }
+  } catch (err, trace) {
+    LOGGER.e(err, stackTrace: trace);
+  }
+  await Future.wait([
+    AudioLibrary.initFromIndex(),
+    readPlaylists(),
+    readLyricSources(),
+    LoudnessService.instance.load(),
+  ]);
+  final playbackService = PlayService.instance.playbackService;
+  playbackService.restoreLastPlayed();
+  playbackService.startBalanceScan();
+}
+
+/// 帧耗时统计（仅在 --dart-define=FRAME_STATS=true 时启用，用于性能测试）。
+/// 每 5 秒输出一次构建 / 光栅化耗时分位数与卡顿帧数量。
+void installFrameStatsReporter() {
+  if (!const bool.fromEnvironment('FRAME_STATS')) return;
+  final frames = <FrameTiming>[];
+  Timer? timer;
+  WidgetsBinding.instance.addTimingsCallback((timings) {
+    frames.addAll(timings);
+    if (timer != null) return;
+    timer = Timer(const Duration(seconds: 5), () {
+      timer = null;
+      if (frames.isEmpty) return;
+      final builds = frames
+          .map((f) => f.buildDuration.inMicroseconds / 1000.0)
+          .toList()
+        ..sort();
+      final rasters = frames
+          .map((f) => f.rasterDuration.inMicroseconds / 1000.0)
+          .toList()
+        ..sort();
+      final spans = frames
+          .map((f) => f.totalSpan.inMicroseconds / 1000.0)
+          .toList()
+        ..sort();
+      double p(List<double> list, double q) =>
+          list[((list.length - 1) * q).round()];
+      final janky = spans.where((s) => s > 17.0).length;
+      debugPrint(
+        "[frame stats] n=${frames.length} janky=$janky "
+        "build p50=${p(builds, .5).toStringAsFixed(1)} "
+        "p90=${p(builds, .9).toStringAsFixed(1)} "
+        "raster p50=${p(rasters, .5).toStringAsFixed(1)} "
+        "p90=${p(rasters, .9).toStringAsFixed(1)} "
+        "span p90=${p(spans, .9).toStringAsFixed(1)} "
+        "max=${spans.last.toStringAsFixed(1)}",
+      );
+      frames.clear();
+    });
+  });
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  installFrameStatsReporter();
+  // 退到后台 / 被划掉前保存播放进度与播放状态
+  WidgetsBinding.instance.addObserver(AppLifecycleSaver());
+
+  if (Platform.isAndroid) {
+    // 申请读取本地音频权限（Android 13+ 为 READ_MEDIA_AUDIO）与通知权限，
+    // 不阻塞启动，结果由系统弹窗异步处理。
+    const channel = MethodChannel("coriander_player/platform");
+    channel.invokeMethod("requestAudioPermission").then((_) {},
+        onError: (err, trace) {
+      LOGGER.w("[android permission] $err", stackTrace: trace);
+    });
+  }
 
   await RustLib.init();
+
+  if (Platform.isAndroid) {
+    // Material You：使用系统动态取色（Monet）初始化主题
+    await ThemeProvider.instance.initAndroidDynamicColor();
+  }
 
   initRustLogger().listen((msg) {
     LOGGER.i("[rs]: $msg");
   });
 
-  // For hot reload, `unregisterAll()` needs to be called.
-  await HotkeysHelper.unregisterAll();
-  HotkeysHelper.registerHotKeys();
+  if (Platform.isWindows) {
+    // For hot reload, `unregisterAll()` needs to be called.
+    await HotkeysHelper.unregisterAll();
+    HotkeysHelper.registerHotKeys();
+  }
 
   await migrateAppData();
 
   final supportPath = (await getAppDataDir()).path;
-  if (File("$supportPath\\settings.json").existsSync()) {
+  if (File(path.join(supportPath, "settings.json")).existsSync()) {
     await AppSettings.readFromJson();
+    // 安卓端与桌面端都加载自定义背景；自定义字体仅桌面端支持
     BackgroundProvider.instance.loadFromSettings();
-    await loadPrefFont();
+    if (!Platform.isAndroid) {
+      await loadPrefFont();
+    }
   }
-  if (File("$supportPath\\app_preference.json").existsSync()) {
+  if (File(path.join(supportPath, "app_preference.json")).existsSync()) {
     await AppPreference.read();
   }
 
   // 读取 Jellyfin 服务器配置（若已登录）
   await JellyfinSource.instance.readConfig();
 
-  final welcome = !File("$supportPath\\index.json").existsSync();
+  final welcome = !File(path.join(supportPath, "index.json")).existsSync();
 
-  await initWindow();
+  if (Platform.isAndroid && !welcome) {
+    // 安卓端不再显示启动加载页：在首帧前直接完成索引更新、曲库与播放状态初始化，
+    // 启动后立即进入主界面。
+    await initAndroidStartup(supportPath);
+  }
+
+  if (Platform.isWindows) {
+    await initWindow();
+  }
+
+  if (Platform.isAndroid) {
+    // 接入安卓媒体会话与前台播放服务（通知栏 / 锁屏媒体控制）
+    AndroidMediaSession.instance.init();
+  }
 
   runApp(Entry(welcome: welcome));
 }

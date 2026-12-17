@@ -1,6 +1,7 @@
 import 'dart:ui';
 
 import 'package:coriander_player/app_preference.dart';
+import 'package:coriander_player/component/pixel_ui.dart';
 import 'package:coriander_player/page/uni_page_components.dart';
 import 'package:coriander_player/page/page_scaffold.dart';
 import 'package:flutter/material.dart';
@@ -119,10 +120,14 @@ class UniPage<T> extends StatefulWidget {
     this.searchHintText = "搜索",
     this.searchPredicate,
     this.searchResultSubtitle,
+    this.onRefresh,
+    this.refreshing = false,
     this.sortMethods,
     this.locateTo,
     this.multiSelectController,
     this.multiSelectViewActions,
+    this.header,
+    this.floatingActionButton,
   });
 
   final PagePreference pref;
@@ -152,12 +157,25 @@ class UniPage<T> extends StatefulWidget {
   /// 搜索时展示的副标题，参数依次为匹配数量和总数量；为空时显示 "匹配数量 / 总数量"
   final String Function(int matched, int total)? searchResultSubtitle;
 
+  /// 提供时在操作栏显示刷新按钮，点击重新读取音乐文件并刷新列表。
+  final Future<void> Function()? onRefresh;
+
+  /// 刷新进行中（按钮显示进度并禁用点击）。
+  final bool refreshing;
+
   final List<SortMethodDesc<T>>? sortMethods;
 
   final T? locateTo;
 
   final MultiSelectController<T>? multiSelectController;
   final List<Widget>? multiSelectViewActions;
+
+  /// Pixel 风格下显示在列表顶部的组件（如 At a Glance 速览微件）。
+  /// 仅 Android 端且高度足够时显示，非 Android 端忽略。
+  final Widget? header;
+
+  /// Pixel 风格下的悬浮操作按钮（FAB）。仅 Android 端显示。
+  final Widget? floatingActionButton;
 
   @override
   State<UniPage<T>> createState() => _UniPageState<T>();
@@ -293,6 +311,19 @@ class _UniPageState<T> extends State<UniPage<T>> {
         icon: const Icon(Symbols.search),
       ));
     }
+    if (widget.onRefresh != null) {
+      actions.add(IconButton.filledTonal(
+        tooltip: "刷新音乐库",
+        onPressed: widget.refreshing ? null : () => widget.onRefresh!(),
+        icon: widget.refreshing
+            ? const SizedBox(
+                width: 18.0,
+                height: 18.0,
+                child: CircularProgressIndicator(strokeWidth: 2.0),
+              )
+            : const Icon(Symbols.refresh),
+      ));
+    }
     if (widget.enableSortMethod) {
       actions.add(SortMethodComboBox<T>(
         sortMethods: widget.sortMethods!,
@@ -362,6 +393,67 @@ class _UniPageState<T> extends State<UniPage<T>> {
     final scheme = Theme.of(context).colorScheme;
     final showEmptyState = indices != null && indices.isEmpty;
     final itemCount = indices?.length ?? widget.contentList.length;
+    final pixel = isPixelUi;
+    final multiSelecting =
+        multiSelectController?.enableMultiSelectView ?? false;
+    // 横屏（高度较小）时不显示顶部速览卡片，避免挤压列表
+    final showHeader = pixel &&
+        widget.header != null &&
+        MediaQuery.sizeOf(context).height >= 520.0 &&
+        !multiSelecting;
+    final showFab =
+        pixel && widget.floatingActionButton != null && !multiSelecting;
+
+    final Widget listBody = showEmptyState
+        ? Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Symbols.search,
+                  size: 48.0,
+                  color: scheme.onSurfaceVariant,
+                ),
+                const SizedBox(height: 8.0),
+                Text(
+                  "没有找到匹配的内容",
+                  style: TextStyle(color: scheme.onSurfaceVariant),
+                ),
+              ],
+            ),
+          )
+        : switch (currContentView) {
+            ContentView.list => ListView.builder(
+                controller: scrollController,
+                padding: EdgeInsets.only(bottom: showFab ? 112.0 : 96.0),
+                itemCount: itemCount,
+                itemExtent: 64,
+                itemBuilder: (context, i) {
+                  final index = indices?[i] ?? i;
+                  return widget.contentBuilder(
+                    context,
+                    widget.contentList[index],
+                    index,
+                    multiSelectController,
+                  );
+                },
+              ),
+            ContentView.table => GridView.builder(
+                controller: scrollController,
+                padding: EdgeInsets.only(bottom: showFab ? 112.0 : 96.0),
+                gridDelegate: gridDelegate,
+                itemCount: itemCount,
+                itemBuilder: (context, i) {
+                  final index = indices?[i] ?? i;
+                  return widget.contentBuilder(
+                    context,
+                    widget.contentList[index],
+                    index,
+                    multiSelectController,
+                  );
+                },
+              ),
+          };
 
     return PageScaffold(
       title: widget.title,
@@ -373,56 +465,42 @@ class _UniPageState<T> extends State<UniPage<T>> {
               : actions,
       body: Material(
         type: MaterialType.transparency,
-        child: showEmptyState
-            ? Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Symbols.search,
-                      size: 48.0,
-                      color: scheme.onSurfaceVariant,
+        child: Stack(
+          children: [
+            Column(
+              children: [
+                if (showHeader)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12.0),
+                    child: widget.header!,
+                  ),
+                Expanded(
+                  // 列表 / 表格视图切换动画：淡入并轻微上移
+                  child: TweenAnimationBuilder<double>(
+                    key: ValueKey(currContentView),
+                    tween: Tween(begin: 0.0, end: 1.0),
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOut,
+                    builder: (context, value, child) => Opacity(
+                      opacity: value,
+                      child: Transform.translate(
+                        offset: Offset(0.0, (1.0 - value) * 10.0),
+                        child: child,
+                      ),
                     ),
-                    const SizedBox(height: 8.0),
-                    Text(
-                      "没有找到匹配的内容",
-                      style: TextStyle(color: scheme.onSurfaceVariant),
-                    ),
-                  ],
+                    child: listBody,
+                  ),
                 ),
-              )
-            : switch (currContentView) {
-                ContentView.list => ListView.builder(
-                    controller: scrollController,
-                    padding: const EdgeInsets.only(bottom: 96.0),
-                    itemCount: itemCount,
-                    itemExtent: 64,
-                    itemBuilder: (context, i) {
-                      final index = indices?[i] ?? i;
-                      return widget.contentBuilder(
-                        context,
-                        widget.contentList[index],
-                        index,
-                        multiSelectController,
-                      );
-                    },
-                  ),
-                ContentView.table => GridView.builder(
-                    controller: scrollController,
-                    padding: const EdgeInsets.only(bottom: 96.0),
-                    gridDelegate: gridDelegate,
-                    itemCount: itemCount,
-                    itemBuilder: (context, i) {
-                      final index = indices?[i] ?? i;
-                      return widget.contentBuilder(
-                        context,
-                        widget.contentList[index],
-                        index,
-                        multiSelectController,
-                      );
-                    },
-                  ),
-              },
+              ],
+            ),
+            if (showFab)
+              Positioned(
+                right: 0.0,
+                bottom: 8.0,
+                child: widget.floatingActionButton!,
+              ),
+          ],
+        ),
       ),
     );
   }

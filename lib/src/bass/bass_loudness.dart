@@ -6,6 +6,7 @@
 // ignore_for_file: constant_identifier_names
 
 import 'dart:ffi' as ffi;
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:ffi/ffi.dart' as pffi;
@@ -136,13 +137,18 @@ List<double> _channelWeights(int chans) {
   final streamFree =
       lib.lookupFunction<_StreamFreeC, _StreamFreeD>('BASS_StreamFree');
 
-  final pathPtr = path.toNativeUtf16();
+  final bool useUnicode = Platform.isWindows;
+  final pathPtr = useUnicode
+      ? path.toNativeUtf16().cast<ffi.Void>()
+      : path.toNativeUtf8().cast<ffi.Void>();
   final handle = createFile(
     0,
-    pathPtr.cast<ffi.Void>(),
+    pathPtr,
     0,
     0,
-    _BASS_UNICODE | _BASS_SAMPLE_FLOAT | _BASS_STREAM_DECODE,
+    (useUnicode ? _BASS_UNICODE : 0) |
+        _BASS_SAMPLE_FLOAT |
+        _BASS_STREAM_DECODE,
   );
   if (handle == 0) {
     pffi.malloc.free(pathPtr);

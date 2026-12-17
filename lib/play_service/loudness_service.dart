@@ -51,8 +51,11 @@ class _AnalysisTask {
 ///
 /// 增益来源优先级：
 /// 1. 文件标签中的 ReplayGain / R128 增益（索引时由 Rust/Lofty 读取）；
-/// 2. 本地自动分析：用 BASS 解码 + EBU R128 计算积分响度与采样峰值，
+/// 2. 本地自动分析（仅桌面端）：用 BASS 解码 + EBU R128 计算积分响度与采样峰值，
 ///    结果按 路径+修改时间 缓存到 `loudness_cache.json`，后台 isolate 中执行。
+///
+/// 安卓端不进行本地分析（避免解码整曲带来的 CPU / 内存与耗电开销），
+/// 仅使用文件标签中的 ReplayGain / R128 增益；没有标签的曲目不做平衡。
 ///
 /// 所有增益最终换算到目标响度 [targetLufs]，并受峰值上限 [peakCeilingDb]
 /// 约束（避免正增益导致削波）。远程音源（Jellyfin）暂不参与平衡。
@@ -60,6 +63,9 @@ class LoudnessService {
   LoudnessService._();
 
   static final LoudnessService instance = LoudnessService._();
+
+  /// 是否支持本地响度分析（解码整曲计算 LUFS）。安卓端禁用，仅使用标签。
+  static bool get localAnalysisSupported => !Platform.isAndroid;
 
   /// 目标响度（LUFS）。取流媒体常用的 -14 LUFS，避免整体音量明显变小。
   static const double targetLufs = -14.0;
@@ -108,8 +114,7 @@ class LoudnessService {
     return g.clamp(minGainDb, maxGainDb).toDouble();
   }
 
-  static double linearFromDb(double db) =>
-      math.pow(10, db / 20).toDouble();
+  static double linearFromDb(double db) => math.pow(10, db / 20).toDouble();
 
   /// 该曲目是否带有任意 ReplayGain / R128 响度标签信息。
   static bool hasReplayGainTag(Audio audio) =>
@@ -146,6 +151,8 @@ class LoudnessService {
   Future<void> load() async {
     if (_loaded) return;
     _loaded = true;
+    // 安卓端仅使用标签，不读取/写入本地分析缓存。
+    if (!localAnalysisSupported) return;
     try {
       final cachePath = await _ensureCachePath();
       if (cachePath == null) return;
@@ -166,14 +173,19 @@ class LoudnessService {
     }
   }
 
-  String _resolveBassLibPath() => path.join(
-        path.dirname(Platform.resolvedExecutable),
-        "BASS",
-        "bass.dll",
-      );
+  String _resolveBassLibPath() {
+    if (Platform.isAndroid) return "libbass.so";
+    return path.join(
+      path.dirname(Platform.resolvedExecutable),
+      "BASS",
+      "bass.dll",
+    );
+  }
 
-  /// 该曲目是否还需要自动分析（远程音源、带 ReplayGain 标签、已缓存均不需要）。
+  /// 该曲目是否还需要自动分析（远程音源、带 ReplayGain 标签、已缓存均不需要；
+  /// 安卓端不支持本地分析，始终返回 false）。
   bool needsAnalysis(Audio audio) {
+    if (!localAnalysisSupported) return false;
     if (audio.isRemote) return false;
     if (audio.replayGainTrackGain != null ||
         audio.replayGainAlbumGain != null) {
@@ -196,6 +208,9 @@ class LoudnessService {
       return computeTagGainDb(tagGainDb: tagGain, peak: peak);
     }
 
+    // 安卓端仅使用标签，忽略本地分析缓存。
+    if (!localAnalysisSupported) return null;
+
     final entry = _entries[audio.path];
     if (entry == null || entry.modified != audio.modified || entry.failed) {
       return null;
@@ -206,6 +221,7 @@ class LoudnessService {
   /// 请求分析某一曲目并返回增益（dB）。已有缓存/标签时立即返回。
   /// [priority] 为 true 时插入队列头部（当前播放曲目优先）。
   Future<double?> analyze(Audio audio, {bool priority = false}) {
+    if (!localAnalysisSupported) return Future.value(gainDbFor(audio));
     if (!needsAnalysis(audio)) return Future.value(gainDbFor(audio));
 
     final existing = _inflight[audio.path];
@@ -284,6 +300,7 @@ class LoudnessService {
     List<Audio> audios, {
     bool Function()? shouldContinue,
   }) async {
+    if (!localAnalysisSupported) return;
     if (_scanning) {
       _scanRequested = true;
       return;
@@ -316,6 +333,7 @@ class LoudnessService {
 
   /// 同步写入缓存（用于退出应用时确保落盘）。
   void saveSync() {
+    if (!localAnalysisSupported) return;
     final cachePath = _cachePath;
     if (cachePath == null) return;
     try {
@@ -328,8 +346,7 @@ class LoudnessService {
   String _encodeCache() => json.encode({
         "version": 1,
         "entries": {
-          for (final entry in _entries.entries)
-            entry.key: entry.value.toMap(),
+          for (final entry in _entries.entries) entry.key: entry.value.toMap(),
         },
       });
 }

@@ -19,26 +19,29 @@ class LyricService extends ChangeNotifier {
   LyricService(this.playService) {
     _positionStreamSubscription =
         playService.playbackService.positionStream.listen((pos) {
-      currLyricFuture.then((value) {
-        if (value == null) return;
-        if (_nextLyricLine >= value.lines.length) return;
+      // 直接使用已缓存的歌词对象，避免每 50ms 创建一次 Future.then 链
+      final value = _currLyric;
+      if (value == null) return;
+      if (_nextLyricLine >= value.lines.length) return;
 
-        if ((pos * 1000) > value.lines[_nextLyricLine].start.inMilliseconds) {
-          _nextLyricLine += 1;
+      if ((pos * 1000) > value.lines[_nextLyricLine].start.inMilliseconds) {
+        _nextLyricLine += 1;
 
-          final currLineIndex = _nextLyricLine - 1;
-          _lyricLineStreamController.add(currLineIndex);
+        final currLineIndex = _nextLyricLine - 1;
+        _lyricLineStreamController.add(currLineIndex);
 
-          playService.desktopLyricService.canSendMessage.then((canSend) {
-            if (!canSend) return;
+        playService.desktopLyricService.canSendMessage.then((canSend) {
+          if (!canSend) return;
 
-            final currLine = value.lines[currLineIndex];
-            playService.desktopLyricService.sendLyricLineMessage(currLine);
-          });
-        }
-      });
+          final currLine = value.lines[currLineIndex];
+          playService.desktopLyricService.sendLyricLineMessage(currLine);
+        });
+      }
     });
   }
+
+  /// 当前已加载完成的歌词（避免高频回调中重复 Future.then）
+  Lyric? _currLyric;
 
   Audio? _getNowPlaying() => playService.playbackService.nowPlaying;
 
@@ -59,14 +62,37 @@ class LyricService extends ChangeNotifier {
   void findCurrLyricLine() {
     currLyricFuture.then((value) {
       if (value == null) return;
+      _locateCurrLyricLine(value);
+    });
+  }
 
-      final next = value.lines.indexWhere(
-        (element) =>
-            element.start.inMilliseconds / 1000 >
-            playService.playbackService.position,
-      );
-      _nextLyricLine = next == -1 ? value.lines.length : next;
-      _lyricLineStreamController.add(max(_nextLyricLine - 1, 0));
+  void _locateCurrLyricLine(Lyric value) {
+    final next = value.lines.indexWhere(
+      (element) =>
+          element.start.inMilliseconds / 1000 >
+          playService.playbackService.position,
+    );
+    _nextLyricLine = next == -1 ? value.lines.length : next;
+    _lyricLineStreamController.add(max(_nextLyricLine - 1, 0));
+  }
+
+  /// 歌词切换代数：旧歌词 Future 晚于新歌词完成时丢弃，避免覆盖当前歌词。
+  int _lyricGeneration = 0;
+
+  void _assignLyricFuture(
+    Future<Lyric?> future, {
+    bool resetLine = false,
+    bool locateLine = false,
+  }) {
+    currLyricFuture.ignore();
+    final gen = ++_lyricGeneration;
+    _currLyric = null;
+    currLyricFuture = future;
+    future.then((value) {
+      if (gen != _lyricGeneration) return;
+      _currLyric = value;
+      if (resetLine) _nextLyricLine = 0;
+      if (locateLine && value != null) _locateCurrLyricLine(value);
     });
   }
 
@@ -95,26 +121,26 @@ class LyricService extends ChangeNotifier {
     final nowPlaying = _getNowPlaying();
     if (nowPlaying == null) return;
 
-    currLyricFuture.ignore();
-
     final lyricSource = LYRIC_SOURCES[nowPlaying.path];
     if (lyricSource == null) {
-      currLyricFuture = _getLyricDefault(AppSettings.instance.localLyricFirst);
+      _assignLyricFuture(
+        _getLyricDefault(AppSettings.instance.localLyricFirst),
+        resetLine: true,
+      );
     } else {
       if (lyricSource.source == LyricSourceType.local) {
-        currLyricFuture = Lrc.fromAudioPath(nowPlaying);
+        _assignLyricFuture(Lrc.fromAudioPath(nowPlaying), resetLine: true);
       } else {
-        currLyricFuture = getOnlineLyric(
-          qqSongId: lyricSource.qqSongId,
-          kugouSongHash: lyricSource.kugouSongHash,
-          neteaseSongId: lyricSource.neteaseSongId,
+        _assignLyricFuture(
+          getOnlineLyric(
+            qqSongId: lyricSource.qqSongId,
+            kugouSongHash: lyricSource.kugouSongHash,
+            neteaseSongId: lyricSource.neteaseSongId,
+          ),
+          resetLine: true,
         );
       }
     }
-
-    currLyricFuture.then((value) {
-      _nextLyricLine = 0;
-    });
 
     notifyListeners();
   }
@@ -123,12 +149,7 @@ class LyricService extends ChangeNotifier {
     final nowPlaying = _getNowPlaying();
     if (nowPlaying == null) return;
 
-    currLyricFuture.ignore();
-
-    currLyricFuture = Lrc.fromAudioPath(nowPlaying);
-    currLyricFuture.then((value) {
-      findCurrLyricLine();
-    });
+    _assignLyricFuture(Lrc.fromAudioPath(nowPlaying), locateLine: true);
 
     notifyListeners();
   }
@@ -137,23 +158,13 @@ class LyricService extends ChangeNotifier {
     final nowPlaying = _getNowPlaying();
     if (nowPlaying == null) return;
 
-    currLyricFuture.ignore();
-
-    currLyricFuture = getMostMatchedLyric(nowPlaying);
-    currLyricFuture.then((value) {
-      findCurrLyricLine();
-    });
+    _assignLyricFuture(getMostMatchedLyric(nowPlaying), locateLine: true);
 
     notifyListeners();
   }
 
   void useSpecificLyric(Lyric lyric) {
-    currLyricFuture.ignore();
-
-    currLyricFuture = Future.value(lyric);
-    currLyricFuture.then((value) {
-      findCurrLyricLine();
-    });
+    _assignLyricFuture(Future.value(lyric), locateLine: true);
 
     notifyListeners();
   }

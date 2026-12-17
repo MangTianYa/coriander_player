@@ -109,50 +109,52 @@ class _SyncLineContent extends StatelessWidget {
         stream: PlayService.instance.playbackService.positionStream,
         builder: (context, snapshot) {
           final posInMs = (snapshot.data ?? 0) * 1000;
-          return RichText(
-            textAlign: switch (alignment) {
-              LyricTextAlign.left => TextAlign.left,
-              LyricTextAlign.center => TextAlign.center,
-              LyricTextAlign.right => TextAlign.right,
-            },
-            text: TextSpan(
-              children: List.generate(
-                syncLine.words.length,
-                (i) {
-                  final posFromWordStart = max(
-                    posInMs - syncLine.words[i].start.inMilliseconds,
-                    0,
-                  );
-                  final progress = min(
-                    posFromWordStart / syncLine.words[i].length.inMilliseconds,
-                    1.0,
-                  );
-                  return WidgetSpan(
-                    child: ShaderMask(
-                      blendMode: BlendMode.dstIn,
-                      shaderCallback: (bounds) {
-                        return LinearGradient(
-                          colors: [
-                            scheme.primary,
-                            scheme.primary,
-                            scheme.primary.withOpacity(0.10),
-                            scheme.primary.withOpacity(0.10),
-                          ],
-                          stops: [0, progress, progress, 1],
-                        ).createShader(bounds);
-                      },
-                      child: Text(
-                        syncLine.words[i].content,
-                        style: TextStyle(
-                          color: scheme.primary,
-                          fontSize: lyricFontSize,
-                          fontWeight: FontWeight.bold,
-                        ),
+          // 逐词渲染使用 Wrap 排布：换行按词边界进行，避免 WidgetSpan 在
+          // 窄屏上出现字距异常或与翻译行错位。
+          return SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: switch (alignment) {
+                LyricTextAlign.left => WrapAlignment.start,
+                LyricTextAlign.center => WrapAlignment.center,
+                LyricTextAlign.right => WrapAlignment.end,
+              },
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                for (final word in syncLine.words)
+                  ShaderMask(
+                    blendMode: BlendMode.dstIn,
+                    shaderCallback: (bounds) {
+                      final posFromWordStart = max(
+                        posInMs - word.start.inMilliseconds,
+                        0,
+                      );
+                      final progress = word.length.inMilliseconds <= 0
+                          ? 1.0
+                          : min(
+                              posFromWordStart / word.length.inMilliseconds,
+                              1.0,
+                            );
+                      return LinearGradient(
+                        colors: [
+                          scheme.primary,
+                          scheme.primary,
+                          scheme.primary.withOpacity(0.42),
+                          scheme.primary.withOpacity(0.42),
+                        ],
+                        stops: [0, progress, progress, 1],
+                      ).createShader(bounds);
+                    },
+                    child: Text(
+                      word.content,
+                      style: TextStyle(
+                        color: scheme.primary,
+                        fontSize: lyricFontSize,
+                        fontWeight: FontWeight.bold,
                       ),
                     ),
-                  );
-                },
-              ),
+                  ),
+              ],
             ),
           );
         },
@@ -430,15 +432,15 @@ class LyricTransitionPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // 起始亮度与暗色占位的 0.18 对齐，点亮过程连续不突兀
+    // 起始亮度与暗色占位的 0.32 对齐，点亮过程连续不突兀
     circlePaint1.color = scheme.onSecondaryContainer.withOpacity(
-      0.18 + min(progress * 3, 1) * 0.82,
+      0.32 + min(progress * 3, 1) * 0.68,
     );
     circlePaint2.color = scheme.onSecondaryContainer.withOpacity(
-      0.18 + min(max(progress - 1 / 3, 0) * 3, 1) * 0.82,
+      0.32 + min(max(progress - 1 / 3, 0) * 3, 1) * 0.68,
     );
     circlePaint3.color = scheme.onSecondaryContainer.withOpacity(
-      0.18 + min(max(progress - 2 / 3, 0) * 3, 1) * 0.82,
+      0.32 + min(max(progress - 2 / 3, 0) * 3, 1) * 0.68,
     );
 
     final rWithFactor = radius + sizeFactor;

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/src/bass/bass_player.dart';
 import 'package:coriander_player/utils.dart';
@@ -48,6 +50,8 @@ class HotkeysHelper {
   };
 
   static Future<void> registerHotKeys() async {
+    // 全局快捷键仅在 Windows 桌面端注册
+    if (!Platform.isWindows) return;
     for (var item in _hotKeys.entries) {
       await hotKeyManager.register(
         item.key,
@@ -56,7 +60,10 @@ class HotkeysHelper {
     }
   }
 
-  static Future<void> unregisterAll() => hotKeyManager.unregisterAll();
+  static Future<void> unregisterAll() async {
+    if (!Platform.isWindows) return;
+    await hotKeyManager.unregisterAll();
+  }
 
   /// 注册/注销操作共用的串行队列，避免快速切换焦点时异步调用乱序，
   /// 导致最终热键停留在错误的状态（已注销或重复注册）。

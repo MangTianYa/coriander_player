@@ -1,11 +1,17 @@
 // ignore_for_file: camel_case_types
 
+import 'dart:io';
+
 import 'package:coriander_player/background_provider.dart';
 import 'package:coriander_player/component/mini_now_playing.dart';
+import 'package:coriander_player/component/pixel_ui.dart';
 import 'package:coriander_player/component/responsive_builder.dart';
 import 'package:coriander_player/component/side_nav.dart';
 import 'package:coriander_player/component/title_bar.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+const _platformChannel = MethodChannel("coriander_player/platform");
 
 class AppShell extends StatelessWidget {
   const AppShell({super.key, required this.page});
@@ -14,7 +20,7 @@ class AppShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ResponsiveBuilder(
+    final content = ResponsiveBuilder(
       builder: (context, screenType) {
         switch (screenType) {
           case ScreenType.small:
@@ -24,6 +30,17 @@ class AppShell extends StatelessWidget {
             return _AppShell_Large(page: page);
         }
       },
+    );
+    if (!Platform.isAndroid) return content;
+    // 安卓端在主界面（无页面可返回时）按返回键不结束 Activity，而是把任务切到后台，
+    // 保持音乐后台播放与通知栏控制；否则 Activity 被销毁会清掉媒体会话导致失控。
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        _platformChannel.invokeMethod("moveTaskToBack");
+      },
+      child: content,
     );
   }
 }
@@ -36,6 +53,7 @@ class _AppShell_Small extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final topPadding = MediaQuery.paddingOf(context).top;
     return ListenableBuilder(
       listenable: BackgroundProvider.instance,
       builder: (context, _) {
@@ -44,17 +62,38 @@ class _AppShell_Small extends StatelessWidget {
         return Scaffold(
           backgroundColor: bgActive ? Colors.transparent : scheme.surface,
           appBar: PreferredSize(
-            preferredSize: const Size.fromHeight(48.0),
+            preferredSize: Size.fromHeight(48.0 + topPadding),
             child: ColoredBox(
               color: bgActive ? surfaceColor : Colors.transparent,
-              child: const TitleBar(),
+              child: SafeArea(
+                bottom: false,
+                child: SizedBox(
+                  height: 48.0,
+                  child: const TitleBar(),
+                ),
+              ),
             ),
           ),
           drawer: const SideNav(),
           body: Column(
             children: [
               Expanded(child: page),
-              const MiniNowPlaying(),
+              if (isPixelUi) ...[
+                // Pixel 风格：圆角悬浮迷你播放栏 + 底部胶囊导航栏，
+                // 底部安全区由导航栏统一处理，避免出现双重底部留白。
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(8.0, 0.0, 8.0, 4.0),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.all(Radius.circular(24.0)),
+                    child: MiniNowPlaying(),
+                  ),
+                ),
+                const PixelBottomNavBar(),
+              ] else
+                const SafeArea(
+                  top: false,
+                  child: MiniNowPlaying(),
+                ),
             ],
           ),
         );
@@ -71,6 +110,7 @@ class _AppShell_Large extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final topPadding = MediaQuery.paddingOf(context).top;
     return ListenableBuilder(
       listenable: BackgroundProvider.instance,
       builder: (context, _) {
@@ -79,10 +119,16 @@ class _AppShell_Large extends StatelessWidget {
         return Scaffold(
           backgroundColor: bgActive ? Colors.transparent : scheme.surface,
           appBar: PreferredSize(
-            preferredSize: const Size.fromHeight(48.0),
+            preferredSize: Size.fromHeight(48.0 + topPadding),
             child: ColoredBox(
               color: bgActive ? surfaceColor : Colors.transparent,
-              child: const TitleBar(),
+              child: SafeArea(
+                bottom: false,
+                child: SizedBox(
+                  height: 48.0,
+                  child: const TitleBar(),
+                ),
+              ),
             ),
           ),
           body: Column(
@@ -95,7 +141,22 @@ class _AppShell_Large extends StatelessWidget {
                   ],
                 ),
               ),
-              const MiniNowPlaying(),
+              if (isPixelUi)
+                const SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(8.0, 0.0, 8.0, 8.0),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.all(Radius.circular(24.0)),
+                      child: MiniNowPlaying(),
+                    ),
+                  ),
+                )
+              else
+                const SafeArea(
+                  top: false,
+                  child: MiniNowPlaying(),
+                ),
             ],
           ),
         );

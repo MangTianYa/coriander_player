@@ -140,6 +140,9 @@ class CargoKitPlugin implements Plugin<Project> {
                 platforms.add("android-x64")
             }
 
+            // 安卓端仅支持 arm64-v8a，不构建 32 位与 x86 的 Rust 动态库
+            platforms.retainAll { it == "android-arm64" }
+
             // The task name depends on plugin properties, which are not available
             // at this point
             project.getGradle().afterProject {

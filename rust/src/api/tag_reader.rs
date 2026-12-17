@@ -8,6 +8,7 @@ use std::{
 
 use image::imageops;
 use lofty::prelude::{Accessor, AudioFile, ItemKey, TaggedFileExt};
+#[cfg(target_os = "windows")]
 use windows::{
     core::Interface,
     core::HSTRING,
@@ -221,23 +222,19 @@ impl Audio {
             if let Some(value) = Self::read_by_lofty(path, modified, created) {
                 return Some(value);
             }
+        }
 
+        #[cfg(target_os = "windows")]
+        {
             match Self::read_by_win_music_properties(path, modified, created) {
-                Ok(value) => Some(value),
+                Ok(value) => return Some(value),
                 Err(err) => {
                     log_to_dart(format!("{:?}: {}", path, err));
-                    return Self::new_with_path(path, None);
-                }
-            }
-        } else {
-            match Self::read_by_win_music_properties(path, modified, created) {
-                Ok(value) => Some(value),
-                Err(err) => {
-                    log_to_dart(format!("{:?}: {}", path, err));
-                    return Self::new_with_path(path, None);
                 }
             }
         }
+
+        Self::new_with_path(path, None)
     }
 
     /// 使用 lofty 获取音乐标签。只在文件名不正确、没有标签或包含不支持的编码时返回 None
@@ -312,6 +309,7 @@ impl Audio {
     }
 
     /// 使用 Windows Api 获取音乐标签。会因为各种原因返回 Err
+    #[cfg(target_os = "windows")]
     fn read_by_win_music_properties(
         path: impl AsRef<Path>,
         modified: u64,
@@ -407,9 +405,7 @@ impl AudioFolder {
             }
         };
 
-        let mut audios: Vec<Audio> = vec![];
-        let mut latest: u64 = 0;
-
+        let mut file_paths: Vec<PathBuf> = vec![];
         for item in dir {
             let entry = match item {
                 Ok(value) => value,
@@ -421,14 +417,16 @@ impl AudioFolder {
                 Err(_) => continue,
             };
 
-            if file_type.is_file() {
-                if let Some(audio_item) = Audio::read_from_path(entry.path()) {
-                    if audio_item.created > latest {
-                        latest = audio_item.created;
-                    }
+            if file_type.is_file() && is_supported_audio_path(&entry.path()) {
+                file_paths.push(entry.path());
+            }
+        }
 
-                    audios.push(audio_item);
-                }
+        let audios = read_audios_parallel(&file_paths);
+        let mut latest: u64 = 0;
+        for audio_item in &audios {
+            if audio_item.created > latest {
+                latest = audio_item.created;
             }
         }
 
@@ -479,8 +477,7 @@ impl AudioFolder {
         });
 
         scaned_folders.insert(folder.to_string_lossy().to_string());
-        let mut audios: Vec<Audio> = vec![];
-        let mut latest: u64 = 0;
+        let mut file_paths: Vec<PathBuf> = vec![];
 
         for item in dir {
             let entry = match item {
@@ -509,12 +506,17 @@ impl AudioFolder {
                     scaned_folders,
                     sink,
                 );
-            } else if let Some(metadata) = Audio::read_from_path(entry.path()) {
-                if metadata.created > latest {
-                    latest = metadata.created;
-                }
+            } else if is_supported_audio_path(&entry.path()) {
+                file_paths.push(entry.path());
+            }
+        }
 
-                audios.push(metadata);
+        // 并行读取本文件夹内音频标签，加快安卓端扫描速度
+        let audios = read_audios_parallel(&file_paths);
+        let mut latest: u64 = 0;
+        for metadata in &audios {
+            if metadata.created > latest {
+                latest = metadata.created;
             }
         }
 
@@ -544,6 +546,51 @@ impl AudioFolder {
     }
 }
 
+/// 根据扩展名判断文件是否为可扫描的音频格式
+fn is_supported_audio_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| SUPPORT_FORMAT.contains_key(e.to_ascii_lowercase().as_str()))
+        .unwrap_or(false)
+}
+
+/// 并行读取多个音频文件的标签（最多 4 线程，保持输入顺序）。
+fn read_audios_parallel(paths: &[PathBuf]) -> Vec<Audio> {
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .clamp(1, 4);
+    if threads <= 1 || paths.len() < 4 {
+        return paths
+            .iter()
+            .filter_map(|p| Audio::read_from_path(p))
+            .collect();
+    }
+    let chunk_size = (paths.len() + threads - 1) / threads;
+    let mut results: Vec<Vec<Audio>> = Vec::new();
+    std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for chunk in paths.chunks(chunk_size) {
+            handles.push(scope.spawn(move || {
+                chunk
+                    .iter()
+                    .filter_map(|p| Audio::read_from_path(p))
+                    .collect::<Vec<Audio>>()
+            }));
+        }
+        for handle in handles {
+            if let Ok(audios) = handle.join() {
+                results.push(audios);
+            }
+        }
+    });
+    results.into_iter().flatten().collect()
+}
+
+#[cfg(target_os = "windows")]
 fn _get_picture_by_windows(path: &String) -> Result<Vec<u8>, windows::core::Error> {
     let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?.get()?;
     let thumbnail = file
@@ -579,35 +626,45 @@ fn _get_picture_by_lofty(path: &String) -> Option<Vec<u8>> {
 /// for Flutter  
 /// 如果无法通过 Lofty 获取则通过 Windows 获取
 pub fn get_picture_from_path(path: String, width: u32, height: u32) -> Option<Vec<u8>> {
-    let pic_option =
-        _get_picture_by_lofty(&path).or_else(|| match _get_picture_by_windows(&path) {
+    let mut pic_option = _get_picture_by_lofty(&path);
+
+    #[cfg(target_os = "windows")]
+    if pic_option.is_none() {
+        pic_option = match _get_picture_by_windows(&path) {
             Ok(val) => Some(val),
             Err(err) => {
                 log_to_dart(format!("fail to get pic: {}", err));
                 None
             }
-        });
+        };
+    }
 
     if let Some(pic) = &pic_option {
         if let Ok(loaded_pic) = image::load_from_memory(pic) {
+            // 图片本身不超过目标尺寸时直接返回原始字节，避免无意义的重新编码
+            if loaded_pic.width() <= width && loaded_pic.height() <= height {
+                return Some(pic.clone());
+            }
+
             // 计算新的宽高，保持原比例
             let pic_ratio = loaded_pic.width() as f32 / loaded_pic.height() as f32;
 
             let (result_width, result_height) = if pic_ratio > 1.0 {
-                (width, (width as f32 / pic_ratio).round() as u32)
+                (width, ((width as f32 / pic_ratio).round() as u32).max(1))
             } else {
-                ((height as f32 * pic_ratio).round() as u32, height)
+                (((height as f32 * pic_ratio).round() as u32).max(1), height)
             };
 
-            let resized_img = imageops::resize(
-                &loaded_pic,
-                result_width,
-                result_height,
-                imageops::FilterType::Triangle,
-            );
+            // 缩略图使用快速缩放 + JPEG 编码（比 PNG 编码快很多），
+            // 降低安卓端滚动加载封面时的 CPU 占用与卡顿
+            let resized_img =
+                imageops::thumbnail(&loaded_pic.to_rgb8(), result_width, result_height);
 
             let mut output = Cursor::new(Vec::new());
-            if let Ok(_) = resized_img.write_to(&mut output, image::ImageFormat::Png) {
+            if image::DynamicImage::ImageRgb8(resized_img)
+                .write_to(&mut output, image::ImageFormat::Jpeg)
+                .is_ok()
+            {
                 return Some(output.into_inner());
             }
         }

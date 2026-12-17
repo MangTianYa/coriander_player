@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:coriander_player/background_provider.dart';
+import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/component/custom_background.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/component/app_shell.dart';
@@ -57,6 +60,7 @@ class SlideTransitionPage<T> extends CustomTransitionPage<T> {
     final slide = tween.animate(
       CurvedAnimation(parent: animation, curve: Curves.fastOutSlowIn),
     );
+    final fade = CurvedAnimation(parent: animation, curve: Curves.easeOut);
     return AnimatedBuilder(
       animation: Listenable.merge([slide, secondaryAnimation]),
       child: child,
@@ -66,7 +70,10 @@ class SlideTransitionPage<T> extends CustomTransitionPage<T> {
             secondaryAnimation.value > 0.0;
         return Opacity(
           opacity: hideOldPage ? 0.0 : 1.0,
-          child: SlideTransition(position: slide, child: child),
+          child: FadeTransition(
+            opacity: fade,
+            child: SlideTransition(position: slide, child: child),
+          ),
         );
       },
     );
@@ -89,7 +96,7 @@ class Entry extends StatelessWidget {
     final Color onPrimarySurfaceColor =
         isDark ? colorScheme.onSurface : colorScheme.onPrimary;
 
-    return ThemeData(
+    final base = ThemeData(
       fontFamily: fontFamily,
       colorScheme: colorScheme,
       brightness: colorScheme.brightness,
@@ -102,6 +109,344 @@ class Entry extends StatelessWidget {
       applyElevationOverlayColor: isDark,
       useMaterial3: true,
       dialogTheme: DialogThemeData(backgroundColor: colorScheme.surface),
+    );
+
+    // 非安卓端保持原有桌面端视觉风格
+    if (!Platform.isAndroid) return base;
+
+    // ===== Material You / Pixel 风格（Android 15/16）=====
+    // 动态取色（Monet）由 ThemeProvider 提供；这里统一设置：
+    // 胶囊形按钮、大圆角卡片/对话框、宽敞留白、Material Symbols 主题色图标。
+    final scheme = colorScheme;
+    const pill = StadiumBorder();
+    const buttonMinSize = WidgetStatePropertyAll(Size(0.0, 48.0));
+    const buttonPadding = WidgetStatePropertyAll(
+      EdgeInsets.symmetric(horizontal: 24.0),
+    );
+    const buttonTextStyle = WidgetStatePropertyAll(
+      TextStyle(
+        fontSize: 15.0,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.0,
+      ),
+    );
+
+    return base.copyWith(
+      // Android 12+ 水波纹（Pixel 风格）
+      splashFactory: InkSparkle.splashFactory,
+      visualDensity: VisualDensity.standard,
+      // Google Sans 优先，设备没有时回退到系统 Roboto
+      textTheme: base.textTheme.apply(
+        fontFamily: 'google-sans',
+        fontFamilyFallback: const ['Roboto'],
+        bodyColor: scheme.onSurface,
+        displayColor: scheme.onSurface,
+      ),
+      appBarTheme: AppBarTheme(
+        backgroundColor: scheme.surface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0.0,
+        scrolledUnderElevation: 0.0,
+        centerTitle: false,
+        titleTextStyle: TextStyle(
+          color: scheme.onSurface,
+          fontSize: 22.0,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      // 大圆角卡片
+      cardTheme: CardThemeData(
+        elevation: 0.0,
+        color: scheme.surfaceContainerLow,
+        surfaceTintColor: Colors.transparent,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(28.0),
+        ),
+      ),
+      // 胶囊形按钮
+      filledButtonTheme: FilledButtonThemeData(
+        style: ButtonStyle(
+          shape: const WidgetStatePropertyAll(pill),
+          minimumSize: buttonMinSize,
+          padding: buttonPadding,
+          textStyle: buttonTextStyle,
+        ),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ButtonStyle(
+          shape: const WidgetStatePropertyAll(pill),
+          minimumSize: buttonMinSize,
+          padding: buttonPadding,
+          textStyle: buttonTextStyle,
+          elevation: const WidgetStatePropertyAll(1.0),
+          backgroundColor: WidgetStatePropertyAll(scheme.surfaceContainerHigh),
+          foregroundColor: WidgetStatePropertyAll(scheme.primary),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: ButtonStyle(
+          shape: const WidgetStatePropertyAll(pill),
+          minimumSize: buttonMinSize,
+          padding: buttonPadding,
+          textStyle: buttonTextStyle,
+          side: WidgetStatePropertyAll(
+            BorderSide(color: scheme.outlineVariant),
+          ),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: ButtonStyle(
+          shape: const WidgetStatePropertyAll(pill),
+          minimumSize: const WidgetStatePropertyAll(Size(0.0, 40.0)),
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: 16.0),
+          ),
+          textStyle: buttonTextStyle,
+        ),
+      ),
+      iconButtonTheme: const IconButtonThemeData(
+        style: ButtonStyle(shape: WidgetStatePropertyAll(CircleBorder())),
+      ),
+      // 大圆角 FAB（primaryContainer 着色）
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor: scheme.primaryContainer,
+        foregroundColor: scheme.onPrimaryContainer,
+        elevation: 2.0,
+        focusElevation: 2.0,
+        hoverElevation: 3.0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20.0),
+        ),
+        extendedSizeConstraints: const BoxConstraints.tightFor(height: 56.0),
+        extendedTextStyle: const TextStyle(
+          fontSize: 15.0,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.1,
+        ),
+      ),
+      // 底部胶囊导航栏
+      navigationBarTheme: NavigationBarThemeData(
+        height: 72.0,
+        backgroundColor: scheme.surfaceContainer,
+        surfaceTintColor: Colors.transparent,
+        shadowColor: Colors.transparent,
+        elevation: 0.0,
+        indicatorColor: scheme.secondaryContainer,
+        indicatorShape: pill,
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+        iconTheme: WidgetStateProperty.resolveWith(
+          (states) => IconThemeData(
+            size: 24.0,
+            color: states.contains(WidgetState.selected)
+                ? scheme.onSecondaryContainer
+                : scheme.onSurfaceVariant,
+          ),
+        ),
+        labelTextStyle: WidgetStateProperty.resolveWith(
+          (states) => TextStyle(
+            fontSize: 12.0,
+            fontWeight: states.contains(WidgetState.selected)
+                ? FontWeight.w600
+                : FontWeight.w500,
+            color: states.contains(WidgetState.selected)
+                ? scheme.onSurface
+                : scheme.onSurfaceVariant,
+          ),
+        ),
+      ),
+      navigationDrawerTheme: NavigationDrawerThemeData(
+        backgroundColor: scheme.surfaceContainerLow,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0.0,
+        indicatorColor: scheme.secondaryContainer,
+        indicatorShape: pill,
+        tileHeight: 56.0,
+        labelTextStyle: WidgetStateProperty.resolveWith(
+          (states) => TextStyle(
+            fontSize: 14.0,
+            fontWeight: states.contains(WidgetState.selected)
+                ? FontWeight.w600
+                : FontWeight.w500,
+            color: states.contains(WidgetState.selected)
+                ? scheme.onSecondaryContainer
+                : scheme.onSurfaceVariant,
+          ),
+        ),
+      ),
+      drawerTheme: DrawerThemeData(
+        backgroundColor: scheme.surfaceContainerLow,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0.0,
+        width: 240.0,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.horizontal(right: Radius.circular(24.0)),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: scheme.surfaceContainerHigh,
+        surfaceTintColor: Colors.transparent,
+        elevation: 2.0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(28.0),
+        ),
+        insetPadding: const EdgeInsets.symmetric(
+          horizontal: 24.0,
+          vertical: 24.0,
+        ),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: scheme.surfaceContainerLow,
+        modalBackgroundColor: scheme.surfaceContainerLow,
+        surfaceTintColor: Colors.transparent,
+        showDragHandle: true,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28.0)),
+        ),
+      ),
+      // 胶囊形输入框
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: scheme.surfaceContainerHighest,
+        hintStyle: TextStyle(color: scheme.onSurfaceVariant),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 20.0,
+          vertical: 14.0,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(28.0),
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(28.0),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(28.0),
+          borderSide: BorderSide(color: scheme.primary, width: 2.0),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(28.0),
+          borderSide: BorderSide(color: scheme.error, width: 2.0),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(28.0),
+          borderSide: BorderSide(color: scheme.error, width: 2.0),
+        ),
+      ),
+      chipTheme: ChipThemeData(
+        backgroundColor: scheme.surfaceContainerHigh,
+        selectedColor: scheme.secondaryContainer,
+        side: BorderSide.none,
+        shape: pill,
+        padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 6.0),
+        labelStyle: TextStyle(
+          color: scheme.onSurfaceVariant,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          shape: const WidgetStatePropertyAll(pill),
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: 14.0),
+          ),
+          textStyle: const WidgetStatePropertyAll(
+            TextStyle(fontSize: 13.0, fontWeight: FontWeight.w500),
+          ),
+        ),
+      ),
+      sliderTheme: SliderThemeData(
+        trackHeight: 6.0,
+        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 9.0),
+        overlayShape: const RoundSliderOverlayShape(overlayRadius: 18.0),
+        activeTrackColor: scheme.primary,
+        inactiveTrackColor: scheme.surfaceContainerHighest,
+        thumbColor: scheme.primary,
+        overlayColor: scheme.primary.withValues(alpha: 0.12),
+        disabledActiveTrackColor: scheme.onSurface.withValues(alpha: 0.38),
+        disabledInactiveTrackColor: scheme.onSurface.withValues(alpha: 0.12),
+        disabledThumbColor: scheme.onSurface.withValues(alpha: 0.38),
+      ),
+      menuTheme: MenuThemeData(
+        style: MenuStyle(
+          backgroundColor: WidgetStatePropertyAll(scheme.surfaceContainerHigh),
+          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+          elevation: const WidgetStatePropertyAll(2.0),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(20.0)),
+          ),
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(vertical: 8.0),
+          ),
+        ),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: scheme.surfaceContainerHigh,
+        surfaceTintColor: Colors.transparent,
+        elevation: 2.0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20.0),
+        ),
+        textStyle: TextStyle(color: scheme.onSurface, fontSize: 15.0),
+      ),
+      listTileTheme: ListTileThemeData(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24.0),
+        ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16.0),
+        titleTextStyle: TextStyle(
+          color: scheme.onSurface,
+          fontSize: 16.0,
+          fontWeight: FontWeight.w500,
+        ),
+        subtitleTextStyle: TextStyle(
+          color: scheme.onSurfaceVariant,
+          fontSize: 13.0,
+        ),
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? scheme.onPrimary
+              : scheme.outline,
+        ),
+        trackColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? scheme.primary
+              : scheme.surfaceContainerHighest,
+        ),
+        trackOutlineColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? Colors.transparent
+              : scheme.outlineVariant,
+        ),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: scheme.inverseSurface,
+        contentTextStyle: TextStyle(color: scheme.onInverseSurface),
+        elevation: 2.0,
+        insetPadding: const EdgeInsets.symmetric(
+          horizontal: 16.0,
+          vertical: 12.0,
+        ),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16.0),
+        ),
+      ),
+      dividerTheme: DividerThemeData(
+        color: scheme.outlineVariant.withValues(alpha: 0.5),
+        thickness: 1.0,
+        space: 1.0,
+      ),
+      tooltipTheme: TooltipThemeData(
+        decoration: BoxDecoration(
+          color: scheme.inverseSurface,
+          borderRadius: BorderRadius.circular(8.0),
+        ),
+        textStyle: TextStyle(color: scheme.onInverseSurface, fontSize: 12.0),
+      ),
     );
   }
 
@@ -122,12 +467,14 @@ class Entry extends StatelessWidget {
             fontFamily: theme.fontFamily,
             colorScheme: theme.darkScheme,
           ),
-          themeMode: theme.themeMode,
+          themeMode:
+              theme.useSystemThemeMode ? ThemeMode.system : theme.themeMode,
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           supportedLocales: supportedLocales,
           routerConfig: config,
           builder: (context, child) {
-            final scheme = Theme.of(context).colorScheme;
+            final baseTheme = Theme.of(context);
+            final baseScheme = baseTheme.colorScheme;
             return ListenableBuilder(
               listenable: BackgroundProvider.instance,
               builder: (context, _) {
@@ -136,24 +483,39 @@ class Entry extends StatelessWidget {
                 if (!bg.isActive || image == null) {
                   return child ?? const SizedBox.shrink();
                 }
+                // 启用自定义背景：界面主题切换为半透明毛玻璃配色，
+                // 卡片 / 面板 / 导航栏 / 弹窗等自动透出背景图片。
+                final bgTheme = bg.buildTheme(baseTheme);
                 return Stack(
                   fit: StackFit.expand,
                   children: [
-                    ColoredBox(color: scheme.surface),
-                    Opacity(
-                      opacity: bg.opacity,
-                      child: CustomBackgroundImage(
-                        image: image,
-                        blur: bg.blur,
+                    ColoredBox(color: baseScheme.surface),
+                    // 背景图（不透明度 + 高斯模糊）与表面遮罩全部合并进同一个
+                    // RepaintBoundary 缓存层：内容滚动 / 重绘时只需合成一张
+                    // 已缓存的静态纹理，不再逐帧叠加多层全屏半透明图层，
+                    // 也避免模糊结果被反复重新合成。
+                    RepaintBoundary(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Opacity(
+                            opacity: bg.opacity,
+                            child: CustomBackgroundImage(
+                              image: image,
+                              blur: bg.glassBlur,
+                            ),
+                          ),
+                          // 统一叠加半透明表面色（随界面不透明度变化）：页面自身
+                          // 不再绘制底色，切换页面时底色保持稳定，不会因半透明页面
+                          // 叠加变暗。
+                          ColoredBox(
+                            color: baseScheme.surface
+                                .withValues(alpha: bg.scrimOpacity),
+                          ),
+                        ],
                       ),
                     ),
-                    // 统一叠加半透明表面色：页面自身不再绘制底色，
-                    // 切换页面时底色保持稳定，不会因半透明页面叠加变暗。
-                    ColoredBox(
-                      color: scheme.surface
-                          .withValues(alpha: kBgContentSurfaceAlpha),
-                    ),
-                    if (child != null) child,
+                    if (child != null) Theme(data: bgTheme, child: child),
                   ],
                 );
               },
@@ -166,20 +528,38 @@ class Entry extends StatelessWidget {
 
   late final GoRouter config = GoRouter(
     navigatorKey: ROUTER_KEY,
-    initialLocation:
-        welcome ? app_paths.WELCOMING_PAGE : app_paths.UPDATING_DIALOG,
+    initialLocation: welcome
+        ? app_paths.WELCOMING_PAGE
+        : Platform.isAndroid
+            // 安卓端已在 main 中完成初始化，直接进入起始页，不再显示加载页
+            ? app_paths.START_PAGES[AppPreference.instance.startPage
+                .clamp(0, app_paths.START_PAGES.length - 1)]
+            : app_paths.UPDATING_DIALOG,
     routes: [
       ShellRoute(
         pageBuilder: (context, state, navigator) => CustomTransitionPage(
           transitionDuration: const Duration(milliseconds: 300),
           reverseTransitionDuration: const Duration(milliseconds: 300),
           transitionsBuilder: (context, animation, secondaryAnimation, child) {
+            // 底部导航切换动画：新页面淡入并轻微上移
+            final fade =
+                CurvedAnimation(parent: animation, curve: Curves.easeOut);
+            final slide = Tween(
+              begin: const Offset(0.0, 0.035),
+              end: Offset.zero,
+            ).animate(
+              CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
+            );
+            final animatedChild = FadeTransition(
+              opacity: fade,
+              child: SlideTransition(position: slide, child: child),
+            );
             // 打开播放页时主界面快速淡出隐藏，避免透过半透明播放页看到
             // 重影；关闭播放页时在末尾淡入恢复。
             // 每帧动态判断背景状态，兼容「先打开页面再启用背景」的情况。
             return AnimatedBuilder(
               animation: secondaryAnimation,
-              child: child,
+              child: animatedChild,
               builder: (context, child) {
                 if (!BackgroundProvider.instance.isActive) return child!;
                 final s = secondaryAnimation.value;

@@ -1,10 +1,14 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
 
 /// 正在播放指示器：播放时 5 根竖条上下跳动，暂停/停止时停在当前状态。
+///
+/// 注意：这里使用低频定时器（约 16fps）而不是每帧触发的 Ticker，
+/// 避免播放期间持续以屏幕刷新率（60/120fps）调度整机渲染帧，
+/// 既节省电量，也减少 UI 线程与音频解码线程争抢 CPU 导致播放卡顿/杂音。
 class AnimatedPlayingIndicator extends StatefulWidget {
   const AnimatedPlayingIndicator({
     super.key,
@@ -27,46 +31,42 @@ class AnimatedPlayingIndicator extends StatefulWidget {
       _AnimatedPlayingIndicatorState();
 }
 
-class _AnimatedPlayingIndicatorState extends State<AnimatedPlayingIndicator>
-    with SingleTickerProviderStateMixin {
-  late final Ticker _ticker;
+class _AnimatedPlayingIndicatorState extends State<AnimatedPlayingIndicator> {
+  static const _frameInterval = Duration(milliseconds: 100);
+
   final ValueNotifier<double> _time = ValueNotifier(0.0);
-  Duration _base = Duration.zero;
-  bool _ticking = false;
+  Timer? _timer;
+  double _elapsedSeconds = 0.0;
 
   @override
   void initState() {
     super.initState();
-    _ticker = createTicker((elapsed) {
-      _time.value = (_base + elapsed).inMicroseconds / 1000000.0;
-    });
-    _syncTicker();
+    _syncTimer();
   }
 
   @override
   void didUpdateWidget(covariant AnimatedPlayingIndicator oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.playing != widget.playing) {
-      _syncTicker();
+      _syncTimer();
     }
   }
 
-  void _syncTicker() {
-    if (widget.playing && !_ticking) {
-      _ticker.start();
-      _ticking = true;
-    } else if (!widget.playing && _ticking) {
-      _ticker.stop();
-      _base = Duration(
-        microseconds: (_time.value * 1000000.0).round(),
-      );
-      _ticking = false;
+  void _syncTimer() {
+    if (widget.playing && _timer == null) {
+      _timer = Timer.periodic(_frameInterval, (_) {
+        _elapsedSeconds += _frameInterval.inMilliseconds / 1000.0;
+        _time.value = _elapsedSeconds;
+      });
+    } else if (!widget.playing && _timer != null) {
+      _timer?.cancel();
+      _timer = null;
     }
   }
 
   @override
   void dispose() {
-    _ticker.dispose();
+    _timer?.cancel();
     _time.dispose();
     super.dispose();
   }
@@ -113,7 +113,8 @@ class _EqualizerPainter extends CustomPainter {
     final t = time.value;
 
     for (var i = 0; i < count; i++) {
-      final wave = 0.5 + 0.5 * math.sin(2 * math.pi * (t * _speeds[i] + _phases[i]));
+      final wave =
+          0.5 + 0.5 * math.sin(2 * math.pi * (t * _speeds[i] + _phases[i]));
       final factor = 0.25 + 0.75 * wave;
       final barHeight = size.height * factor;
       final left = i * (barWidth + gap);

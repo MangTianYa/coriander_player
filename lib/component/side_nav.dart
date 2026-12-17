@@ -2,6 +2,7 @@
 
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/background_provider.dart';
+import 'package:coriander_player/component/pixel_ui.dart';
 import 'package:coriander_player/component/responsive_builder.dart';
 import 'package:coriander_player/app_paths.dart' as app_paths;
 import 'package:flutter/material.dart';
@@ -56,26 +57,45 @@ class SideNav extends StatelessWidget {
           builder: (context, _) {
             // 与音乐列表等页面内容区使用相同的表面色与透明度，
             // 并去掉导航栏自带的圆角，保持整体视觉风格一致。
-            final navColor = backgroundAwareColor(scheme.surface);
+            // 启用自定义背景时（Pixel 风格）使用半透明表面色，形成毛玻璃侧栏。
+            final bgActive = BackgroundProvider.instance.isActive;
+            final pixel = isPixelUi;
+            final navColor = bgActive && pixel
+                ? scheme.surfaceContainerLow
+                : backgroundAwareColor(scheme.surface);
+            final baseDrawerTheme = Theme.of(context).drawerTheme;
+            final baseNavDrawerTheme = Theme.of(context).navigationDrawerTheme;
             final navTheme = Theme.of(context).copyWith(
-              drawerTheme: Theme.of(context).drawerTheme.copyWith(
-                    backgroundColor: navColor,
-                    surfaceTintColor: Colors.transparent,
-                    shadowColor: Colors.transparent,
-                    elevation: 0,
-                    width: 210.0,
-                    shape: const RoundedRectangleBorder(),
-                  ),
-              navigationDrawerTheme:
-                  Theme.of(context).navigationDrawerTheme.copyWith(
-                        backgroundColor: navColor,
-                        surfaceTintColor: Colors.transparent,
-                        shadowColor: Colors.transparent,
-                        elevation: 0,
-                        indicatorShape: const RoundedRectangleBorder(),
-                        indicatorSize: const Size(186.0, 40.0),
-                        tileHeight: 44.0,
-                      ),
+              drawerTheme: baseDrawerTheme.copyWith(
+                backgroundColor: navColor,
+                surfaceTintColor: Colors.transparent,
+                shadowColor: Colors.transparent,
+                elevation: 0,
+                width: pixel ? 240.0 : 210.0,
+                shape: pixel
+                    ? const RoundedRectangleBorder(
+                        borderRadius: BorderRadius.horizontal(
+                          right: Radius.circular(24.0),
+                        ),
+                      )
+                    : const RoundedRectangleBorder(),
+              ),
+              navigationDrawerTheme: pixel
+                  ? baseNavDrawerTheme.copyWith(
+                      backgroundColor: navColor,
+                      surfaceTintColor: Colors.transparent,
+                      shadowColor: Colors.transparent,
+                      elevation: 0,
+                    )
+                  : baseNavDrawerTheme.copyWith(
+                      backgroundColor: navColor,
+                      surfaceTintColor: Colors.transparent,
+                      shadowColor: Colors.transparent,
+                      elevation: 0,
+                      indicatorShape: const RoundedRectangleBorder(),
+                      indicatorSize: const Size(186.0, 40.0),
+                      tileHeight: 44.0,
+                    ),
             );
             // 不再额外包裹同色 ColoredBox，避免与 Drawer/Rail 自身的
             // backgroundColor 叠加导致侧栏颜色比内容区更深。
@@ -87,29 +107,100 @@ class SideNav extends StatelessWidget {
                     surfaceTintColor: Colors.transparent,
                     shadowColor: Colors.transparent,
                     elevation: 0,
-                    // 选中项指示器同样取消圆角，与整体直角风格一致
-                    indicatorShape: const RoundedRectangleBorder(),
+                    // 选中项指示器：Pixel 为胶囊，桌面端保持直角风格
+                    indicatorShape: pixel
+                        ? const StadiumBorder()
+                        : const RoundedRectangleBorder(),
                     selectedIndex: selected,
                     onDestinationSelected: onDestinationSelected,
-                    children: List.generate(
-                      destinations.length,
-                      (i) => NavigationDrawerDestination(
-                        icon: Icon(destinations[i].icon),
-                        label: Text(destinations[i].label),
+                    children: [
+                      if (pixel)
+                        const Padding(
+                          padding: EdgeInsets.fromLTRB(28.0, 20.0, 16.0, 12.0),
+                          child: Text(
+                            "Coriander Player",
+                            style: TextStyle(
+                              fontSize: 22.0,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ...List.generate(
+                        destinations.length,
+                        (i) => NavigationDrawerDestination(
+                          icon: Icon(
+                            destinations[i].icon,
+                            fill: 0,
+                          ),
+                          selectedIcon: Icon(
+                            destinations[i].icon,
+                            fill: pixel ? 1 : 0,
+                          ),
+                          label: Text(destinations[i].label),
+                        ),
                       ),
-                    ),
+                    ],
                   ),
-                ScreenType.medium => NavigationRail(
-                    backgroundColor: navColor,
-                    minWidth: 72.0,
-                    indicatorShape: const RoundedRectangleBorder(),
-                    selectedIndex: selected,
-                    onDestinationSelected: onDestinationSelected,
-                    destinations: List.generate(
-                      destinations.length,
-                      (i) => NavigationRailDestination(
-                        icon: Icon(destinations[i].icon),
-                        label: Text(destinations[i].label),
+                ScreenType.medium => Container(
+                    width: 72.0,
+                    color: navColor,
+                    // 手机横屏等高度较小的场景下可滚动，避免 NavigationRail 溢出
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(vertical: 8.0),
+                      child: Column(
+                        children: List.generate(destinations.length, (i) {
+                          final isSelected = i == selected;
+                          final color = isSelected
+                              ? scheme.onSecondaryContainer
+                              : scheme.onSurfaceVariant;
+                          final icon = Icon(
+                            destinations[i].icon,
+                            color: color,
+                            fill: isSelected ? 1 : 0,
+                            size: pixel ? 24.0 : null,
+                          );
+                          return InkWell(
+                            onTap: () => onDestinationSelected(i),
+                            child: SizedBox(
+                              height: 56.0,
+                              width: 72.0,
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  if (pixel)
+                                    Container(
+                                      width: 56.0,
+                                      height: 32.0,
+                                      decoration: BoxDecoration(
+                                        color: isSelected
+                                            ? scheme.secondaryContainer
+                                            : Colors.transparent,
+                                        borderRadius:
+                                            BorderRadius.circular(16.0),
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: icon,
+                                    )
+                                  else
+                                    icon,
+                                  const SizedBox(height: 2.0),
+                                  Text(
+                                    destinations[i].label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 10.0,
+                                      color: color,
+                                      fontWeight: isSelected
+                                          ? FontWeight.w600
+                                          : FontWeight.normal,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        }),
                       ),
                     ),
                   ),

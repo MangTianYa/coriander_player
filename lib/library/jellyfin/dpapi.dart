@@ -2,6 +2,7 @@
 
 import 'dart:convert';
 import 'dart:ffi' as ffi;
+import 'dart:io' show Platform;
 import 'dart:typed_data';
 
 import 'package:coriander_player/utils.dart';
@@ -69,6 +70,9 @@ class Dpapi {
   /// 加密结果的前缀，用于区分密文与旧版明文（便于平滑迁移）
   static const String prefix = "dpapi:";
 
+  /// 非 Windows 平台的占位前缀（仅 Base64 编码，非真正加密）
+  static const String _plainPrefix = "b64:";
+
   static const int _cryptprotectUiForbidden = 0x1;
 
   late final ffi.DynamicLibrary _crypt32 =
@@ -90,6 +94,10 @@ class Dpapi {
   /// 加密 [plain]，返回带 [prefix] 的 base64 密文。
   /// 加密失败时返回原文（不阻塞功能）。
   String protect(String plain) {
+    if (!Platform.isWindows) {
+      // 安卓等平台没有 Windows DPAPI：仅做 Base64 编码存储（避免明文）
+      return "$_plainPrefix${base64.encode(utf8.encode(plain))}";
+    }
     final input = Uint8List.fromList(utf8.encode(plain));
     final inBlob = ffi.calloc<_DataBlob>();
     final outBlob = ffi.calloc<_DataBlob>();
@@ -133,10 +141,18 @@ class Dpapi {
   /// 解密 [stored]。若不是本类加密的密文（没有 [prefix]），原样返回（兼容旧版明文）。
   /// 解密失败返回 null。
   String? unprotect(String stored) {
+    if (stored.startsWith(_plainPrefix)) {
+      try {
+        return utf8.decode(base64.decode(stored.substring(_plainPrefix.length)));
+      } catch (_) {
+        return null;
+      }
+    }
     if (!stored.startsWith(prefix)) {
       // 旧版明文，直接返回
       return stored;
     }
+    if (!Platform.isWindows) return null;
 
     final Uint8List cipher;
     try {

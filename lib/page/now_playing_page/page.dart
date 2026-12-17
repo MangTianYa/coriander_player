@@ -1,9 +1,13 @@
 // ignore_for_file: camel_case_types
 
+import 'dart:async';
+import 'dart:io';
 import 'dart:ui';
 
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/background_provider.dart';
+import 'package:coriander_player/component/pixel_ui.dart';
+import 'package:coriander_player/component/custom_background.dart';
 import 'package:coriander_player/component/title_bar.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:coriander_player/library/audio_library.dart';
@@ -12,7 +16,6 @@ import 'package:coriander_player/page/now_playing_page/component/current_playlis
 import 'package:coriander_player/page/now_playing_page/component/filled_icon_button_style.dart';
 import 'package:coriander_player/page/now_playing_page/component/vertical_lyric_view.dart';
 import 'package:coriander_player/app_paths.dart' as app_paths;
-import 'package:coriander_player/play_service/loudness_service.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/play_service/playback_service.dart';
 import 'package:coriander_player/src/bass/bass_player.dart';
@@ -85,51 +88,96 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
     return ListenableBuilder(
       listenable: BackgroundProvider.instance,
       builder: (context, _) {
-        final bgActive = BackgroundProvider.instance.isActive;
-        // 启用自定义背景时，与主页面保持一致：半透明 surface 底色 +
-        // 自定义背景图，文字/图标改用 onSurface。
-        final pageSurface = backgroundAwareColor(scheme.surface);
-        final pageTheme = bgActive
-            ? theme.copyWith(
-                colorScheme: scheme.copyWith(
-                  secondaryContainer: pageSurface,
-                  onSecondaryContainer: scheme.onSurface,
-                ),
-              )
-            : theme;
+        final bg = BackgroundProvider.instance;
+        final bgActive = bg.isActive;
+        // 安卓端播放页与主页面保持同一套毛玻璃效果：
+        // - 启用自定义背景时直接透出全局已模糊的背景层（与主页面完全一致）；
+        // - 未启用自定义背景时以当前封面作为模糊背景；
+        // - 配色沿用当前主题，不再强制浅色 / 白色遮罩。
+        final ThemeData pageTheme;
+        if (Platform.isAndroid) {
+          pageTheme = theme.copyWith(
+            colorScheme: theme.colorScheme.copyWith(
+              secondaryContainer: Colors.transparent,
+              onSecondaryContainer: theme.colorScheme.onSurface,
+            ),
+          );
+        } else if (bgActive) {
+          final pageSurface = backgroundAwareColor(scheme.surface);
+          pageTheme = theme.copyWith(
+            colorScheme: scheme.copyWith(
+              secondaryContainer: pageSurface,
+              onSecondaryContainer: scheme.onSurface,
+            ),
+          );
+        } else {
+          pageTheme = theme;
+        }
 
+        final topPadding = MediaQuery.paddingOf(context).top;
         return Theme(
           data: pageTheme,
           child: Scaffold(
-            appBar: const PreferredSize(
-              preferredSize: Size.fromHeight(56.0),
-              child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: 8.0),
-                child: Row(
-                  children: [
-                    NavBackBtn(),
-                    Expanded(child: DragToMoveArea(child: SizedBox.expand())),
-                    WindowControlls(),
-                  ],
+            // 背景封面延伸到状态栏与顶部返回栏下方，避免顶部出现一条纯色横条
+            extendBodyBehindAppBar: true,
+            appBar: PreferredSize(
+              preferredSize: Size.fromHeight(56.0 + topPadding),
+              child: SafeArea(
+                bottom: false,
+                child: SizedBox(
+                  height: 56.0,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8.0),
+                    child: Row(
+                      children: [
+                        const NavBackBtn(),
+                        Expanded(
+                          child: Platform.isAndroid
+                              ? const SizedBox.expand()
+                              : const DragToMoveArea(child: SizedBox.expand()),
+                        ),
+                        if (!Platform.isAndroid) const WindowControlls(),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
-            backgroundColor: bgActive ? pageSurface : scheme.secondaryContainer,
+            backgroundColor: Platform.isAndroid
+                ? Colors.transparent
+                : bgActive
+                    ? backgroundAwareColor(scheme.surface)
+                    : scheme.secondaryContainer,
             body: Stack(
               fit: StackFit.expand,
               alignment: AlignmentDirectional.center,
               children: [
-                if (!bgActive && nowPlayingCover != null) ...[
+                if (Platform.isAndroid && !bgActive)
+                  // 未启用自定义背景：使用封面做与主页面一致的高斯模糊 + 表面遮罩
+                  Positioned.fill(
+                    child: RepaintBoundary(
+                      child: _NowPlayingBlurBackground(
+                        image: nowPlayingCover,
+                        blur: bg.glassBlur,
+                        opacity: 1.0,
+                        surfaceColor: theme.colorScheme.surface,
+                        scrimColor: theme.colorScheme.surface
+                            .withValues(alpha: bg.scrimOpacity),
+                      ),
+                    ),
+                  )
+                else if (!bgActive && nowPlayingCover != null) ...[
                   Image(
+                    key: ValueKey(playbackService.nowPlaying?.path ?? "bg"),
                     image: nowPlayingCover!,
                     fit: BoxFit.cover,
+                    width: double.infinity,
+                    height: double.infinity,
                     errorBuilder: (_, __, ___) => const SizedBox.shrink(),
                   ),
                   switch (brightness) {
-                    Brightness.dark =>
-                      const ColoredBox(color: Colors.black45),
-                    Brightness.light =>
-                      const ColoredBox(color: Colors.white54),
+                    Brightness.dark => const ColoredBox(color: Colors.black45),
+                    Brightness.light => const ColoredBox(color: Colors.white54),
                   },
                   BackdropFilter(
                     filter: ImageFilter.blur(sigmaX: 250, sigmaY: 250),
@@ -139,15 +187,24 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                 ChangeNotifierProvider.value(
                   value: PlayService.instance.playbackService,
                   builder: (context, _) {
-                    return ResponsiveBuilder2(builder: (context, screenType) {
-                      switch (screenType) {
-                        case ScreenType.small:
-                          return const _NowPlayingPage_Small();
-                        case ScreenType.medium:
-                        case ScreenType.large:
-                          return const _NowPlayingPage_Large();
-                      }
-                    });
+                    // 内容区让出状态栏与顶部返回栏（56）的高度
+                    return SafeArea(
+                      top: true,
+                      bottom: true,
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 56.0),
+                        child:
+                            ResponsiveBuilder2(builder: (context, screenType) {
+                          switch (screenType) {
+                            case ScreenType.small:
+                              return const _NowPlayingPage_Small();
+                            case ScreenType.medium:
+                            case ScreenType.large:
+                              return const _NowPlayingPage_Large();
+                          }
+                        }),
+                      ),
+                    );
                   },
                 ),
               ],
@@ -159,11 +216,53 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
   }
 }
 
+/// 安卓端播放页（未启用自定义背景时）的全屏高斯模糊背景：
+/// 底层为封面（BoxFit.cover），经高斯模糊与透明度处理后叠加主题表面遮罩，
+/// 与主页面启用自定义背景时的模糊背景观感保持一致。
+class _NowPlayingBlurBackground extends StatelessWidget {
+  const _NowPlayingBlurBackground({
+    required this.image,
+    required this.blur,
+    required this.surfaceColor,
+    required this.scrimColor,
+    this.opacity = 1.0,
+  });
+
+  final ImageProvider? image;
+  final double blur;
+  final Color surfaceColor;
+  final Color scrimColor;
+  final double opacity;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget content = ColoredBox(color: surfaceColor);
+    if (image != null) {
+      // 使用与主页面相同的预模糊背景组件，避免逐帧实时高斯模糊。
+      content = Opacity(
+        opacity: opacity.clamp(0.0, 1.0),
+        child: CustomBackgroundImage(image: image!, blur: blur),
+      );
+    }
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        content,
+        // 与主页面一致的半透明表面遮罩
+        ColoredBox(color: scrimColor),
+      ],
+    );
+  }
+}
+
 class _ExclusiveModeSwitch extends StatelessWidget {
   const _ExclusiveModeSwitch();
 
   @override
   Widget build(BuildContext context) {
+    // 安卓没有 WASAPI 独占模式，改为选择音频输出后端（AAudio / OpenSL ES / AudioTrack）
+    if (Platform.isAndroid) return const _AndroidOutputModeSwitch();
+
     return ValueListenableBuilder(
       valueListenable: PlayService.instance.playbackService.wasapiExclusive,
       builder: (context, exclusive, _) => IconButton(
@@ -178,6 +277,67 @@ class _ExclusiveModeSwitch extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 安卓音频输出后端选择按钮（AAudio / OpenSL ES / AudioTrack）。
+class _AndroidOutputModeSwitch extends StatelessWidget {
+  const _AndroidOutputModeSwitch();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final playbackService = PlayService.instance.playbackService;
+
+    return ValueListenableBuilder<AndroidAudioOutput>(
+      valueListenable: playbackService.androidOutput,
+      builder: (context, mode, _) {
+        final String shortLabel;
+        switch (mode) {
+          case AndroidAudioOutput.aaudio:
+            shortLabel = "AAudio";
+            break;
+          case AndroidAudioOutput.opensles:
+            shortLabel = "OpenSL";
+            break;
+          case AndroidAudioOutput.audiotrack:
+            shortLabel = "Track";
+            break;
+        }
+        return PopupMenuButton<AndroidAudioOutput>(
+          tooltip: "音频输出模式；现在：${mode.label}",
+          initialValue: mode,
+          onSelected: (value) {
+            playbackService.setAndroidOutput(value);
+          },
+          itemBuilder: (context) => [
+            for (final item in AndroidAudioOutput.values)
+              PopupMenuItem<AndroidAudioOutput>(
+                value: item,
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 24,
+                      child: item == mode
+                          ? Icon(Symbols.check, size: 18, color: scheme.primary)
+                          : null,
+                    ),
+                    Text(item.label),
+                  ],
+                ),
+              ),
+          ],
+          child: Padding(
+            padding:
+                const EdgeInsets.symmetric(horizontal: 8.0, vertical: 10.0),
+            child: Text(
+              shortLabel,
+              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold),
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -336,6 +496,8 @@ class _DesktopLyricSwitch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 桌面歌词仅 Windows 支持
+    if (!Platform.isWindows) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
     return ListenableBuilder(
       listenable: PlayService.instance.desktopLyricService,
@@ -518,6 +680,7 @@ class _NowPlayingMainControls extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final playbackService = PlayService.instance.playbackService;
+    final pixel = isPixelUi;
 
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -526,9 +689,13 @@ class _NowPlayingMainControls extends StatelessWidget {
           tooltip: "上一曲",
           onPressed: playbackService.lastAudio,
           icon: const Icon(Symbols.skip_previous),
-          style: LargeFilledIconButtonStyle(primary: false, scheme: scheme),
+          iconSize: pixel ? 32.0 : null,
+          color: pixel ? scheme.onSecondaryContainer : null,
+          style: pixel
+              ? null
+              : LargeFilledIconButtonStyle(primary: false, scheme: scheme),
         ),
-        const SizedBox(width: 16),
+        SizedBox(width: pixel ? 24.0 : 16.0),
         StreamBuilder(
           stream: playbackService.playerStateStream,
           initialData: playbackService.playerState,
@@ -546,21 +713,40 @@ class _NowPlayingMainControls extends StatelessWidget {
             return IconButton(
               tooltip: playerState == PlayerState.playing ? "暂停" : "播放",
               onPressed: onTap,
-              icon: Icon(
-                playerState == PlayerState.playing
-                    ? Symbols.pause
-                    : Symbols.play_arrow,
+              icon: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 200),
+                switchInCurve: Curves.easeOutBack,
+                switchOutCurve: Curves.easeIn,
+                transitionBuilder: (child, animation) => ScaleTransition(
+                  scale: animation,
+                  child: FadeTransition(opacity: animation, child: child),
+                ),
+                child: Icon(
+                  playerState == PlayerState.playing
+                      ? Symbols.pause
+                      : Symbols.play_arrow,
+                  key: ValueKey(playerState == PlayerState.playing),
+                  fill: 1,
+                ),
               ),
-              style: LargeFilledIconButtonStyle(primary: true, scheme: scheme),
+              iconSize: pixel ? 46.0 : null,
+              color: pixel ? scheme.primary : null,
+              style: pixel
+                  ? null
+                  : LargeFilledIconButtonStyle(primary: true, scheme: scheme),
             );
           },
         ),
-        const SizedBox(width: 16),
+        SizedBox(width: pixel ? 24.0 : 16.0),
         IconButton(
           tooltip: "下一曲",
           onPressed: playbackService.nextAudio,
           icon: const Icon(Symbols.skip_next),
-          style: LargeFilledIconButtonStyle(primary: false, scheme: scheme),
+          iconSize: pixel ? 32.0 : null,
+          color: pixel ? scheme.onSecondaryContainer : null,
+          style: pixel
+              ? null
+              : LargeFilledIconButtonStyle(primary: false, scheme: scheme),
         ),
       ],
     );
@@ -577,123 +763,124 @@ class _NowPlayingSlider extends StatefulWidget {
 
 class _NowPlayingSliderState extends State<_NowPlayingSlider> {
   final dragPosition = ValueNotifier(0.0);
+  final displayPosition = ValueNotifier(0.0);
   bool isDragging = false;
+  StreamSubscription<double>? _positionSub;
+  DateTime _lastUpdate = DateTime.fromMillisecondsSinceEpoch(0);
+  double _lastPos = -1;
+
+  @override
+  void initState() {
+    super.initState();
+    final playbackService = PlayService.instance.playbackService;
+    displayPosition.value = playbackService.position;
+    // 进度条与时间文字只需约 4Hz 刷新（时间精确到秒、滑块视觉平滑），
+    // 避免按播放器 20Hz 的进度流重建/重绘整个播放页。
+    _positionSub = playbackService.positionStream.listen((pos) {
+      final now = DateTime.now();
+      final jumped = _lastPos < 0 || (pos - _lastPos).abs() > 0.5;
+      if (jumped || now.difference(_lastUpdate).inMilliseconds >= 250) {
+        _lastUpdate = now;
+        _lastPos = pos;
+        displayPosition.value = pos;
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _positionSub?.cancel();
+    dragPosition.dispose();
+    displayPosition.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final playbackService = context.watch<PlaybackService>();
-    final nowPlayingLength = playbackService.length;
+    final playbackService = PlayService.instance.playbackService;
 
-    return Column(
-      children: [
-        SliderTheme(
-          data: const SliderThemeData(
-            showValueIndicator: ShowValueIndicator.always,
-          ),
-          child: StreamBuilder(
-            stream: playbackService.playerStateStream,
-            initialData: playbackService.playerState,
-            builder: (context, playerStateSnapshot) => ListenableBuilder(
-              listenable: dragPosition,
-              builder: (context, _) => StreamBuilder(
-                stream: playbackService.positionStream,
-                initialData: playbackService.position,
-                builder: (context, positionSnapshot) => Slider(
-                  thumbColor: scheme.primary,
-                  activeColor: scheme.primary,
-                  inactiveColor: scheme.outline,
-                  min: 0.0,
-                  max: nowPlayingLength,
-                  value: isDragging
-                      ? dragPosition.value
-                      : positionSnapshot.data! > nowPlayingLength
-                          ? nowPlayingLength
-                          : positionSnapshot.data!,
-                  label: Duration(
-                    milliseconds: (dragPosition.value * 1000).toInt(),
-                  ).toStringHMMSS(),
-                  onChangeStart: (value) {
-                    isDragging = true;
-                    dragPosition.value = value;
-                  },
-                  onChanged: (value) {
-                    dragPosition.value = value;
-                  },
-                  onChangeEnd: (value) {
-                    isDragging = false;
-                    playbackService.seek(value);
-                  },
-                ),
-                // builder: (context, positionSnapshot) => SquigglySlider(
-                //   thumbColor: scheme.primary,
-                //   activeColor: scheme.primary,
-                //   inactiveColor: scheme.outline,
-                //   useLineThumb: true,
-                //   squiggleAmplitude:
-                //       playerStateSnapshot.data == PlayerState.playing ? 6.0 : 0,
-                //   squiggleWavelength: 10.0,
-                //   squiggleSpeed: 0.08,
-                //   min: 0.0,
-                //   max: nowPlayingLength,
-                //   value: isDragging
-                //       ? dragPosition.value
-                //       : positionSnapshot.data! > nowPlayingLength
-                //           ? nowPlayingLength
-                //           : positionSnapshot.data!,
-                //   label: Duration(
-                //     milliseconds: (dragPosition.value * 1000).toInt(),
-                //   ).toStringHMMSS(),
-                //   onChangeStart: (value) {
-                //     isDragging = true;
-                //     dragPosition.value = value;
-                //   },
-                //   onChanged: (value) {
-                //     dragPosition.value = value;
-                //   },
-                //   onChangeEnd: (value) {
-                //     isDragging = false;
-                //     playbackService.seek(value);
-                //   },
-                // ),
-              ),
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    return RepaintBoundary(
+      child: ListenableBuilder(
+        listenable: playbackService,
+        builder: (context, _) {
+          final nowPlayingLength = playbackService.length;
+          return Column(
             children: [
-              StreamBuilder(
-                stream: playbackService.positionStream,
-                initialData: playbackService.position,
-                builder: (context, snapshot) {
-                  final pos = snapshot.data!;
-                  return Text(
-                    Duration(
-                      milliseconds: (pos * 1000).toInt(),
-                    ).toStringHMMSS(),
-                    style: TextStyle(color: scheme.onSecondaryContainer),
-                  );
-                },
+              SliderTheme(
+                data: const SliderThemeData(
+                  showValueIndicator: ShowValueIndicator.always,
+                ),
+                child: ValueListenableBuilder<double>(
+                  valueListenable: displayPosition,
+                  builder: (context, pos, _) => ValueListenableBuilder<double>(
+                    valueListenable: dragPosition,
+                    builder: (context, drag, _) {
+                      final safePos =
+                          pos > nowPlayingLength ? nowPlayingLength : pos;
+                      return Slider(
+                        thumbColor: scheme.primary,
+                        activeColor: scheme.primary,
+                        inactiveColor: scheme.outline,
+                        min: 0.0,
+                        max: nowPlayingLength,
+                        value: isDragging ? drag : safePos,
+                        label: Duration(
+                          milliseconds: (drag * 1000).toInt(),
+                        ).toStringHMMSS(),
+                        onChangeStart: (value) {
+                          isDragging = true;
+                          dragPosition.value = value;
+                        },
+                        onChanged: (value) {
+                          dragPosition.value = value;
+                        },
+                        onChangeEnd: (value) {
+                          isDragging = false;
+                          playbackService.seek(value);
+                        },
+                      );
+                    },
+                  ),
+                ),
               ),
-              Text(
-                Duration(
-                  milliseconds: (nowPlayingLength * 1000).toInt(),
-                ).toStringHMMSS(),
-                style: TextStyle(color: scheme.onSecondaryContainer),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    ValueListenableBuilder<double>(
+                      valueListenable: displayPosition,
+                      builder: (context, pos, _) => Text(
+                        Duration(
+                          milliseconds: (pos * 1000).toInt(),
+                        ).toStringHMMSS(),
+                        style: TextStyle(color: scheme.onSecondaryContainer),
+                      ),
+                    ),
+                    Text(
+                      Duration(
+                        milliseconds: (nowPlayingLength * 1000).toInt(),
+                      ).toStringHMMSS(),
+                      style: TextStyle(color: scheme.onSecondaryContainer),
+                    ),
+                  ],
+                ),
               ),
             ],
-          ),
-        )
-      ],
+          );
+        },
+      ),
     );
   }
 }
 
-/// title, artist, album, cover
+/// 正在播放页主视图：顶部歌名与艺术家、大圆角封面、底部音频信息。
 class _NowPlayingInfo extends StatefulWidget {
-  const _NowPlayingInfo();
+  const _NowPlayingInfo({super.key, this.onLyricsTap});
+
+  /// 点击右上角歌词按钮时切换歌词页（仅小屏封面页传入）
+  final VoidCallback? onLyricsTap;
 
   @override
   State<_NowPlayingInfo> createState() => __NowPlayingInfoState();
@@ -716,15 +903,39 @@ class __NowPlayingInfoState extends State<_NowPlayingInfo> {
     nowPlayingCover = playbackService.nowPlaying?.largeCover;
   }
 
+  /// 封面下方展示的音频信息，如「AAudio  FLAC  44.1 kHz  830 kbps」
+  String _metaText(Audio? nowPlaying) {
+    if (nowPlaying == null) return "";
+    final parts = <String>[];
+    if (Platform.isAndroid) {
+      parts.add(playbackService.androidOutput.value.label);
+    }
+    if (!nowPlaying.isRemote) {
+      final dot = nowPlaying.path.lastIndexOf('.');
+      if (dot >= 0 && dot < nowPlaying.path.length - 1) {
+        final ext = nowPlaying.path.substring(dot + 1).toUpperCase();
+        if (ext.length <= 5) parts.add(ext);
+      }
+    }
+    if (nowPlaying.sampleRate != null) {
+      parts.add("${(nowPlaying.sampleRate! / 1000).toStringAsFixed(1)} kHz");
+    }
+    if (nowPlaying.bitrate != null) {
+      parts.add("${nowPlaying.bitrate} kbps");
+    }
+    return parts.join("  ");
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final nowPlaying = playbackService.nowPlaying;
+    final meta = _metaText(nowPlaying);
 
-    final placeholder = FittedBox(
+    final placeholder = Center(
       child: Icon(
         Symbols.broken_image,
-        size: 400.0,
+        size: 96.0,
         color: scheme.onSecondaryContainer,
       ),
     );
@@ -733,83 +944,140 @@ class __NowPlayingInfoState extends State<_NowPlayingInfo> {
       child: SizedBox(
         width: 24,
         height: 24,
-        child: CircularProgressIndicator(),
+        child: CircularProgressIndicator(strokeWidth: 2.0),
       ),
     );
 
-    return Center(
-      child: SizedBox(
-        width: 400.0,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              nowPlaying == null ? "Coriander Music" : nowPlaying.title,
-              maxLines: 1,
-              style: TextStyle(
-                color: scheme.onSecondaryContainer,
-                fontWeight: FontWeight.bold,
-                fontSize: 20,
-              ),
-            ),
-            Text(
-              nowPlaying == null
-                  ? "Enjoy Music"
-                  : "${nowPlaying.artist} - ${nowPlaying.album}",
-              maxLines: 1,
-              style: TextStyle(color: scheme.onSecondaryContainer),
-            ),
-            if (nowPlaying?.sampleRate != null) ...[
-              const SizedBox(height: 4),
-              Text(
-                "采样率：${(nowPlaying!.sampleRate! / 1000).toStringAsFixed(1)} kHz"
-                "${nowPlaying.bitrate != null ? " · ${nowPlaying.bitrate} kbps" : ""}",
-                maxLines: 1,
-                style: TextStyle(
-                  color: scheme.onSecondaryContainer.withOpacity(0.75),
-                  fontSize: 13,
+    final Widget cover = nowPlayingCover == null
+        ? placeholder
+        : FutureBuilder(
+            future: nowPlayingCover,
+            builder: (context, snapshot) {
+              final Widget content = switch (snapshot.connectionState) {
+                ConnectionState.done => snapshot.data == null
+                    ? placeholder
+                    : Image(
+                        image: snapshot.data!,
+                        fit: BoxFit.cover,
+                        width: double.infinity,
+                        height: double.infinity,
+                        errorBuilder: (_, __, ___) => placeholder,
+                      ),
+                _ => loadingWidget,
+              };
+              // 切歌 / 封面加载完成时交叉淡入
+              return AnimatedSwitcher(
+                duration: const Duration(milliseconds: 260),
+                child: KeyedSubtree(
+                  key: ValueKey(
+                    "${nowPlaying?.path ?? ''}-${snapshot.connectionState}-${snapshot.data != null}",
+                  ),
+                  child: content,
                 ),
-              ),
-            ],
-            if (nowPlaying != null &&
-                LoudnessService.hasReplayGainTag(nowPlaying)) ...[
-              const SizedBox(height: 4),
-              _NowPlayingReplayGainInfo(audio: nowPlaying),
-            ],
-            const SizedBox(height: 16),
-            Expanded(
-              child: Center(
-                child: RepaintBoundary(
-                  child: nowPlayingCover == null
-                      ? placeholder
-                      : FutureBuilder(
-                          future: nowPlayingCover,
-                          builder: (context, snapshot) =>
-                              switch (snapshot.connectionState) {
-                            ConnectionState.done => snapshot.data == null
-                                ? placeholder
-                                : FittedBox(
-                                    child: ClipRRect(
-                                      borderRadius: BorderRadius.circular(8.0),
-                                      child: Image(
-                                        image: snapshot.data!,
-                                        width: 400.0,
-                                        height: 400.0,
-                                        errorBuilder: (_, __, ___) =>
-                                            placeholder,
-                                      ),
-                                    ),
-                                  ),
-                            _ => loadingWidget,
-                          },
+              );
+            },
+          );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20.0, 4.0, 8.0, 0.0),
+          child: Row(
+            children: [
+              Expanded(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  child: Column(
+                    key: ValueKey(nowPlaying?.path ?? "empty"),
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        nowPlaying == null
+                            ? "Coriander Music"
+                            : nowPlaying.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: scheme.onSurface,
+                          fontSize: 22.0,
+                          fontWeight: FontWeight.w600,
                         ),
+                      ),
+                      const SizedBox(height: 2.0),
+                      Text(
+                        nowPlaying == null
+                            ? "Enjoy Music"
+                            : "${nowPlaying.artist} - ${nowPlaying.album}",
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: scheme.onSurface.withValues(alpha: 0.82),
+                          fontSize: 13.0,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            )
-          ],
+              if (widget.onLyricsTap != null)
+                IconButton(
+                  tooltip: "歌词",
+                  onPressed: widget.onLyricsTap,
+                  icon: const Icon(Symbols.lyrics),
+                  color: scheme.onSurface.withValues(alpha: 0.85),
+                ),
+            ],
+          ),
         ),
-      ),
+        const SizedBox(height: 8.0),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24.0),
+            child: Center(
+              child: AspectRatio(
+                aspectRatio: 1.0,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(24.0),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.22),
+                        blurRadius: 24.0,
+                        offset: const Offset(0.0, 10.0),
+                      ),
+                    ],
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(24.0),
+                    child: RepaintBoundary(child: cover),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10.0),
+        if (meta.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24.0),
+            child: Text(
+              meta,
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: scheme.onSurface.withValues(alpha: 0.86),
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+                letterSpacing: 0.2,
+              ),
+            ),
+          ),
+        const SizedBox(height: 2.0),
+      ],
     );
   }
 
@@ -817,39 +1085,5 @@ class __NowPlayingInfoState extends State<_NowPlayingInfo> {
   void dispose() {
     playbackService.removeListener(updateCover);
     super.dispose();
-  }
-}
-
-/// 正在播放页显示读取到的 ReplayGain 响度标签信息。
-class _NowPlayingReplayGainInfo extends StatelessWidget {
-  const _NowPlayingReplayGainInfo({required this.audio});
-
-  final Audio audio;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final parts = <String>[];
-    if (audio.replayGainTrackGain != null || audio.replayGainTrackPeak != null) {
-      parts.add(
-        "曲目 ${LoudnessService.formatGainDb(audio.replayGainTrackGain)}"
-        " / 峰值 ${LoudnessService.formatPeak(audio.replayGainTrackPeak)}",
-      );
-    }
-    if (audio.replayGainAlbumGain != null || audio.replayGainAlbumPeak != null) {
-      parts.add(
-        "专辑 ${LoudnessService.formatGainDb(audio.replayGainAlbumGain)}"
-        " / 峰值 ${LoudnessService.formatPeak(audio.replayGainAlbumPeak)}",
-      );
-    }
-    return Text(
-      "响度标签：${parts.join(" · ")}",
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        color: scheme.onSecondaryContainer.withValues(alpha: 0.75),
-        fontSize: 12,
-      ),
-    );
   }
 }

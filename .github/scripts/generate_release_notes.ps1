@@ -165,13 +165,21 @@ if ($commitCount -eq 0) {
 [void]$sb.AppendLine('| --- | --- |')
 [void]$sb.AppendLine("| ``coriander_player-$Version-setup.exe`` | Windows 安装程序，按向导安装；支持覆盖升级，保留个人设置、歌单与播放记录 |")
 [void]$sb.AppendLine("| ``coriander_player-$Version-portable.zip`` | 便携版，解压后直接运行 ``coriander_player.exe`` |")
+[void]$sb.AppendLine("| ``coriander_player-$Version-android-release.apk`` | Android 正式版（arm64-v8a，release 正式签名），由 Android 构建任务附加到本 Release |")
+[void]$sb.AppendLine("| ``coriander_player-$Version-android-debug.apk`` | Android 调试版（arm64-v8a，debug 调试签名），由 Android 构建任务附加到本 Release |")
 [void]$sb.AppendLine()
-[void]$sb.AppendLine('- 系统要求：Windows 10 / 11 x64')
+[void]$sb.AppendLine('- 系统要求：Windows 10 / 11 x64；Android 5.0+（arm64-v8a）')
 [void]$sb.AppendLine('- 安装完成后可在应用内「设置 → 检查更新」确认当前版本与最新版本')
+[void]$sb.AppendLine('- Android 的 release 与 debug 包使用不同签名，不能相互覆盖安装；切换版本前请先卸载旧包（会清除应用数据）')
 [void]$sb.AppendLine()
 
 $hashRows = New-Object System.Collections.Generic.List[string]
-foreach ($name in @("coriander_player-$Version-setup.exe", "coriander_player-$Version-portable.zip")) {
+foreach ($name in @(
+    "coriander_player-$Version-setup.exe",
+    "coriander_player-$Version-portable.zip",
+    "coriander_player-$Version-android-release.apk",
+    "coriander_player-$Version-android-debug.apk"
+)) {
     $p = Join-Path $ArtifactsDir $name
     if (Test-Path $p) {
         $hash = (Get-FileHash -Path $p -Algorithm SHA256).Hash.ToLower()

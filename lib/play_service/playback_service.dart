@@ -171,6 +171,21 @@ class PlaybackService extends ChangeNotifier {
     _wasapiExclusive.value = _player.wasapiExclusive;
   }
 
+  late final _androidOutput = ValueNotifier(_player.androidOutput);
+  ValueNotifier<AndroidAudioOutput> get androidOutput => _androidOutput;
+
+  /// 切换安卓音频输出后端（AAudio / OpenSL ES / AudioTrack）。
+  /// 切换成功会保存到偏好设置；失败时播放器已自动回滚到原后端。
+  Future<void> setAndroidOutput(AndroidAudioOutput mode) async {
+    if (_androidOutput.value == mode) return;
+    final ok = _player.setAndroidOutput(mode);
+    _androidOutput.value = _player.androidOutput;
+    if (ok) {
+      _pref.androidOutput = _player.androidOutput;
+      await AppPreference.instance.save();
+    }
+  }
+
   Audio? nowPlaying;
 
   int? _playlistIndex;
@@ -262,9 +277,14 @@ class PlaybackService extends ChangeNotifier {
 
   /// 音源加载完成后：设置音量、开始播放、更新 SMTC 显示。
   ///
-  /// 传入 [resumePosition] 时用于恢复上一次播放：把播放位置定位到该进度并保持
-  /// 暂停（不调用 start），等待用户手动继续播放；为 null 时正常开始播放。
-  void _afterSourceLoaded(Audio audio, {double? resumePosition}) {
+  /// 传入 [resumePosition] 时用于恢复上一次播放：把播放位置定位到该进度；
+  /// [resumePlay] 为 true 时按上次的播放状态自动继续播放，否则保持暂停
+  /// 等待用户手动继续；为 null 时正常开始播放。
+  void _afterSourceLoaded(
+    Audio audio, {
+    double? resumePosition,
+    bool resumePlay = false,
+  }) {
     try {
       setVolumeDsp(AppPreference.instance.playbackPref.volumeDsp);
       _applyVolumeBalance();
@@ -280,7 +300,13 @@ class PlaybackService extends ChangeNotifier {
         if (pos > 0) {
           _player.seek(pos);
         }
-        _smtc.updateState(state: SMTCState.paused);
+        if (resumePlay) {
+          _player.start();
+          _wasapiExclusive.value = _player.wasapiExclusive;
+          _smtc.updateState(state: SMTCState.playing);
+        } else {
+          _smtc.updateState(state: SMTCState.paused);
+        }
         _smtc.updateTimeProperties(progress: (pos * 1000).floor());
       } else {
         _player.start();
@@ -311,7 +337,7 @@ class PlaybackService extends ChangeNotifier {
     }
   }
 
-  /// 恢复上一次关闭应用时正在播放的乐曲与进度（处于暂停状态，等待用户继续播放）。
+  /// 恢复上一次关闭应用时正在播放的乐曲、进度与播放状态。
   ///
   /// 同时恢复当时的播放列表（顺序、当前曲目位置、随机播放状态），
   /// 这样重启后「上一曲 / 下一曲」以及播放列表视图都能正常工作。
@@ -382,6 +408,7 @@ class PlaybackService extends ChangeNotifier {
       index,
       restoredBackup,
       _pref.lastPlayedShuffle,
+      _pref.lastPlayedPlaying,
     );
   }
 
@@ -392,6 +419,7 @@ class PlaybackService extends ChangeNotifier {
     int restoredIndex,
     List<Audio> restoredBackup,
     bool restoredShuffle,
+    bool restoredPlaying,
   ) {
     _playlistIndex = restoredIndex;
     playlist.value = restoredPlaylist;
@@ -410,14 +438,22 @@ class PlaybackService extends ChangeNotifier {
       if (audio.isRemote) {
         _player.setSourceAsync(audio.playablePath, isUrl: true).then((_) {
           if (nowPlaying != audio) return;
-          _afterSourceLoaded(audio, resumePosition: savedPosition);
+          _afterSourceLoaded(
+            audio,
+            resumePosition: savedPosition,
+            resumePlay: restoredPlaying,
+          );
           playService.lyricService.findCurrLyricLine();
         }).catchError((err) {
           LOGGER.e("[restore last played async] $err");
         });
       } else {
         _player.setSource(audio.playablePath, isUrl: false);
-        _afterSourceLoaded(audio, resumePosition: savedPosition);
+        _afterSourceLoaded(
+          audio,
+          resumePosition: savedPosition,
+          resumePlay: restoredPlaying,
+        );
         playService.lyricService.findCurrLyricLine();
       }
     } catch (err) {
@@ -439,9 +475,11 @@ class PlaybackService extends ChangeNotifier {
     _pref.lastPlayedPlaylistPaths = const [];
     _pref.lastPlayedPlaylistBackupPaths = const [];
     _pref.lastPlayedShuffle = false;
+    _pref.lastPlayedPlaying = false;
   }
 
-  /// 把当前播放的乐曲、进度与播放列表记录到偏好设置中，由 [AppPreference.save] 落盘。
+  /// 把当前播放的乐曲、进度、播放列表与播放状态记录到偏好设置中，
+  /// 由 [AppPreference.save] 落盘。
   /// 必须在 [_player.free] 之前调用，否则无法再读取播放位置。
   void saveLastPlayed() {
     final np = nowPlaying;
@@ -454,6 +492,9 @@ class PlaybackService extends ChangeNotifier {
       _pref.lastPlayedPlaylistBackupPaths =
           _playlistBackup.map((audio) => audio.path).toList();
       _pref.lastPlayedShuffle = shuffle.value;
+      _pref.lastPlayedPlaying = playerState == PlayerState.playing;
+      // 同步播放模式，保证退出时偏好文件里是最新值
+      _pref.playMode = playMode.value;
     } catch (err) {
       LOGGER.e("[save last played] $err");
     }

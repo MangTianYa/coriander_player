@@ -3,9 +3,28 @@ import 'dart:io';
 import 'package:coriander_player/app_settings.dart';
 import 'package:flutter/material.dart';
 
-/// 启用自定义背景时，页面内容区表面色的不透明度（透出背景图片）。
-/// 侧边栏、标题栏也使用同一透明度，保持视觉风格一致。
+/// 启用自定义背景时，页面内容区表面色的基础不透明度（透出背景图片）。
+/// 实际值会再乘以界面不透明度设置。
 const double kBgContentSurfaceAlpha = 0.62;
+
+/// 给 [FileImage] 附加版本号，使同一路径被新图片覆盖后得到新的图片缓存键。
+/// 安卓端导入背景图片始终写入 custom_background.<ext>（路径不变），
+/// 若不区分版本，Flutter 图片缓存会按路径复用旧图，导致更换背景后画面不刷新。
+class _VersionedFileImage extends FileImage {
+  const _VersionedFileImage(super.file, {required this.version});
+
+  final int version;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _VersionedFileImage &&
+      other.file.path == file.path &&
+      other.scale == scale &&
+      other.version == version;
+
+  @override
+  int get hashCode => Object.hash(file.path, scale, version);
+}
 
 /// 自定义图片背景的状态管理与持久化。
 class BackgroundProvider extends ChangeNotifier {
@@ -19,7 +38,8 @@ class BackgroundProvider extends ChangeNotifier {
     _enabled = settings.customBackgroundEnabled;
     _path = settings.customBackgroundPath;
     _opacity = settings.customBackgroundOpacity.clamp(0.05, 1.0);
-    _blur = settings.customBackgroundBlur.clamp(0.0, 40.0);
+    _surfaceOpacity = settings.customBackgroundSurfaceOpacity.clamp(0.15, 1.0);
+    _glassBlur = settings.uiBlur.clamp(0.0, 60.0);
     _loadImage();
     notifyListeners();
   }
@@ -27,8 +47,12 @@ class BackgroundProvider extends ChangeNotifier {
   bool _enabled = false;
   String? _path;
   double _opacity = 0.85;
-  double _blur = 0.0;
+  double _surfaceOpacity = 0.62;
+  double _glassBlur = 24.0;
   ImageProvider? _image;
+
+  /// 每次设置/清除背景都递增，用于让同一路径的新图片绕过旧缓存。
+  int _imageRevision = 0;
 
   /// 开关是否打开（即使图片文件丢失）。
   bool get isOn => _enabled;
@@ -39,8 +63,17 @@ class BackgroundProvider extends ChangeNotifier {
   /// 图片不透明度（0.05 ~ 1.0）。
   double get opacity => _opacity;
 
-  /// 图片模糊程度（0 ~ 40）。
-  double get blur => _blur;
+  /// 全局高斯模糊强度（0 ~ 60）：统一控制应用背景、半透明面板与播放页的模糊程度。
+  double get glassBlur => _glassBlur;
+
+  /// 背景图片模糊程度（与 [glassBlur] 统一）。
+  double get blur => _glassBlur;
+
+  /// 界面卡片 / 面板的不透明度（0.15 ~ 1.0），越小越透明。
+  double get surfaceOpacity => _surfaceOpacity;
+
+  /// 播放页全屏高斯模糊强度（与 [glassBlur] 统一）。
+  double get nowPlayingBlur => _glassBlur;
 
   /// 当前背景图片。
   ImageProvider? get image => _image;
@@ -51,10 +84,14 @@ class BackgroundProvider extends ChangeNotifier {
   /// 当前是否真正显示自定义背景图片。
   bool get isActive => _enabled && _image != null;
 
+  /// 页面级表面遮罩的不透明度：随界面不透明度变化，越透明遮罩越淡。
+  double get scrimOpacity =>
+      (kBgContentSurfaceAlpha * _surfaceOpacity).clamp(0.0, 1.0);
+
   void _loadImage() {
     final p = _path;
     if (p != null && p.isNotEmpty && File(p).existsSync()) {
-      _image = FileImage(File(p));
+      _image = _VersionedFileImage(File(p), version: _imageRevision);
     } else {
       _image = null;
     }
@@ -62,6 +99,7 @@ class BackgroundProvider extends ChangeNotifier {
 
   /// 设置背景图片路径（传 null 或空字符串等同于清除）。
   Future<void> setImagePath(String? path) async {
+    _imageRevision++;
     _path = (path == null || path.isEmpty) ? null : path;
     _enabled = _path != null;
     _loadImage();
@@ -76,6 +114,7 @@ class BackgroundProvider extends ChangeNotifier {
 
   /// 清除自定义背景。
   Future<void> clearImage() async {
+    _imageRevision++;
     _path = null;
     _image = null;
     _enabled = false;
@@ -104,26 +143,108 @@ class BackgroundProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 拖动滑块时实时预览模糊程度（不写入配置）。
-  void previewBlur(double value) {
-    _blur = value.clamp(0.0, 40.0);
+  /// 拖动滑块时实时预览全局高斯模糊强度（不写入配置）。
+  void previewGlassBlur(double value) {
+    _glassBlur = value.clamp(0.0, 60.0);
     notifyListeners();
   }
 
-  /// 模糊调整完成，保存配置。
-  Future<void> setBlur(double value) async {
-    _blur = value.clamp(0.0, 40.0);
+  /// 全局高斯模糊强度调整完成，保存配置。
+  Future<void> setGlassBlur(double value) async {
+    _glassBlur = value.clamp(0.0, 60.0);
     await _persist();
     notifyListeners();
   }
+
+  /// 兼容旧接口：与 [previewGlassBlur] 相同。
+  void previewBlur(double value) => previewGlassBlur(value);
+
+  /// 兼容旧接口：与 [setGlassBlur] 相同。
+  Future<void> setBlur(double value) => setGlassBlur(value);
+
+  /// 拖动滑块时实时预览界面不透明度（不写入配置）。
+  void previewSurfaceOpacity(double value) {
+    _surfaceOpacity = value.clamp(0.15, 1.0);
+    notifyListeners();
+  }
+
+  /// 界面不透明度调整完成，保存配置。
+  Future<void> setSurfaceOpacity(double value) async {
+    _surfaceOpacity = value.clamp(0.15, 1.0);
+    await _persist();
+    notifyListeners();
+  }
+
+  /// 兼容旧接口：与 [previewGlassBlur] 相同。
+  void previewNowPlayingBlur(double value) => previewGlassBlur(value);
+
+  /// 兼容旧接口：与 [setGlassBlur] 相同。
+  Future<void> setNowPlayingBlur(double value) => setGlassBlur(value);
 
   Future<void> _persist() async {
     final settings = AppSettings.instance;
     settings.customBackgroundEnabled = _enabled;
     settings.customBackgroundPath = _path;
     settings.customBackgroundOpacity = _opacity;
-    settings.customBackgroundBlur = _blur;
+    settings.customBackgroundSurfaceOpacity = _surfaceOpacity;
+    settings.uiBlur = _glassBlur;
+    // 同步旧字段，兼容旧版本读取
+    settings.customBackgroundBlur = _glassBlur;
+    settings.nowPlayingBlur = _glassBlur;
     await settings.saveSettings();
+  }
+
+  /// 把基础配色中的表面色替换为半透明版本（毛玻璃效果）：
+  /// 卡片、面板、导航栏、弹窗等使用这些角色的组件都会自动透出背景。
+  ColorScheme translucentScheme(ColorScheme base) {
+    final a = _surfaceOpacity.clamp(0.15, 1.0);
+    return base.copyWith(
+      surface: base.surface.withValues(alpha: a),
+      surfaceContainerLowest: base.surfaceContainerLowest.withValues(alpha: a),
+      surfaceContainerLow: base.surfaceContainerLow.withValues(alpha: a),
+      surfaceContainer: base.surfaceContainer.withValues(alpha: a),
+      surfaceContainerHigh: base.surfaceContainerHigh.withValues(alpha: a),
+      surfaceContainerHighest:
+          base.surfaceContainerHighest.withValues(alpha: a),
+      secondaryContainer:
+          base.secondaryContainer.withValues(alpha: (a + 0.08).clamp(0.0, 1.0)),
+    );
+  }
+
+  /// 基于当前主题生成半透明界面主题（仅启用自定义背景时调用）。
+  ThemeData buildTheme(ThemeData base) {
+    final s = translucentScheme(base.colorScheme);
+    return base.copyWith(
+      colorScheme: s,
+      scaffoldBackgroundColor: Colors.transparent,
+      canvasColor: s.surface,
+      cardTheme: base.cardTheme.copyWith(color: s.surfaceContainerLow),
+      dialogTheme:
+          base.dialogTheme.copyWith(backgroundColor: s.surfaceContainerHigh),
+      bottomSheetTheme: base.bottomSheetTheme.copyWith(
+        backgroundColor: s.surfaceContainerLow,
+        modalBackgroundColor: s.surfaceContainerLow,
+      ),
+      navigationBarTheme:
+          base.navigationBarTheme.copyWith(backgroundColor: s.surfaceContainer),
+      navigationDrawerTheme: base.navigationDrawerTheme
+          .copyWith(backgroundColor: s.surfaceContainerLow),
+      drawerTheme:
+          base.drawerTheme.copyWith(backgroundColor: s.surfaceContainerLow),
+      popupMenuTheme:
+          base.popupMenuTheme.copyWith(color: s.surfaceContainerHigh),
+      menuTheme: MenuThemeData(
+        style: (base.menuTheme.style ?? const MenuStyle()).copyWith(
+          backgroundColor: WidgetStatePropertyAll(s.surfaceContainerHigh),
+        ),
+      ),
+      inputDecorationTheme: base.inputDecorationTheme
+          .copyWith(fillColor: s.surfaceContainerHighest),
+      chipTheme: base.chipTheme.copyWith(
+        backgroundColor: s.surfaceContainerHigh,
+        selectedColor: s.secondaryContainer,
+      ),
+    );
   }
 }
 

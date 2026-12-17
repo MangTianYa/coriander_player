@@ -74,6 +74,19 @@ const int BASS_ATTRIB_VOLDSP = 19;
 
 const int BASS_DEVICE_REINIT = 128;
 
+// 安卓输出相关（BASS_Init flags / BASS_SetConfig 选项）
+const int BASS_DEVICE_AUDIOTRACK = 0x20000;
+
+const int BASS_DEVICE_SOFTWARE = 0x80000;
+
+const int BASS_DEVICE_OPENSLES = 0x100000;
+
+const int BASS_CONFIG_ANDROID_SESSIONID = 62;
+
+const int BASS_CONFIG_ANDROID_JAVAVM = 63;
+
+const int BASS_CONFIG_ANDROID_AAUDIO = 67;
+
 const int BASS_ERROR_DEVICE = 23;
 
 const int BASS_ERROR_NOTAVAIL = 37;

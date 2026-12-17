@@ -37,6 +37,38 @@ enum PlayerState {
   unknown,
 }
 
+/// 安卓音频输出后端（BASS_Init 选项）
+enum AndroidAudioOutput {
+  /// AAudio（Android 8.1+ 默认，低延迟 fastpath）
+  aaudio,
+
+  /// OpenSL ES
+  opensles,
+
+  /// AudioTrack
+  audiotrack;
+
+  static AndroidAudioOutput fromString(String? value) {
+    for (final v in AndroidAudioOutput.values) {
+      if (v.name == value) return v;
+    }
+    return AndroidAudioOutput.aaudio;
+  }
+}
+
+extension AndroidAudioOutputLabel on AndroidAudioOutput {
+  String get label {
+    switch (this) {
+      case AndroidAudioOutput.aaudio:
+        return "AAudio";
+      case AndroidAudioOutput.opensles:
+        return "OpenSL ES";
+      case AndroidAudioOutput.audiotrack:
+        return "AudioTrack";
+    }
+  }
+}
+
 const BASS_PLUGINS = [
   "BASS\\bassape.dll",
   "BASS\\bassdsd.dll",
@@ -46,15 +78,29 @@ const BASS_PLUGINS = [
   "BASS\\basswv.dll"
 ];
 
+/// 安卓上插件以短名加载（BASS 会自动补全 lib 前缀与 .so 后缀）
+const BASS_PLUGINS_ANDROID = [
+  "bassalac",
+  "bassape",
+  "bassdsd",
+  "bassflac",
+  "bassmidi",
+  "bassopus",
+  "basswv",
+];
+
 class BassPlayer {
   late final ffi.DynamicLibrary _bassLib;
-  late final ffi.DynamicLibrary _bassWasapiLib;
+  ffi.DynamicLibrary? _bassWasapiLib;
   late final BASS.Bass _bass;
-  late final BASS.BassWasapi _bassWasapi;
+  BASS.BassWasapi? _bassWasapi;
 
   /// BASSMIX 插件（可选）：独占模式下用于把源音频重采样到设备支持的格式。
   ffi.DynamicLibrary? _bassMixLib;
   BASS_MIX.BassMix? _bassMix;
+
+  /// 安卓音频输出后端（AAudio / OpenSL ES / AudioTrack），Windows 下不使用。
+  late AndroidAudioOutput androidOutput;
 
   /// 独占模式下接入 WASAPI 的混音流句柄（源解码通道 → 混音/重采样 → WASAPI）。
   int? _exclusiveMixer;
@@ -111,12 +157,12 @@ class BassPlayer {
       case BASS.BASS_ACTIVE_STOPPED:
         return PlayerState.stopped;
       case BASS.BASS_ACTIVE_PLAYING:
-        if (wasapiExclusive) {
+        if (wasapiExclusive && _bassWasapi != null) {
           /// wasapi exclusive's channel is a decoding channel,
           /// will be BASS_ACTIVE_PLAYING as long as there is still data to decode.
           /// So here we check BASS_WASAPI_IsStarted to
           /// judge between BASS_ACTIVE_PLAYING and BASS_ACTIVE_PAUSED
-          return _bassWasapi.BASS_WASAPI_IsStarted() == BASS.TRUE
+          return _bassWasapi!.BASS_WASAPI_IsStarted() == BASS.TRUE
               ? PlayerState.playing
               : PlayerState.paused;
         }
@@ -134,7 +180,7 @@ class BassPlayer {
 
   double get volumeDsp => _volumeDsp;
 
-  /// update every 33ms
+  /// update every 50ms（仅在播放中或进度/状态变化时推送）
   Stream<double> get positionStream => _positionStreamController.stream;
 
   Stream<PlayerState> get playerStateStream =>
@@ -142,12 +188,23 @@ class BassPlayer {
 
   Timer _getPositionUpdater() {
     PlayerState? lastState;
+    double? lastPosition;
     return Timer.periodic(
-      const Duration(milliseconds: 33),
+      const Duration(milliseconds: 50),
       (timer) {
-        _positionStreamController.add(position);
-
         final state = playerState;
+
+        // 仅在播放中、进度变化（拖动/跳转）或状态变化时推送进度；
+        // 暂停/停止时不再持续触发界面重建，降低耗电与掉帧。
+        if (_positionStreamController.hasListener) {
+          final pos = position;
+          if (state == PlayerState.playing ||
+              state != lastState ||
+              pos != lastPosition) {
+            lastPosition = pos;
+            _positionStreamController.add(pos);
+          }
+        }
 
         if (state == PlayerState.stopped) {
           /// 只有真正播放过之后 stopped 才算播放完成，
@@ -174,6 +231,10 @@ class BassPlayer {
   }
 
   void _bassInit() {
+    if (Platform.isAndroid) {
+      _initAndroidOutput();
+      return;
+    }
     if (_bass.BASS_Init(
             1, 48000, BASS.BASS_DEVICE_REINIT, ffi.nullptr, ffi.nullptr) ==
         0) {
@@ -225,57 +286,169 @@ class BassPlayer {
     }
   }
 
+  /// 初始化安卓输出设备。
+  ///
+  /// [androidOutput] 决定 BASS_Init 使用的后端：
+  /// - AAudio：关闭 BASS_CONFIG_ANDROID_AAUDIO 以外的标志，由系统决定 fastpath；
+  /// - OpenSL ES：BASS_DEVICE_OPENSLES；
+  /// - AudioTrack：BASS_DEVICE_AUDIOTRACK。
+  void _initAndroidOutput() {
+    // AAudio 开关，改动在下次 BASS_Init 生效
+    _bass.BASS_SetConfig(
+      BASS.BASS_CONFIG_ANDROID_AAUDIO,
+      androidOutput == AndroidAudioOutput.aaudio ? BASS.TRUE : BASS.FALSE,
+    );
+    int flags = 0;
+    switch (androidOutput) {
+      case AndroidAudioOutput.aaudio:
+        flags = 0;
+        break;
+      case AndroidAudioOutput.opensles:
+        flags = BASS.BASS_DEVICE_OPENSLES;
+        break;
+      case AndroidAudioOutput.audiotrack:
+        flags = BASS.BASS_DEVICE_AUDIOTRACK;
+        break;
+    }
+    // Android 上 freq 仅在指定 BASS_DEVICE_FREQ 时生效，否则使用设备原生采样率
+    if (_bass.BASS_Init(-1, 48000, flags, ffi.nullptr, ffi.nullptr) == 0) {
+      final code = _bass.BASS_ErrorGetCode();
+      throw FormatException(
+        "安卓音频输出初始化失败（${androidOutput.label}，错误码 $code）。",
+      );
+    }
+  }
+
+  /// 切换安卓音频输出后端（AAudio / OpenSL ES / AudioTrack）。
+  ///
+  /// 成功返回 true；失败会回滚到切换前的输出后端并提示。
+  /// Windows 下无效，始终返回 false。
+  bool setAndroidOutput(AndroidAudioOutput mode) {
+    if (!Platform.isAndroid) return false;
+    if (androidOutput == mode) return true;
+
+    final prev = androidOutput;
+    final lastPath = _fPath;
+    final lastUrl = _fIsUrl;
+    final lastPos = position;
+    final prevState = playerState;
+    final wasPlaying = prevState == PlayerState.playing ||
+        prevState == PlayerState.stalled ||
+        prevState == PlayerState.pausedDevice;
+
+    void restoreSource() {
+      if (lastPath == null) return;
+      setSource(lastPath, isUrl: lastUrl);
+      setVolumeDsp(AppPreference.instance.playbackPref.volumeDsp);
+      seek(lastPos);
+      if (wasPlaying) start();
+    }
+
+    try {
+      if (_fstream != null) {
+        _positionUpdater?.cancel();
+        freeFStream();
+        _fstream = null;
+      }
+      if (_bass.BASS_Free() == 0) {
+        LOGGER.w("[bass android] BASS_Free failed: ${_bass.BASS_ErrorGetCode()}");
+      }
+      androidOutput = mode;
+      _bassInit();
+      restoreSource();
+      return true;
+    } catch (err, trace) {
+      LOGGER.e(
+        "[bass android] switch output to ${mode.name} failed: $err",
+        stackTrace: trace,
+      );
+      androidOutput = prev;
+      try {
+        try {
+          _bass.BASS_Free();
+        } catch (_) {}
+        _bassInit();
+        restoreSource();
+      } catch (e, t) {
+        LOGGER.e("[bass android] restore output failed: $e", stackTrace: t);
+      }
+      showTextOnSnackBar(
+        "无法切换到 ${mode.label} 输出：${err.toString().replaceFirst('FormatException: ', '')}",
+      );
+      return false;
+    }
+  }
+
   /// load bass.dll from the exe's path\\BASS
   /// ensure that there's bass.dll at path of .exe\\BASS
   /// leave the device's output freq as it is
   BassPlayer() {
-    final bassLibPath = path.join(
-      path.dirname(Platform.resolvedExecutable),
-      "BASS",
-      "bass.dll",
-    );
-    _bassLib = ffi.DynamicLibrary.open(bassLibPath);
-    _bass = BASS.Bass(_bassLib);
+    androidOutput = AppPreference.instance.playbackPref.androidOutput;
 
-    final bassWasapiLibPath = path.join(
-      path.dirname(Platform.resolvedExecutable),
-      "BASS",
-      "basswasapi.dll",
-    );
-    _bassWasapiLib = ffi.DynamicLibrary.open(bassWasapiLibPath);
-    _bassWasapi = BASS.BassWasapi(_bassWasapiLib);
+    if (Platform.isAndroid) {
+      // 安卓：libbass.so 与各插件 libbassxxx.so 由 jniLibs 打包
+      _bassLib = ffi.DynamicLibrary.open("libbass.so");
+      _bass = BASS.Bass(_bassLib);
 
-    // BASSMIX 可选加载：独占模式下设备不支持源采样率时用于重采样（如 44.1k → 48k）
-    try {
-      final bassMixLibPath = path.join(
+      for (final plugin in BASS_PLUGINS_ANDROID) {
+        final pluginPathP = plugin.toNativeUtf8().cast<ffi.Char>();
+        final hplugin = _bass.BASS_PluginLoad(pluginPathP, 0);
+        ffi.malloc.free(pluginPathP);
+        if (hplugin == 0) {
+          LOGGER.w(
+            "[bass plugin] 加载 $plugin 失败：${_bass.BASS_ErrorGetCode()}",
+          );
+        }
+      }
+    } else {
+      final bassLibPath = path.join(
         path.dirname(Platform.resolvedExecutable),
         "BASS",
-        "bassmix.dll",
+        "bass.dll",
       );
-      _bassMixLib = ffi.DynamicLibrary.open(bassMixLibPath);
-      _bassMix = BASS_MIX.BassMix(_bassMixLib!);
-    } catch (err) {
-      LOGGER.w("[bass mix] 加载 bassmix.dll 失败，独占模式将不进行重采样：$err");
-      _bassMixLib = null;
-      _bassMix = null;
-    }
+      _bassLib = ffi.DynamicLibrary.open(bassLibPath);
+      _bass = BASS.Bass(_bassLib);
 
-    // load add-ons to avoid using os codec or support more format
-    for (final plugin in BASS_PLUGINS) {
-      final pluginPathP = plugin.toNativeUtf16() as ffi.Pointer<ffi.Char>;
-      final hplugin = _bass.BASS_PluginLoad(pluginPathP, BASS.BASS_UNICODE);
+      final bassWasapiLibPath = path.join(
+        path.dirname(Platform.resolvedExecutable),
+        "BASS",
+        "basswasapi.dll",
+      );
+      _bassWasapiLib = ffi.DynamicLibrary.open(bassWasapiLibPath);
+      _bassWasapi = BASS.BassWasapi(_bassWasapiLib!);
 
-      if (hplugin == 0) {
-        switch (_bass.BASS_ErrorGetCode()) {
-          case BASS.BASS_ERROR_FILEOPEN:
-            throw const FormatException("The file could not be opened.");
-          case BASS.BASS_ERROR_FILEFORM:
-            throw const FormatException("The file is not a plugin.");
-          case BASS.BASS_ERROR_VERSION:
-            throw const FormatException(
-                "The plugin requires a different BASS version.");
-          case BASS.BASS_ERROR_ALREADY:
-            throw const FormatException("The plugin is already loaded.");
+      // BASSMIX 可选加载：独占模式下设备不支持源采样率时用于重采样（如 44.1k → 48k）
+      try {
+        final bassMixLibPath = path.join(
+          path.dirname(Platform.resolvedExecutable),
+          "BASS",
+          "bassmix.dll",
+        );
+        _bassMixLib = ffi.DynamicLibrary.open(bassMixLibPath);
+        _bassMix = BASS_MIX.BassMix(_bassMixLib!);
+      } catch (err) {
+        LOGGER.w("[bass mix] 加载 bassmix.dll 失败，独占模式将不进行重采样：$err");
+        _bassMixLib = null;
+        _bassMix = null;
+      }
+
+      // load add-ons to avoid using os codec or support more format
+      for (final plugin in BASS_PLUGINS) {
+        final pluginPathP = plugin.toNativeUtf16() as ffi.Pointer<ffi.Char>;
+        final hplugin = _bass.BASS_PluginLoad(pluginPathP, BASS.BASS_UNICODE);
+
+        if (hplugin == 0) {
+          switch (_bass.BASS_ErrorGetCode()) {
+            case BASS.BASS_ERROR_FILEOPEN:
+              throw const FormatException("The file could not be opened.");
+            case BASS.BASS_ERROR_FILEFORM:
+              throw const FormatException("The file is not a plugin.");
+            case BASS.BASS_ERROR_VERSION:
+              throw const FormatException(
+                  "The plugin requires a different BASS version.");
+            case BASS.BASS_ERROR_ALREADY:
+              throw const FormatException("The plugin is already loaded.");
+          }
         }
       }
     }
@@ -301,12 +474,14 @@ class BassPlayer {
 
   /// true: 切换成功；false: 切换失败（已回退/恢复原模式）
   bool useExclusiveMode(bool exclusive) {
+    // 独占模式（WASAPI）仅 Windows 可用
+    if (!Platform.isWindows) return false;
     final prevState = wasapiExclusive;
     if (prevState == exclusive) return true;
     final lastPos = position;
     try {
       if (prevState) {
-        _bassWasapi.BASS_WASAPI_Free();
+        _bassWasapi!.BASS_WASAPI_Free();
         _bassInit();
       }
       wasapiExclusive = exclusive;
@@ -350,19 +525,25 @@ class BassPlayer {
       _positionUpdater?.cancel();
       freeFStream();
     }
-    final pathPointer = path.toNativeUtf16() as ffi.Pointer<ffi.Void>;
+    final bool useUnicode = Platform.isWindows;
+    final pathPointer = useUnicode
+        ? path.toNativeUtf16().cast<ffi.Void>()
+        : path.toNativeUtf8().cast<ffi.Void>();
 
-    /// 设置 flags 为 BASS_UNICODE 才可以找到文件。
-    const flags =
-        BASS.BASS_UNICODE | BASS.BASS_SAMPLE_FLOAT | BASS.BASS_ASYNCFILE;
-    const exclusiveFlags = flags | BASS.BASS_STREAM_DECODE;
+    /// Windows 下设置 flags 为 BASS_UNICODE 才可以找到文件；
+    /// 其他平台（安卓）使用 UTF-8 路径，不能带 BASS_UNICODE。
+    final flags = BASS.BASS_SAMPLE_FLOAT |
+        BASS.BASS_ASYNCFILE |
+        (useUnicode ? BASS.BASS_UNICODE : 0);
+    final exclusiveFlags = flags | BASS.BASS_STREAM_DECODE;
     final usedFlags = wasapiExclusive ? exclusiveFlags : flags;
 
     final int handle;
     if (isUrl) {
       /// 网络流不使用 BASS_ASYNCFILE（那是本地文件异步读取标志）
-      const urlFlags = BASS.BASS_UNICODE | BASS.BASS_SAMPLE_FLOAT;
-      const urlExclusiveFlags = urlFlags | BASS.BASS_STREAM_DECODE;
+      final urlFlags =
+          BASS.BASS_SAMPLE_FLOAT | (useUnicode ? BASS.BASS_UNICODE : 0);
+      final urlExclusiveFlags = urlFlags | BASS.BASS_STREAM_DECODE;
       handle = _bass.BASS_StreamCreateURL(
         pathPointer,
         0,
@@ -379,6 +560,7 @@ class BassPlayer {
         usedFlags,
       );
     }
+    ffi.malloc.free(pathPointer);
 
     if (handle != 0) {
       _fstream = handle;
@@ -450,8 +632,10 @@ class BassPlayer {
       _fPath = null;
     }
 
-    const urlFlags = BASS.BASS_UNICODE | BASS.BASS_SAMPLE_FLOAT;
-    const urlExclusiveFlags = urlFlags | BASS.BASS_STREAM_DECODE;
+    final bool useUnicode = Platform.isWindows;
+    final urlFlags = BASS.BASS_SAMPLE_FLOAT |
+        (useUnicode ? BASS.BASS_UNICODE : 0);
+    final urlExclusiveFlags = urlFlags | BASS.BASS_STREAM_DECODE;
     final usedFlags = wasapiExclusive ? urlExclusiveFlags : urlFlags;
 
     final bassLibPath = _resolveBassLibPath();
@@ -462,9 +646,11 @@ class BassPlayer {
     final (handle, errorCode) = await Isolate.run<(int, int)>(() {
       final lib = ffi.DynamicLibrary.open(bassLibPath);
       final bass = BASS.Bass(lib);
-      final urlPointer = url.toNativeUtf16();
+      final urlPointer = useUnicode
+          ? url.toNativeUtf16().cast<ffi.Void>()
+          : url.toNativeUtf8().cast<ffi.Void>();
       final h = bass.BASS_StreamCreateURL(
-        urlPointer.cast<ffi.Void>(),
+        urlPointer,
         0,
         usedFlags,
         ffi.nullptr,
@@ -501,11 +687,14 @@ class BassPlayer {
     }
   }
 
-  String _resolveBassLibPath() => path.join(
-        path.dirname(Platform.resolvedExecutable),
-        "BASS",
-        "bass.dll",
-      );
+  String _resolveBassLibPath() {
+    if (Platform.isAndroid) return "libbass.so";
+    return path.join(
+      path.dirname(Platform.resolvedExecutable),
+      "BASS",
+      "bass.dll",
+    );
+  }
 
   /// [BASS_ATTRIB_VOLDSP] attribute does have direct effect on decoding/recording channels.
   /// 实际写入的是「用户音量 × 音量平衡增益」，支持大于 1 的放大（峰值已由调用方限制）。
@@ -589,7 +778,7 @@ class BassPlayer {
     _exclusiveMixer = null;
     if (stopWasapi && wasapiExclusive) {
       try {
-        _bassWasapi.BASS_WASAPI_Stop(BASS.TRUE);
+        _bassWasapi!.BASS_WASAPI_Stop(BASS.TRUE);
       } catch (err) {
         LOGGER.w("[wasapi exclusive] stop failed: $err");
       }
@@ -600,7 +789,7 @@ class BassPlayer {
   /// 初始化 WASAPI 独占输出（传入供 WASAPIPROC_BASS 读取的通道句柄）。
   /// 返回 0 表示成功，否则返回 BASS 错误码。
   int _wasapiInit(int channelHandle) {
-    final ok = _bassWasapi.BASS_WASAPI_Init(
+    final ok = _bassWasapi!.BASS_WASAPI_Init(
       -1,
       0,
       0,
@@ -615,7 +804,7 @@ class BassPlayer {
     if (ok != BASS.FALSE) return 0;
     final code = _bass.BASS_ErrorGetCode();
     if (code == BASS.BASS_ERROR_ALREADY) {
-      _bassWasapi.BASS_WASAPI_Free();
+      _bassWasapi!.BASS_WASAPI_Free();
       return _wasapiInit(channelHandle);
     }
     if (code == BASS.BASS_ERROR_INIT) {
@@ -734,10 +923,10 @@ class BassPlayer {
     final lastUrl = _fIsUrl;
     final lastPos = position;
     try {
-      _bassWasapi.BASS_WASAPI_Stop(BASS.TRUE);
+      _bassWasapi!.BASS_WASAPI_Stop(BASS.TRUE);
     } catch (_) {}
     try {
-      _bassWasapi.BASS_WASAPI_Free();
+      _bassWasapi!.BASS_WASAPI_Free();
     } catch (_) {}
     _freeExclusiveMixer(stopWasapi: false);
     wasapiExclusive = false;
@@ -762,13 +951,13 @@ class BassPlayer {
   void _start_wasapiExclusive() {
     _prepareExclusiveOutput();
 
-    if (_bassWasapi.BASS_WASAPI_Start() == BASS.FALSE) {
+    if (_bassWasapi!.BASS_WASAPI_Start() == BASS.FALSE) {
       var code = _bass.BASS_ErrorGetCode();
       if (code == BASS.BASS_ERROR_INIT) {
         _bassInit();
         _freeExclusiveMixer(stopWasapi: false);
         _prepareExclusiveOutput();
-        if (_bassWasapi.BASS_WASAPI_Start() == BASS.TRUE) {
+        if (_bassWasapi!.BASS_WASAPI_Start() == BASS.TRUE) {
           _playerStateStreamController.add(playerState);
           _positionUpdater = _getPositionUpdater();
           return;
@@ -815,7 +1004,7 @@ class BassPlayer {
   }
 
   void _pause_wasapiExclusive() {
-    if (_bassWasapi.BASS_WASAPI_Stop(BASS.FALSE) == BASS.TRUE) {
+    if (_bassWasapi!.BASS_WASAPI_Stop(BASS.FALSE) == BASS.TRUE) {
       _playerStateStreamController.add(playerState);
       _positionUpdater?.cancel();
     }
@@ -887,8 +1076,8 @@ class BassPlayer {
     if (_exclusiveMixer != null) {
       // 先停止并释放独占输出，避免 WASAPI 回调继续读取即将释放的混音流
       try {
-        _bassWasapi.BASS_WASAPI_Stop(BASS.TRUE);
-        _bassWasapi.BASS_WASAPI_Free();
+        _bassWasapi!.BASS_WASAPI_Stop(BASS.TRUE);
+        _bassWasapi!.BASS_WASAPI_Free();
       } catch (err) {
         LOGGER.w("[wasapi exclusive] free failed: $err");
       }
@@ -914,8 +1103,8 @@ class BassPlayer {
   /// Also free the bass.dll.
   void free() {
     if (wasapiExclusive) {
-      _bassWasapi.BASS_WASAPI_Stop(BASS.TRUE);
-      _bassWasapi.BASS_WASAPI_Free();
+      _bassWasapi!.BASS_WASAPI_Stop(BASS.TRUE);
+      _bassWasapi!.BASS_WASAPI_Free();
     }
     _exclusiveMixer = null;
 
@@ -930,7 +1119,7 @@ class BassPlayer {
       }
     }
 
-    _bassWasapiLib.close();
+    _bassWasapiLib?.close();
     _bassMixLib?.close();
     _bassLib.close();
 

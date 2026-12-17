@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:coriander_player/page/page_scaffold.dart';
 import 'package:coriander_player/page/settings_page/artist_separator_editor.dart';
 import 'package:coriander_player/page/settings_page/check_update.dart';
@@ -12,40 +14,60 @@ class SettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 安卓端移除依赖 Windows 的功能入口：
+    // - 自动写入响度标签（内置 rsgain.exe）
+    // - 动态主题（安卓固定使用 Material You 系统取色）
+    // - 自定义字体（读取系统已安装字体）
+    // 自定义背景在安卓端通过系统图片选择器实现，两端均保留。
+    final isAndroid = Platform.isAndroid;
+    final children = <Widget>[
+      const AudioLibraryEditor(),
+      const SizedBox(height: 16.0),
+      const VolumeBalanceControl(),
+      if (isAndroid) ...[
+        const SizedBox(height: 16.0),
+        const AndroidOutputControl(),
+      ],
+      if (!isAndroid) ...[
+        const SizedBox(height: 16.0),
+        const ReplayGainTagControl(),
+      ],
+      const SizedBox(height: 16.0),
+      const DefaultLyricSourceControl(),
+      if (!isAndroid) ...[
+        const SizedBox(height: 16.0),
+        const DynamicThemeSwitch(),
+      ],
+      const SizedBox(height: 16.0),
+      const UseSystemThemeSwitch(),
+      const SizedBox(height: 16.0),
+      const ThemeSelector(),
+      const SizedBox(height: 16.0),
+      const UseSystemThemeModeSwitch(),
+      const SizedBox(height: 16.0),
+      const ThemeModeControl(),
+      const SizedBox(height: 16.0),
+      const CustomBackgroundControl(),
+      const SizedBox(height: 16.0),
+      const GlassBlurControl(),
+      if (!isAndroid) ...[
+        const SizedBox(height: 16.0),
+        const SelectFontCombobox(),
+      ],
+      const SizedBox(height: 16.0),
+      const ArtistSeparatorEditor(),
+      const SizedBox(height: 16.0),
+      const CreateIssueTile(),
+      const SizedBox(height: 16.0),
+      const CheckForUpdate(),
+    ];
+
     return PageScaffold(
       title: "设置",
       actions: const [],
       body: ListView(
         padding: const EdgeInsets.only(bottom: 96.0),
-        children: const [
-          AudioLibraryEditor(),
-          SizedBox(height: 16.0),
-          VolumeBalanceControl(),
-          SizedBox(height: 16.0),
-          ReplayGainTagControl(),
-          SizedBox(height: 16.0),
-          DefaultLyricSourceControl(),
-          SizedBox(height: 16.0),
-          DynamicThemeSwitch(),
-          SizedBox(height: 16.0),
-          UseSystemThemeSwitch(),
-          SizedBox(height: 16.0),
-          ThemeSelector(),
-          SizedBox(height: 16.0),
-          UseSystemThemeModeSwitch(),
-          SizedBox(height: 16.0),
-          ThemeModeControl(),
-          SizedBox(height: 16.0),
-          CustomBackgroundControl(),
-          SizedBox(height: 16.0),
-          SelectFontCombobox(),
-          SizedBox(height: 16.0),
-          ArtistSeparatorEditor(),
-          SizedBox(height: 16.0),
-          CreateIssueTile(),
-          SizedBox(height: 16.0),
-          CheckForUpdate(),
-        ],
+        children: children,
       ),
     );
   }

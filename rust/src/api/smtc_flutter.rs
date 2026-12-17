@@ -1,6 +1,8 @@
+#[cfg(target_os = "windows")]
 use std::time::Duration;
 
 use flutter_rust_bridge::frb;
+#[cfg(target_os = "windows")]
 use windows::{
     core::HSTRING,
     Foundation::{TimeSpan, TypedEventHandler},
@@ -19,12 +21,17 @@ use windows::{
 
 use crate::frb_generated::StreamSink;
 
+#[cfg(target_os = "windows")]
 use super::{logger::log_to_dart, tag_reader};
 
+#[cfg(target_os = "windows")]
 pub struct SMTCFlutter {
     _smtc: SystemMediaTransportControls,
     _player: MediaPlayer,
 }
+
+#[cfg(not(target_os = "windows"))]
+pub struct SMTCFlutter;
 
 pub enum SMTCControlEvent {
     Play,
@@ -43,40 +50,69 @@ pub enum SMTCState {
 impl SMTCFlutter {
     #[frb(sync)]
     pub fn new() -> Self {
-        Self::_new().unwrap()
+        #[cfg(target_os = "windows")]
+        {
+            Self::_new().unwrap()
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            SMTCFlutter
+        }
     }
 
     pub fn subscribe_to_control_events(&self, sink: StreamSink<SMTCControlEvent>) {
-        self._smtc
-            .ButtonPressed(&TypedEventHandler::<
-                SystemMediaTransportControls,
-                SystemMediaTransportControlsButtonPressedEventArgs,
-            >::new(move |_, event| {
-                let event = event.as_ref().unwrap().Button().unwrap();
-                let event = match event {
-                    SystemMediaTransportControlsButton::Play => SMTCControlEvent::Play,
-                    SystemMediaTransportControlsButton::Pause => SMTCControlEvent::Pause,
-                    SystemMediaTransportControlsButton::Next => SMTCControlEvent::Next,
-                    SystemMediaTransportControlsButton::Previous => SMTCControlEvent::Previous,
-                    _ => SMTCControlEvent::Unknown,
-                };
-                sink.add(event).unwrap();
+        #[cfg(target_os = "windows")]
+        {
+            self._smtc
+                .ButtonPressed(&TypedEventHandler::<
+                    SystemMediaTransportControls,
+                    SystemMediaTransportControlsButtonPressedEventArgs,
+                >::new(move |_, event| {
+                    let event = event.as_ref().unwrap().Button().unwrap();
+                    let event = match event {
+                        SystemMediaTransportControlsButton::Play => SMTCControlEvent::Play,
+                        SystemMediaTransportControlsButton::Pause => SMTCControlEvent::Pause,
+                        SystemMediaTransportControlsButton::Next => SMTCControlEvent::Next,
+                        SystemMediaTransportControlsButton::Previous => SMTCControlEvent::Previous,
+                        _ => SMTCControlEvent::Unknown,
+                    };
+                    sink.add(event).unwrap();
 
-                Ok(())
-            }))
-            .unwrap();
+                    Ok(())
+                }))
+                .unwrap();
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            // 非 Windows 平台暂不支持系统媒体控制（SMTС），保持 sink 存活但不推送事件
+            let _ = (&self, sink);
+        }
     }
 
     pub fn update_state(&self, state: SMTCState) {
-        if let Err(err) = self._update_state(state) {
-            log_to_dart(format!("fail to update state: {}", err));
+        #[cfg(target_os = "windows")]
+        {
+            if let Err(err) = self._update_state(state) {
+                log_to_dart(format!("fail to update state: {}", err));
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (&self, state);
         }
     }
 
     /// progress, duration: ms
     pub fn update_time_properties(&self, progress: u32) {
-        if let Err(err) = self._update_time_properties(progress) {
-            log_to_dart(format!("fail to update state: {}", err));
+        #[cfg(target_os = "windows")]
+        {
+            if let Err(err) = self._update_time_properties(progress) {
+                log_to_dart(format!("fail to update state: {}", err));
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (&self, progress);
         }
     }
 
@@ -88,22 +124,33 @@ impl SMTCFlutter {
         duration: u32,
         path: String,
     ) {
-        if let Err(err) = self._update_display(
-            HSTRING::from(title),
-            HSTRING::from(artist),
-            HSTRING::from(album),
-            duration,
-            HSTRING::from(path),
-        ) {
-            log_to_dart(format!("fail to update display: {}", err));
+        #[cfg(target_os = "windows")]
+        {
+            if let Err(err) = self._update_display(
+                HSTRING::from(title),
+                HSTRING::from(artist),
+                HSTRING::from(album),
+                duration,
+                HSTRING::from(path),
+            ) {
+                log_to_dart(format!("fail to update display: {}", err));
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (&self, title, artist, album, duration, path);
         }
     }
 
     pub fn close(self) {
-        self._player.Close().unwrap();
+        #[cfg(target_os = "windows")]
+        {
+            self._player.Close().unwrap();
+        }
     }
 }
 
+#[cfg(target_os = "windows")]
 impl SMTCFlutter {
     fn _init_controls(smtc: &SystemMediaTransportControls) -> Result<(), windows::core::Error> {
         // 下一首
