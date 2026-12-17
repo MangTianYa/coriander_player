@@ -9,7 +9,7 @@
 ; BASS 库可从 https://www.un4seen.com/ 免费下载（取 x64 版本）。
 
 #define MyAppName "Coriander Player"
-#define MyAppVersion "1.6.17"
+#define MyAppVersion "1.6.18"
 #define MyAppPublisher "MangTianYa"
 #define MyAppURL "https://github.com/MangTianYa/coriander_player"
 #define MyAppExeName "coriander_player.exe"
