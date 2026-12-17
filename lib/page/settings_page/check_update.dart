@@ -266,7 +266,8 @@ class NewestUpdateView extends StatefulWidget {
   State<NewestUpdateView> createState() => _NewestUpdateViewState();
 }
 
-class _NewestUpdateViewState extends State<NewestUpdateView> {
+class _NewestUpdateViewState extends State<NewestUpdateView>
+    with WidgetsBindingObserver {
   bool _busy = false;
   double? _progress;
   String? _status;
@@ -274,7 +275,53 @@ class _NewestUpdateViewState extends State<NewestUpdateView> {
   int _received = 0;
   int? _total;
 
+  /// 是否因缺少「安装未知应用」权限跳到了系统授权页；返回应用后若已授权则自动继续。
+  bool _awaitingInstallPermission = false;
+
   Release get release => widget.release;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    if (!_awaitingInstallPermission || _busy) return;
+    _awaitingInstallPermission = false;
+    _resumeAfterInstallPermission();
+  }
+
+  /// 从「安装未知应用」授权页返回后：若已授权则自动继续下载并覆盖安装。
+  Future<void> _resumeAfterInstallPermission() async {
+    try {
+      final allowed =
+          await _platformChannel.invokeMethod<bool>("canInstallPackages");
+      if (allowed != true) {
+        if (mounted) {
+          setState(() {
+            _error = "尚未允许「安装未知应用」，请授权后点击「获取更新」重试";
+          });
+        }
+        return;
+      }
+    } catch (_) {
+      // 无法确认权限时直接继续，由 installApk 阶段兜底
+    }
+    if (!mounted || _busy) return;
+    setState(() {
+      _error = null;
+    });
+    await _downloadAndInstall();
+  }
 
   String _formatDate(DateTime? date) {
     if (date == null) return "";
@@ -295,6 +342,7 @@ class _NewestUpdateViewState extends State<NewestUpdateView> {
 
   Future<void> _downloadAndInstall() async {
     if (_busy) return;
+    _awaitingInstallPermission = false;
     final isAndroid = Platform.isAndroid;
     final asset =
         isAndroid ? pickApkAsset(release) : pickInstallerAsset(release);
@@ -319,10 +367,11 @@ class _NewestUpdateViewState extends State<NewestUpdateView> {
         final allowed = await _platformChannel
             .invokeMethod<bool>("canInstallPackages");
         if (allowed == false) {
+          _awaitingInstallPermission = true;
           await _platformChannel.invokeMethod("requestInstallPermission");
           if (!mounted) return;
           setState(() {
-            _error = "请在系统设置中允许本应用「安装未知应用」后重试";
+            _error = "请在系统设置中允许本应用「安装未知应用」，授权后返回将自动开始下载并安装";
           });
           return;
         }
@@ -377,7 +426,7 @@ class _NewestUpdateViewState extends State<NewestUpdateView> {
           if (!mounted) return;
           setState(() {
             _busy = false;
-            _status = "已打开系统安装程序，请按提示确认安装";
+            _status = "已打开系统安装程序，请点击「更新」完成覆盖安装，安装完成后将自动打开应用";
           });
         } on PlatformException catch (err) {
           if (!mounted) return;
