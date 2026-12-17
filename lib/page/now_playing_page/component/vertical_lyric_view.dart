@@ -116,16 +116,29 @@ class _VerticalLyricScrollViewState extends State<_VerticalLyricScrollView> {
     LyricViewTile(line: LrcLine.defaultLine, opacity: 1.0)
   ];
 
-  /// 用来定位到当前歌词
-  final currentLyricTileKey = GlobalKey();
+  /// 每行歌词一个固定 key，保证主行切换时各行的 State（间奏/透明度动画）不被重建
+  late List<GlobalKey> lyricTileKeys;
+
+  /// 当前主行下标，用于滚动定位到当前歌词
+  int currentMainLine = 0;
 
   @override
   void initState() {
     super.initState();
-
+    lyricTileKeys = List.generate(widget.lyric.lines.length, (_) => GlobalKey());
     _initLyricView();
     lyricLineStreamSubscription =
         lyricService.lyricLineStream.listen(_updateNextLyricLine);
+  }
+
+  @override
+  void didUpdateWidget(covariant _VerticalLyricScrollView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.lyric != widget.lyric) {
+      lyricTileKeys =
+          List.generate(widget.lyric.lines.length, (_) => GlobalKey());
+      _initLyricView();
+    }
   }
 
   /// 加载当前歌词页面，获取并滚动到当前歌词行的位置
@@ -135,33 +148,40 @@ class _VerticalLyricScrollViewState extends State<_VerticalLyricScrollView> {
           element.start.inMilliseconds / 1000 > playbackService.position,
     );
     int nextLyricLine = next == -1 ? widget.lyric.lines.length : next;
-    lyricTiles = _generateLyricTiles(max(nextLyricLine - 1, 0));
+    currentMainLine = max(nextLyricLine - 1, 0);
+    lyricTiles = _generateLyricTiles(currentMainLine);
 
     WidgetsBinding.instance.addPostFrameCallback((timeStamp) {
-      final targetContext = currentLyricTileKey.currentContext;
-      if (targetContext == null) return;
-
-      /// scroll to curr lyric line
-      if (targetContext.mounted) {
-        Scrollable.ensureVisible(
-          targetContext,
-          alignment: 0.25,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.fastOutSlowIn,
-        );
-      }
+      _scrollToCurrentLyric();
     });
+  }
+
+  void _scrollToCurrentLyric() {
+    if (currentMainLine >= lyricTileKeys.length) return;
+    final targetContext = lyricTileKeys[currentMainLine].currentContext;
+    if (targetContext == null) return;
+
+    /// scroll to curr lyric line
+    if (targetContext.mounted) {
+      Scrollable.ensureVisible(
+        targetContext,
+        alignment: 0.25,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.fastOutSlowIn,
+      );
+    }
   }
 
   void _seekToLyricLine(int i) {
     playbackService.seek(widget.lyric.lines[i].start.inMilliseconds / 1000);
     setState(() {
+      currentMainLine = i;
       lyricTiles = _generateLyricTiles(i);
     });
   }
 
   /// 当前歌词行100%不透明度，其他歌词行18%透明度
-  /// 把[currentLyricTileKey]绑在当前歌词行上
+  /// 把[lyricTileKeys]绑在当前歌词行上
   List<LyricViewTile> _generateLyricTiles(int mainLine) {
     return List.generate(
       widget.lyric.lines.length,
@@ -172,7 +192,7 @@ class _VerticalLyricScrollViewState extends State<_VerticalLyricScrollView> {
           opacity = 0.18;
         }
         return LyricViewTile(
-          key: i == mainLine ? currentLyricTileKey : null,
+          key: lyricTileKeys[i],
           line: widget.lyric.lines[i],
           opacity: opacity,
           onTap: () => _seekToLyricLine(i),
@@ -182,22 +202,12 @@ class _VerticalLyricScrollViewState extends State<_VerticalLyricScrollView> {
   }
 
   void _updateNextLyricLine(int lyricLine) {
+    currentMainLine = lyricLine;
     lyricTiles = _generateLyricTiles(lyricLine);
     setState(() {});
 
     WidgetsBinding.instance.addPostFrameCallback((timeStamp) {
-      final targetContext = currentLyricTileKey.currentContext;
-      if (targetContext == null) return;
-
-      /// scroll to curr lyric line
-      if (targetContext.mounted) {
-        Scrollable.ensureVisible(
-          targetContext,
-          alignment: 0.25,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.fastOutSlowIn,
-        );
-      }
+      _scrollToCurrentLyric();
     });
   }
 

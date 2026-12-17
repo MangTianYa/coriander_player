@@ -9,6 +9,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:provider/provider.dart';
 
+/// 歌词行（含间奏圆点）主行切换时的透明度过渡时长
+const kLyricTransitionDuration = Duration(milliseconds: 300);
+
 class LyricViewTile extends StatelessWidget {
   const LyricViewTile(
       {super.key, required this.line, required this.opacity, this.onTap});
@@ -26,8 +29,10 @@ class LyricViewTile extends StatelessWidget {
         LyricTextAlign.center => Alignment.center,
         LyricTextAlign.right => Alignment.centerRight,
       },
-      child: Opacity(
+      child: AnimatedOpacity(
         opacity: opacity,
+        duration: kLyricTransitionDuration,
+        curve: Curves.fastOutSlowIn,
         child: InkWell(
           onTap: onTap,
           borderRadius: BorderRadius.circular(12.0),
@@ -55,8 +60,8 @@ class _SyncLineContent extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (syncLine.words.isEmpty) {
-      if (syncLine.length > const Duration(seconds: 5) && isMainLine) {
-        return LyricTransitionTile(syncLine: syncLine);
+      if (syncLine.length > const Duration(seconds: 5)) {
+        return LyricTransitionSlot(syncLine: syncLine, active: isMainLine);
       } else {
         return const SizedBox.shrink();
       }
@@ -222,8 +227,8 @@ class _LrcLineContent extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (lrcLine.isBlank) {
-      if (lrcLine.length > const Duration(seconds: 5) && isMainLine) {
-        return LyricTransitionTile(lrcLine: lrcLine);
+      if (lrcLine.length > const Duration(seconds: 5)) {
+        return LyricTransitionSlot(lrcLine: lrcLine, active: isMainLine);
       } else {
         return const SizedBox.shrink();
       }
@@ -301,12 +306,89 @@ class _LrcLineContent extends StatelessWidget {
   }
 }
 
-/// 歌词间奏表示
+/// 歌词间奏占位：当前行时三个圆点随播放进度依次点亮；切到下一句歌词后
+/// 圆点保留为暗色的三个点（由外层透明度动画统一压暗），不会突然消失。
 /// lrcLine 和 syncLine 必须有且只有一个不为空
-class LyricTransitionTile extends StatelessWidget {
+class LyricTransitionSlot extends StatefulWidget {
+  const LyricTransitionSlot({
+    super.key,
+    this.lrcLine,
+    this.syncLine,
+    required this.active,
+  });
+
   final LrcLine? lrcLine;
   final SyncLyricLine? syncLine;
-  const LyricTransitionTile({super.key, this.lrcLine, this.syncLine});
+  final bool active;
+
+  @override
+  State<LyricTransitionSlot> createState() => _LyricTransitionSlotState();
+}
+
+class _LyricTransitionSlotState extends State<LyricTransitionSlot> {
+  LyricTransitionTileController? _dotsController;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.active) {
+      _startDots();
+    }
+  }
+
+  void _startDots() {
+    _dotsController?.dispose();
+    _dotsController = LyricTransitionTileController(
+      widget.lrcLine,
+      widget.syncLine,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant LyricTransitionSlot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active == oldWidget.active) return;
+    if (widget.active) {
+      _startDots();
+    } else {
+      // 停止进度更新，圆点保留当前点亮状态作为暗色占位
+      _dotsController?.stop();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dotsController = _dotsController;
+    if (!widget.active || dotsController == null) {
+      // 非当前行：保留静态的三个点（亮度由外层 AnimatedOpacity 统一压暗）
+      return const LyricTransitionTile(progress: 1.0);
+    }
+    return ListenableBuilder(
+      listenable: dotsController,
+      builder: (context, _) => LyricTransitionTile(
+        progress: dotsController.progress,
+        sizeFactor: dotsController.sizeFactor,
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _dotsController?.dispose();
+    super.dispose();
+  }
+}
+
+/// 间奏三个圆点的画面，由 [LyricTransitionSlot] 控制进度与缩放动画
+class LyricTransitionTile extends StatelessWidget {
+  const LyricTransitionTile({
+    super.key,
+    required this.progress,
+    this.sizeFactor = 0.0,
+  });
+
+  final double progress;
+  final double sizeFactor;
 
   @override
   Widget build(BuildContext context) {
@@ -320,7 +402,8 @@ class LyricTransitionTile extends StatelessWidget {
         child: CustomPaint(
           painter: LyricTransitionPainter(
             scheme,
-            LyricTransitionTileController(lrcLine, syncLine),
+            progress: progress,
+            sizeFactor: sizeFactor,
           ),
         ),
       ),
@@ -330,7 +413,8 @@ class LyricTransitionTile extends StatelessWidget {
 
 class LyricTransitionPainter extends CustomPainter {
   final ColorScheme scheme;
-  final LyricTransitionTileController controller;
+  final double progress;
+  final double sizeFactor;
 
   final Paint circlePaint1 = Paint();
   final Paint circlePaint2 = Paint();
@@ -338,22 +422,26 @@ class LyricTransitionPainter extends CustomPainter {
 
   final double radius = 6;
 
-  LyricTransitionPainter(this.scheme, this.controller)
-      : super(repaint: controller);
+  LyricTransitionPainter(
+    this.scheme, {
+    required this.progress,
+    required this.sizeFactor,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
+    // 起始亮度与暗色占位的 0.18 对齐，点亮过程连续不突兀
     circlePaint1.color = scheme.onSecondaryContainer.withOpacity(
-      0.05 + min(controller.progress * 3, 1) * 0.95,
+      0.18 + min(progress * 3, 1) * 0.82,
     );
     circlePaint2.color = scheme.onSecondaryContainer.withOpacity(
-      0.05 + min(max(controller.progress - 1 / 3, 0) * 3, 1) * 0.95,
+      0.18 + min(max(progress - 1 / 3, 0) * 3, 1) * 0.82,
     );
     circlePaint3.color = scheme.onSecondaryContainer.withOpacity(
-      0.05 + min(max(controller.progress - 2 / 3, 0) * 3, 1) * 0.95,
+      0.18 + min(max(progress - 2 / 3, 0) * 3, 1) * 0.82,
     );
 
-    final rWithFactor = radius + controller.sizeFactor;
+    final rWithFactor = radius + sizeFactor;
     final c1 = Offset(rWithFactor, 8);
     final c2 = Offset(4 * rWithFactor, 8);
     final c3 = Offset(7 * rWithFactor, 8);
@@ -364,7 +452,11 @@ class LyricTransitionPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(LyricTransitionPainter oldDelegate) => false;
+  bool shouldRepaint(LyricTransitionPainter oldDelegate) {
+    return oldDelegate.progress != progress ||
+        oldDelegate.sizeFactor != sizeFactor ||
+        oldDelegate.scheme != scheme;
+  }
 
   @override
   bool shouldRebuildSemantics(LyricTransitionPainter oldDelegate) => false;
@@ -410,17 +502,26 @@ class LyricTransitionTileController extends ChangeNotifier {
       lengthInMs = syncLine!.length.inMilliseconds;
     }
     final sinceStart = position * 1000 - startInMs;
-    progress = max(sinceStart, 0) / lengthInMs;
+    progress = lengthInMs <= 0
+        ? 1.0
+        : min(max(sinceStart, 0) / lengthInMs, 1.0);
     notifyListeners();
 
     if (progress >= 1) {
-      dispose();
+      // 圆点全部点亮后停止推进，由外层收起动画结束后统一释放
+      stop();
     }
+  }
+
+  /// 停止进度监听与缩放动画，但保留当前画面供淡出使用
+  void stop() {
+    positionStreamSub.cancel();
+    factorTicker.stop();
   }
 
   @override
   void dispose() {
-    positionStreamSub.cancel();
+    stop();
     factorTicker.dispose();
     super.dispose();
   }
