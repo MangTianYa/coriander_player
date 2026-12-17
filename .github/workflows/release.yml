@@ -440,25 +440,36 @@ jobs:
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           apksigner=$(ls -1d "$sdk"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n1 || true)
           if [ -z "$apksigner" ]; then echo "::error::找不到 apksigner（ANDROID_HOME=$sdk）"; exit 1; fi
+          # 兼容不同版本 apksigner 的输出格式（"Signer #1 ..." 与新版 "Signer#1 ..."），
+          # 统一提取证书 SHA-256 指纹（64 位十六进制，小写）。
           cert_sha() {
-            "$apksigner" verify --print-certs "$1" \
-              | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' \
-              | head -n1 | tr 'A-F' 'a-f'
+            "$apksigner" verify --print-certs "$1" 2>&1 | tr -d '\r' \
+              | grep -iE 'certificate.*SHA-?256.*digest' | head -n1 \
+              | sed -E 's/.*digest:[[:space:]]*//' | tr -d ':' \
+              | grep -oE '[0-9a-fA-F]{64}' | head -n1 | tr 'A-F' 'a-f' || true
           }
           release_cert=$(cert_sha "$release_apk")
           debug_cert=$(cert_sha "$debug_apk")
           keystore_cert=$(keytool -J-Duser.language=en -list -v \
             -keystore android/app/coriander-release.jks \
             -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" 2>/dev/null \
-            | sed -n 's/^[[:space:]]*SHA256: //p' | head -n1 | tr -d ':' | tr 'A-F' 'a-f')
+            | sed -n 's/^[[:space:]]*SHA256: //p' | head -n1 | tr -d ':\r' | tr 'A-F' 'a-f')
           echo "Release APK cert : $release_cert"
           echo "Debug   APK cert : $debug_cert"
           echo "Keystore cert    : $keystore_cert"
-          if [ -z "$release_cert" ] || [ "$release_cert" != "$keystore_cert" ]; then
+          if [ -z "$release_cert" ] || [ -z "$debug_cert" ]; then
+            echo "---- apksigner release output ----"
+            "$apksigner" verify --print-certs "$release_apk" 2>&1 || true
+            echo "---- apksigner debug output ----"
+            "$apksigner" verify --print-certs "$debug_apk" 2>&1 || true
+            echo "::error::无法从 apksigner 输出中解析证书指纹"
+            exit 1
+          fi
+          if [ "$release_cert" != "$keystore_cert" ]; then
             echo "::error::Release APK 未使用 release keystore 签名"
             exit 1
           fi
-          if [ -z "$debug_cert" ] || [ "$debug_cert" = "$release_cert" ]; then
+          if [ "$debug_cert" = "$release_cert" ]; then
             echo "::error::Debug APK 未使用独立的调试签名"
             exit 1
           fi
