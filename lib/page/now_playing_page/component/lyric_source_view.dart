@@ -249,7 +249,9 @@ class _LyricSourceTileState extends State<_LyricSourceTile> {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(8.0),
       ),
-      leading: Text(lyric is Lrc ? "LRC" : "逐字"),
+      leading: Text(lyric is Lrc
+          ? (lyric.hasEnhanced ? "逐字 LRC" : "LRC")
+          : "逐字"),
       title: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
