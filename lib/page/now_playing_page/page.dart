@@ -1124,7 +1124,7 @@ class __NowPlayingInfoState extends State<_NowPlayingInfo> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const _NowPlayingTitleBar(),
+        const _NowPlayingTitleBar(centered: true),
         const SizedBox(height: 8.0),
         Expanded(child: coverBox),
         const SizedBox(height: 10.0),
@@ -1178,12 +1178,19 @@ String _nowPlayingMetaText(Audio? nowPlaying) {
 
 /// 正在播放页标题行：歌名、艺术家与可选的右上角歌词按钮。
 class _NowPlayingTitleBar extends StatelessWidget {
-  const _NowPlayingTitleBar({this.onLyricsTap, this.lyricsActive = false});
+  const _NowPlayingTitleBar({
+    this.onLyricsTap,
+    this.lyricsActive = false,
+    this.centered = false,
+  });
 
   final VoidCallback? onLyricsTap;
 
   /// 当前是否处于歌词视图（按钮高亮）
   final bool lyricsActive;
+
+  /// 歌名与艺术家是否水平居中对齐（PC 端封面视图使用）
+  final bool centered;
 
   @override
   Widget build(BuildContext context) {
@@ -1191,7 +1198,9 @@ class _NowPlayingTitleBar extends StatelessWidget {
     final playbackService = PlayService.instance.playbackService;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20.0, 4.0, 16.0, 0.0),
+      padding: centered
+          ? const EdgeInsets.fromLTRB(24.0, 4.0, 24.0, 0.0)
+          : const EdgeInsets.fromLTRB(20.0, 4.0, 16.0, 0.0),
       child: ListenableBuilder(
         listenable: playbackService,
         builder: (context, _) {
@@ -1200,12 +1209,15 @@ class _NowPlayingTitleBar extends StatelessWidget {
             children: [
               Expanded(
                 child: Align(
-                  alignment: Alignment.centerLeft,
+                  alignment:
+                      centered ? Alignment.center : Alignment.centerLeft,
                   child: AnimatedSwitcher(
                     duration: const Duration(milliseconds: 220),
                     child: Column(
                       key: ValueKey(nowPlaying?.path ?? "empty"),
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      crossAxisAlignment: centered
+                          ? CrossAxisAlignment.center
+                          : CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
@@ -1214,6 +1226,7 @@ class _NowPlayingTitleBar extends StatelessWidget {
                               : nowPlaying.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
+                          textAlign: centered ? TextAlign.center : null,
                           style: TextStyle(
                             color: scheme.onSurface,
                             fontSize: Platform.isAndroid ? 23.0 : 22.0,
@@ -1231,6 +1244,7 @@ class _NowPlayingTitleBar extends StatelessWidget {
                                   : "${nowPlaying.artist} - ${nowPlaying.album}",
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
+                          textAlign: centered ? TextAlign.center : null,
                           style: TextStyle(
                             color: scheme.onSurface.withValues(alpha: 0.66),
                             fontSize: Platform.isAndroid ? 13.5 : 13.0,
