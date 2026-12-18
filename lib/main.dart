@@ -12,6 +12,7 @@ import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/library/jellyfin/jellyfin_source.dart';
 import 'package:coriander_player/library/playlist.dart';
 import 'package:coriander_player/lyric/lyric_source.dart';
+import 'package:coriander_player/play_service/auto_tag_service.dart';
 import 'package:coriander_player/play_service/loudness_service.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/src/rust/api/logger.dart';
@@ -79,6 +80,32 @@ Future<void> initAndroidStartup(String supportPath) async {
   final playbackService = PlayService.instance.playbackService;
   playbackService.restoreLastPlayed();
   playbackService.startBalanceScan();
+}
+
+/// 桌面端启动初始化（替代 UpdatingPage 的加载流程）：
+/// 更新索引 → 载入曲库 / 歌单 / 歌词来源 / 响度数据 → 恢复上次播放状态。
+/// 这些在首帧前完成，桌面端不再显示带进度条的启动加载页。
+Future<void> initDesktopStartup(String supportPath) async {
+  try {
+    await for (final action in updateIndex(indexPath: supportPath)) {
+      LOGGER.i("[update index] ${action.progress}: ${action.message}");
+    }
+  } catch (err, trace) {
+    LOGGER.e(err, stackTrace: trace);
+  }
+  await Future.wait([
+    AudioLibrary.initFromIndex(),
+    readPlaylists(),
+    readLyricSources(),
+    LoudnessService.instance.load(),
+  ]);
+  // 恢复上一次关闭应用时正在播放的乐曲与进度（保持暂停，等待用户继续播放）
+  PlayService.instance.playbackService.restoreLastPlayed();
+  // 先为缺少 ReplayGain 标签的本地曲目自动写入标签（仅桌面端有内置 rsgain），
+  // 完成后再启动响度分析
+  AutoTagService.instance.start().whenComplete(() {
+    PlayService.instance.playbackService.startBalanceScan();
+  });
 }
 
 /// 帧耗时统计（仅在 --dart-define=FRAME_STATS=true 时启用，用于性能测试）。
@@ -175,10 +202,14 @@ Future<void> main() async {
 
   final welcome = !File(path.join(supportPath, "index.json")).existsSync();
 
-  if (Platform.isAndroid && !welcome) {
-    // 安卓端不再显示启动加载页：在首帧前直接完成索引更新、曲库与播放状态初始化，
-    // 启动后立即进入主界面。
-    await initAndroidStartup(supportPath);
+  if (!welcome) {
+    // 两端都不再显示启动加载页：在首帧前直接完成索引更新、曲库与播放状态初始化，
+    // 启动后立即进入主界面（桌面端窗口在初始化完成后才显示，不会出现加载进度条）。
+    if (Platform.isAndroid) {
+      await initAndroidStartup(supportPath);
+    } else {
+      await initDesktopStartup(supportPath);
+    }
   }
 
   if (Platform.isWindows) {

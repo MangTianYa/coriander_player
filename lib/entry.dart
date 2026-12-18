@@ -553,11 +553,9 @@ class Entry extends StatelessWidget {
     navigatorKey: ROUTER_KEY,
     initialLocation: welcome
         ? app_paths.WELCOMING_PAGE
-        : Platform.isAndroid
-            // 安卓端已在 main 中完成初始化，直接进入起始页，不再显示加载页
-            ? app_paths.START_PAGES[AppPreference.instance.startPage
-                .clamp(0, app_paths.START_PAGES.length - 1)]
-            : app_paths.UPDATING_DIALOG,
+        // 两端均已在 main 中完成启动初始化，直接进入起始页，不再显示启动加载页
+        : app_paths.START_PAGES[AppPreference.instance.startPage
+            .clamp(0, app_paths.START_PAGES.length - 1)],
     routes: [
       ShellRoute(
         pageBuilder: (context, state, navigator) => CustomTransitionPage(
