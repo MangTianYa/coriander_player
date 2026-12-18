@@ -67,7 +67,7 @@ class _MiniNowPlayingState extends State<MiniNowPlaying> {
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final width = constraints.maxWidth;
-                  // 手机竖屏等窄屏：信息 + 播放/下一曲，进度条单独占一行
+                  // 手机竖屏等窄屏：信息 + 上一曲/播放/下一曲，进度条单独占一行
                   if (width < 600.0) {
                     return Padding(
                       padding: const EdgeInsets.fromLTRB(8.0, 4.0, 8.0, 2.0),
@@ -79,6 +79,7 @@ class _MiniNowPlayingState extends State<MiniNowPlaying> {
                                 Expanded(
                                   child: _NowPlayingInfoSection(compact: true),
                                 ),
+                                _PreviousButton(),
                                 _PlayPauseButton(compact: true),
                                 _NextButton(),
                               ],
