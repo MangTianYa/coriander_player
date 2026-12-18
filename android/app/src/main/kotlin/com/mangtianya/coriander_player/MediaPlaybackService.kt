@@ -271,14 +271,17 @@ class MediaPlaybackService : Service() {
                             focusPausePending = false
                             sendAction("pause")
                         }
-                        AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-                        AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                        AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                             hasAudioFocus = false
                             if (isPlaying) {
                                 pausedByFocusLoss = true
                                 focusPausePending = true
                                 sendAction("pause")
                             }
+                        }
+                        AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                            // 通知音等短暂提示只要求「降低音量」（可 duck），不应暂停或打断音乐。
+                            // 保持播放与焦点状态不变，等待系统在提示结束后恢复原音量即可。
                         }
                     }
                 }
@@ -305,7 +308,8 @@ class MediaPlaybackService : Service() {
                     val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                         .setAudioAttributes(audioAttributes())
                         .setAcceptsDelayedFocusGain(false)
-                        .setWillPauseWhenDucked(true)
+                        // 可 duck 的短暂焦点丢失（通知音等）不暂停播放
+                        .setWillPauseWhenDucked(false)
                         .setOnAudioFocusChangeListener(listener, Handler(Looper.getMainLooper()))
                         .build()
                     audioFocusRequest = req
