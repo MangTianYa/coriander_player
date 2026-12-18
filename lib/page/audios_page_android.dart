@@ -1,6 +1,7 @@
 import 'package:coriander_player/app_paths.dart' as app_paths;
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/component/android_drawer.dart';
+import 'package:coriander_player/component/predictive_back_transition.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/library/playlist.dart';
 import 'package:coriander_player/page/uni_page.dart' show SortOrder;
@@ -154,15 +155,65 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
     });
   }
 
-  void _toggleSortOrder() {
+  void _setSortOrder(SortOrder order) {
+    if (order == _sortOrder) return;
     setState(() {
-      _sortOrder = _sortOrder == SortOrder.ascending
-          ? SortOrder.decending
-          : SortOrder.ascending;
-      AppPreference.instance.audiosPagePref.sortOrder = _sortOrder;
+      _sortOrder = order;
+      AppPreference.instance.audiosPagePref.sortOrder = order;
       AppPreference.instance.save();
       _rebuild();
     });
+  }
+
+  /// 打开二级菜单：全屏覆盖主页面，收纳刷新、排序方式、排序方向与切换视图。
+  /// 使用根导航器推入独立路由，并接入预测性返回手势。
+  Future<void> _openMenu(BuildContext context) async {
+    final navigator = Navigator.of(context, rootNavigator: true);
+    await navigator.push<void>(
+      PageRouteBuilder<void>(
+        opaque: true,
+        transitionDuration: const Duration(milliseconds: 280),
+        reverseTransitionDuration: const Duration(milliseconds: 240),
+        pageBuilder: (routeContext, animation, secondaryAnimation) {
+          return _SaltAudiosMenuPage(
+            sortMethod: _sortMethod,
+            sortOrder: _sortOrder,
+            refreshing: widget.refreshing,
+            onRefresh: () {
+              Navigator.of(routeContext).pop();
+              if (!widget.refreshing) widget.onRefresh?.call();
+            },
+            onSelectSort: (method) {
+              Navigator.of(routeContext).pop();
+              _setSort(method);
+            },
+            onSelectOrder: (order) {
+              Navigator.of(routeContext).pop();
+              _setSortOrder(order);
+            },
+            onSwitchView: () {
+              Navigator.of(routeContext).pop();
+            },
+          );
+        },
+        transitionsBuilder: (context, animation, secondaryAnimation, child) {
+          final slide = Tween(
+            begin: const Offset(0.0, 1.0),
+            end: Offset.zero,
+          ).animate(
+            CurvedAnimation(
+              parent: animation,
+              curve: Curves.easeOutCubic,
+              reverseCurve: Curves.easeInCubic,
+            ),
+          );
+          // 接入 Android 预测性返回：返回手势进行时页面随手指下滑，可取消。
+          return PredictiveBackTransition(
+            child: SlideTransition(position: slide, child: child),
+          );
+        },
+      ),
+    );
   }
 
   void _scrollToIndex(int index) {
@@ -367,12 +418,12 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16.0, 8.0, 16.0, 2.0),
+            padding: const EdgeInsets.fromLTRB(16.0, 8.0, 16.0, 6.0),
             child:
                 _searching ? _buildSearchRow(scheme) : _buildTitleRow(scheme),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(12.0, 0.0, 8.0, 2.0),
+            padding: const EdgeInsets.fromLTRB(10.0, 6.0, 16.0, 4.0),
             child: _buildToolbar(scheme),
           ),
           Expanded(
@@ -598,84 +649,13 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
           ),
         ),
         const Spacer(),
-        // 刷新音乐库
-        IconButton(
-          tooltip: "刷新音乐库",
-          onPressed: widget.refreshing ? null : widget.onRefresh,
-          icon: widget.refreshing
-              ? SizedBox(
-                  width: 18.0,
-                  height: 18.0,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.0,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                )
-              : Icon(Symbols.refresh, size: 22.0),
-          color: scheme.onSurfaceVariant,
-        ),
-        // 排序方式
-        PopupMenuButton<int>(
-          tooltip: "排序方式",
-          initialValue: _sortMethod,
-          onSelected: _setSort,
-          color: scheme.surfaceContainerHigh,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(SaltTokens.radiusMedium),
-          ),
-          itemBuilder: (context) => [
-            for (var i = 0; i < _sortOptions.length; i++)
-              PopupMenuItem<int>(
-                value: i,
-                child: Row(
-                  children: [
-                    Icon(
-                      _sortOptions[i].icon,
-                      size: 20.0,
-                      color: i == _sortMethod
-                          ? scheme.primary
-                          : scheme.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: 10.0),
-                    Text(
-                      _sortOptions[i].name,
-                      style: TextStyle(
-                        color: i == _sortMethod
-                            ? scheme.primary
-                            : scheme.onSurface,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-          ],
-          child: Padding(
-            padding: const EdgeInsets.all(8.0),
-            child: Icon(
-              _sortOptions[_sortMethod.clamp(0, _sortOptions.length - 1)].icon,
-              size: 22.0,
-              color: scheme.onSurface,
-            ),
-          ),
-        ),
-        // 升序 / 降序
-        IconButton(
-          tooltip: _sortOrder == SortOrder.ascending ? "升序" : "降序",
-          onPressed: _toggleSortOrder,
-          icon: Icon(
-            _sortOrder == SortOrder.ascending
-                ? Symbols.arrow_downward
-                : Symbols.arrow_upward,
-            size: 22.0,
-          ),
-          color: scheme.onSurface,
-        ),
-        // 列表 / 表格视图切换
-        IconButton(
-          tooltip: "切换视图",
-          onPressed: () {},
-          icon: Icon(Symbols.view_list, size: 22.0),
-          color: scheme.onSurface,
+        // 刷新音乐库 / 排序方式 / 升序降序 / 切换视图收纳进二级菜单
+        SaltIconButton(
+          tooltip: "菜单",
+          icon: Symbols.tune,
+          size: 40.0,
+          iconSize: 22.0,
+          onPressed: () => _openMenu(context),
         ),
       ],
     );
@@ -714,6 +694,208 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
                   ),
                 ),
               ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 歌曲页二级菜单：全屏覆盖主页面，收纳刷新音乐库、切换视图、
+/// 排序方式与排序方向；点击任一功能后执行并返回主页面。
+class _SaltAudiosMenuPage extends StatelessWidget {
+  const _SaltAudiosMenuPage({
+    required this.sortMethod,
+    required this.sortOrder,
+    required this.refreshing,
+    required this.onRefresh,
+    required this.onSelectSort,
+    required this.onSelectOrder,
+    required this.onSwitchView,
+  });
+
+  final int sortMethod;
+  final SortOrder sortOrder;
+  final bool refreshing;
+  final VoidCallback onRefresh;
+  final ValueChanged<int> onSelectSort;
+  final ValueChanged<SortOrder> onSelectOrder;
+  final VoidCallback onSwitchView;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    const options = _SaltAudiosPageState._sortOptions;
+    return Scaffold(
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16.0, 8.0, 16.0, 2.0),
+              child: Row(
+                children: [
+                  _CircleButton(
+                    icon: Symbols.arrow_back,
+                    tooltip: "返回",
+                    onTap: () => Navigator.of(context).pop(),
+                  ),
+                  const SizedBox(width: 14.0),
+                  Expanded(
+                    child: Text(
+                      "菜单",
+                      style: TextStyle(
+                        color: scheme.onSurface,
+                        fontSize: 22.0,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.only(top: 4.0, bottom: 32.0),
+                children: [
+                  const _MenuSectionTitle(title: "操作"),
+                  SaltSection(
+                    children: [
+                      _MenuTile(
+                        icon: Symbols.refresh,
+                        title: "刷新音乐库",
+                        onTap: refreshing ? null : onRefresh,
+                        trailing: refreshing
+                            ? SizedBox(
+                                width: 18.0,
+                                height: 18.0,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.0,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              )
+                            : null,
+                      ),
+                      _MenuTile(
+                        icon: Symbols.view_list,
+                        title: "切换视图",
+                        onTap: onSwitchView,
+                      ),
+                    ],
+                  ),
+                  const _MenuSectionTitle(title: "排序方式"),
+                  SaltSection(
+                    children: [
+                      for (var i = 0; i < options.length; i++)
+                        _MenuTile(
+                          icon: options[i].icon,
+                          title: options[i].name,
+                          selected: i == sortMethod,
+                          onTap: () => onSelectSort(i),
+                        ),
+                    ],
+                  ),
+                  const _MenuSectionTitle(title: "排序方向"),
+                  SaltSection(
+                    children: [
+                      _MenuTile(
+                        icon: Symbols.arrow_upward,
+                        title: "升序",
+                        selected: sortOrder == SortOrder.ascending,
+                        onTap: () => onSelectOrder(SortOrder.ascending),
+                      ),
+                      _MenuTile(
+                        icon: Symbols.arrow_downward,
+                        title: "降序",
+                        selected: sortOrder == SortOrder.decending,
+                        onTap: () => onSelectOrder(SortOrder.decending),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MenuSectionTitle extends StatelessWidget {
+  const _MenuSectionTitle({required this.title});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20.0, 12.0, 20.0, 0.0),
+      child: Text(
+        title,
+        style: TextStyle(
+          color: scheme.onSurfaceVariant,
+          fontSize: SaltTokens.subTextSize,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+    );
+  }
+}
+
+class _MenuTile extends StatelessWidget {
+  const _MenuTile({
+    required this.icon,
+    required this.title,
+    this.onTap,
+    this.selected = false,
+    this.trailing,
+  });
+
+  final IconData icon;
+  final String title;
+  final VoidCallback? onTap;
+  final bool selected;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 52.0),
+        decoration: selected
+            ? BoxDecoration(
+                color: scheme.primary.withValues(alpha: dark ? 0.18 : 0.10),
+                borderRadius: BorderRadius.circular(SaltTokens.radiusSmall),
+              )
+            : null,
+        padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 10.0),
+        child: Row(
+          children: [
+            Icon(
+              icon,
+              size: 22.0,
+              color: selected ? scheme.primary : scheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: 14.0),
+            Expanded(
+              child: Text(
+                title,
+                style: TextStyle(
+                  color: scheme.onSurface,
+                  fontSize: SaltTokens.bodySize,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                ),
+              ),
+            ),
+            if (trailing != null)
+              trailing!
+            else if (selected)
+              Icon(Symbols.check, size: 20.0, color: scheme.primary),
           ],
         ),
       ),
@@ -874,7 +1056,7 @@ class _SaltAudioRow extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(width: 4.0),
+              const SizedBox(width: 8.0),
               // 下一首播放 / 更多：与播放页一致的精致圆形浅底按钮
               SaltIconButton(
                 tooltip: "下一首播放",
@@ -884,7 +1066,7 @@ class _SaltAudioRow extends StatelessWidget {
                 circle: true,
                 onPressed: onAddNext,
               ),
-              const SizedBox(width: 2.0),
+              const SizedBox(width: 10.0),
               SaltIconButton(
                 tooltip: "更多",
                 icon: Symbols.more_vert,
