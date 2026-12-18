@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:coriander_player/app_paths.dart' as app_paths;
 import 'package:coriander_player/app_preference.dart';
+import 'package:coriander_player/salt_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -33,43 +34,42 @@ class PixelBottomNavBar extends StatelessWidget {
     int selected = destinations.indexWhere((d) => location.startsWith(d.path));
     if (selected < 0) selected = 0;
 
-    // 启用自定义背景时主题配色已替换为半透明版本，这里直接使用。
-    // 与上方迷你播放栏保持一致：左右 8px 留白、圆角 24 的悬浮卡片，
-    // 底部安全区留给系统手势条，让背景图透出。
+    // SaltUI 风格悬浮导航栏：圆角 subBackground 卡片，选中项使用高亮蓝。
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(8.0, 0.0, 8.0, 4.0),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(24.0),
-          child: ColoredBox(
-            color: scheme.surfaceContainer,
-            child: NavigationBar(
-              height: 72.0,
-              selectedIndex: selected,
-              backgroundColor: Colors.transparent,
-              surfaceTintColor: Colors.transparent,
-              shadowColor: Colors.transparent,
-              elevation: 0.0,
-              indicatorColor: scheme.secondaryContainer,
-              labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-              onDestinationSelected: (value) {
-                if (value == selected) return;
-                final index =
-                    app_paths.START_PAGES.indexOf(destinations[value].path);
-                if (index != -1) AppPreference.instance.startPage = index;
-                context.go(destinations[value].path);
-              },
-              destinations: [
-                for (final d in destinations)
-                  NavigationDestination(
-                    // 主题色图标：选中时填充，未选中为线性
-                    icon: Icon(d.icon, fill: 0),
-                    selectedIcon: Icon(d.icon, fill: 1),
-                    label: d.label,
-                  ),
-              ],
-            ),
+        padding: const EdgeInsets.fromLTRB(12.0, 0.0, 12.0, 8.0),
+        child: Material(
+          color: scheme.surfaceContainerLow,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(SaltTokens.radiusLarge),
+            side: BorderSide(color: scheme.outlineVariant),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: NavigationBar(
+            height: 64.0,
+            selectedIndex: selected,
+            backgroundColor: Colors.transparent,
+            surfaceTintColor: Colors.transparent,
+            shadowColor: Colors.transparent,
+            elevation: 0.0,
+            indicatorColor: Colors.transparent,
+            labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+            onDestinationSelected: (value) {
+              if (value == selected) return;
+              final index =
+                  app_paths.START_PAGES.indexOf(destinations[value].path);
+              if (index != -1) AppPreference.instance.startPage = index;
+              context.go(destinations[value].path);
+            },
+            destinations: [
+              for (final d in destinations)
+                NavigationDestination(
+                  icon: Icon(d.icon, fill: 0),
+                  selectedIcon: Icon(d.icon, fill: 1),
+                  label: d.label,
+                ),
+            ],
           ),
         ),
       ),

@@ -62,11 +62,11 @@ class LargeFilledIconButtonStyle extends ButtonStyle {
 
   @override
   WidgetStateProperty<EdgeInsetsGeometry>? get padding =>
-      const WidgetStatePropertyAll<EdgeInsetsGeometry>(EdgeInsets.all(8.0));
+      const WidgetStatePropertyAll<EdgeInsetsGeometry>(EdgeInsets.all(6.0));
 
   @override
   WidgetStateProperty<Size>? get minimumSize =>
-      const WidgetStatePropertyAll<Size>(Size(64.0, 64.0));
+      const WidgetStatePropertyAll<Size>(Size(52.0, 52.0));
 
   // No default fixedSize
 
@@ -76,7 +76,7 @@ class LargeFilledIconButtonStyle extends ButtonStyle {
 
   @override
   WidgetStateProperty<double>? get iconSize =>
-      const WidgetStatePropertyAll<double>(24.0);
+      const WidgetStatePropertyAll<double>(22.0);
 
   @override
   WidgetStateProperty<BorderSide?>? get side => null;

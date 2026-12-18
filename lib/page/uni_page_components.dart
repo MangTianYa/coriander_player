@@ -3,6 +3,7 @@ import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/library/playlist.dart';
 import 'package:coriander_player/page/uni_page.dart';
 import 'package:coriander_player/play_service/play_service.dart';
+import 'package:coriander_player/salt_ui.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -47,7 +48,9 @@ class SortMethodComboBox<T> extends StatelessWidget {
     return MenuAnchor(
       style: MenuStyle(
         shape: WidgetStatePropertyAll(
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(SaltTokens.radiusMedium),
+          ),
         ),
       ),
       menuChildren: List.generate(
@@ -62,15 +65,19 @@ class SortMethodComboBox<T> extends StatelessWidget {
         ),
       ),
       builder: (context, menuController, _) {
-        final borderRadius = BorderRadius.circular(20.0);
+        final borderRadius =
+            BorderRadius.circular(SaltTokens.radiusMedium);
 
         return SizedBox(
           height: 40.0,
           child: Material(
-            borderRadius: borderRadius,
-            color: scheme.secondaryContainer,
+            shape: RoundedRectangleBorder(
+              borderRadius: borderRadius,
+              side: BorderSide(color: scheme.outlineVariant),
+            ),
+            color: scheme.surfaceContainerHigh,
             child: InkWell(
-              hoverColor: scheme.onSecondaryContainer.withOpacity(0.08),
+              hoverColor: scheme.primary.withValues(alpha: 0.08),
               borderRadius: borderRadius,
               onTap: () {
                 if (menuController.isOpen) {
@@ -86,19 +93,22 @@ class SortMethodComboBox<T> extends StatelessWidget {
                   children: [
                     Icon(
                       Symbols.sort,
-                      size: 24,
-                      color: scheme.onSecondaryContainer,
+                      size: 20,
+                      color: scheme.onSurfaceVariant,
                     ),
                     const SizedBox(width: 4.0),
                     Text(
                       currSortMethod.name,
-                      style: TextStyle(color: scheme.onSecondaryContainer),
+                      style: TextStyle(
+                        color: scheme.onSurface,
+                        fontSize: SaltTokens.bodySize - 1,
+                      ),
                     ),
                     const SizedBox(width: 4.0),
                     Icon(
                       Symbols.arrow_drop_down,
-                      size: 24,
-                      color: scheme.onSecondaryContainer,
+                      size: 20,
+                      color: scheme.onSurfaceVariant,
                     ),
                   ],
                 ),
@@ -159,7 +169,9 @@ class AddAllToPlaylist extends StatelessWidget {
     return MenuAnchor(
       style: MenuStyle(
         shape: WidgetStatePropertyAll(
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(SaltTokens.radiusMedium),
+          ),
         ),
       ),
       menuChildren: List.generate(
@@ -330,8 +342,8 @@ class _UniPageSearchBarState extends State<UniPageSearchBar> {
     final onClose = widget.onClose;
 
     final scheme = Theme.of(context).colorScheme;
-    final borderRadius = BorderRadius.circular(20.0);
-    final foreground = scheme.onSecondaryContainer;
+    final borderRadius = BorderRadius.circular(SaltTokens.radiusMedium);
+    final foreground = scheme.onSurface;
     // 小屏时适当收窄输入框，给标题留出空间
     final fieldWidth =
         (MediaQuery.sizeOf(context).width * 0.42).clamp(140.0, 240.0).toDouble();
@@ -359,10 +371,10 @@ class _UniPageSearchBarState extends State<UniPageSearchBar> {
                 decoration: InputDecoration(
                   isDense: true,
                   filled: true,
-                  fillColor: scheme.secondaryContainer,
+                  fillColor: scheme.surfaceContainerHigh,
                   hintText: hintText,
                   hintStyle: TextStyle(
-                    color: foreground.withValues(alpha: 0.6),
+                    color: scheme.onSurfaceVariant,
                     fontSize: 14.0,
                   ),
                   prefixIcon: Icon(

@@ -2,6 +2,7 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 import 'dart:ui';
 
 import 'package:coriander_player/app_preference.dart';
@@ -11,6 +12,9 @@ import 'package:coriander_player/component/custom_background.dart';
 import 'package:coriander_player/component/title_bar.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:coriander_player/library/audio_library.dart';
+import 'package:coriander_player/lyric/lrc.dart';
+import 'package:coriander_player/lyric/lyric.dart';
+import 'package:coriander_player/play_service/sleep_timer.dart';
 import 'package:coriander_player/component/responsive_builder.dart';
 import 'package:coriander_player/page/now_playing_page/component/current_playlist_view.dart';
 import 'package:coriander_player/page/now_playing_page/component/filled_icon_button_style.dart';
@@ -96,8 +100,9 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
         // - 配色沿用当前主题，不再强制浅色 / 白色遮罩。
         final ThemeData pageTheme;
         if (Platform.isAndroid) {
-          // 播放页字体按模式取色：浅色模式黑色字体、深色模式白色字体；
-          // 当前歌词 / 当前播放项 / 播放键 / 进度条等强调色同样跟随模式取色。
+          // 安卓播放页：Salt Player 风格（深色白字 / 浅色黑字）叠在模糊背景上，
+          // 文字与次要图标使用黑白单色；强调色（进度条、播放键、选中态、当前歌词）
+          // 保留主题 scheme.primary，使全局莫奈取色在播放页同样生效。
           final isDark = brightness == Brightness.dark;
           final textColor = isDark ? Colors.white : Colors.black;
           pageTheme = theme.copyWith(
@@ -106,9 +111,7 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
               onSecondaryContainer: textColor,
               onSurface: textColor,
               onSurfaceVariant:
-                  textColor.withValues(alpha: isDark ? 0.76 : 0.70),
-              primary: textColor,
-              onPrimary: isDark ? Colors.black : Colors.white,
+                  textColor.withValues(alpha: isDark ? 0.72 : 0.66),
               outline: textColor.withValues(alpha: isDark ? 0.45 : 0.40),
             ),
           );
@@ -131,16 +134,17 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
             // 背景封面延伸到状态栏与顶部返回栏下方，避免顶部出现一条纯色横条
             extendBodyBehindAppBar: true,
             appBar: PreferredSize(
-              preferredSize: Size.fromHeight(56.0 + topPadding),
+              preferredSize: Size.fromHeight(
+                  (Platform.isAndroid ? 8.0 : 56.0) + topPadding),
               child: SafeArea(
                 bottom: false,
                 child: SizedBox(
-                  height: 56.0,
+                  height: Platform.isAndroid ? 8.0 : 56.0,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 8.0),
                     child: Row(
                       children: [
-                        const NavBackBtn(),
+                        if (!Platform.isAndroid) const NavBackBtn(),
                         Expanded(
                           child: Platform.isAndroid
                               ? const SizedBox.expand()
@@ -162,17 +166,19 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
               fit: StackFit.expand,
               alignment: AlignmentDirectional.center,
               children: [
-                if (Platform.isAndroid && !bgActive)
-                  // 未启用自定义背景：使用封面做与主页面一致的高斯模糊 + 表面遮罩
+                if (Platform.isAndroid)
+                  // 安卓端播放页始终使用当前封面生成重度高斯模糊背景 + 半透明遮罩，
+                  // 与 Salt Player 播放页观感一致（不受全局自定义背景 / 模糊设置影响）。
                   Positioned.fill(
                     child: RepaintBoundary(
                       child: _NowPlayingBlurBackground(
                         image: nowPlayingCover,
-                        blur: bg.glassBlur,
+                        blur: max(bg.glassBlur, 36.0),
                         opacity: 1.0,
                         surfaceColor: theme.colorScheme.surface,
-                        scrimColor: theme.colorScheme.surface
-                            .withValues(alpha: bg.scrimOpacity),
+                        scrimColor: brightness == Brightness.dark
+                            ? Colors.black.withValues(alpha: 0.30)
+                            : Colors.white.withValues(alpha: 0.42),
                       ),
                     ),
                   )
@@ -202,7 +208,8 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                       top: true,
                       bottom: true,
                       child: Padding(
-                        padding: const EdgeInsets.only(top: 56.0),
+                        padding: EdgeInsets.only(
+                            top: Platform.isAndroid ? 10.0 : 56.0),
                         child:
                             ResponsiveBuilder2(builder: (context, screenType) {
                           switch (screenType) {
@@ -265,18 +272,20 @@ class _NowPlayingBlurBackground extends StatelessWidget {
   }
 }
 
+/// 切换独占模式：仅 Windows 支持 WASAPI 独占。
+/// 设备不支持独占输出时会自动回退到共享模式并提示。
 class _ExclusiveModeSwitch extends StatelessWidget {
   const _ExclusiveModeSwitch();
 
   @override
   Widget build(BuildContext context) {
-    // 安卓没有 WASAPI 独占模式，改为选择音频输出后端（AAudio / OpenSL ES / AudioTrack）
-    if (Platform.isAndroid) return const _AndroidOutputModeSwitch();
-
+    // 独占模式仅 Windows 支持，安卓端不显示独占切换按钮
+    if (!Platform.isWindows) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
     return ValueListenableBuilder(
-      valueListenable: PlayService.instance.playbackService.wasapiExclusive,
+      valueListenable: PlayService.instance.playbackService.exclusiveMode,
       builder: (context, exclusive, _) => IconButton(
-        tooltip: "独占模式；现在：${exclusive ? "启用" : "禁用"}",
+        tooltip: "独占模式（WASAPI 独占输出）；现在：${exclusive ? "启用" : "禁用"}",
         onPressed: () {
           PlayService.instance.playbackService.useExclusiveMode(!exclusive);
         },
@@ -286,68 +295,8 @@ class _ExclusiveModeSwitch extends StatelessWidget {
             style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold),
           ),
         ),
+        color: exclusive ? scheme.primary : scheme.onSecondaryContainer,
       ),
-    );
-  }
-}
-
-/// 安卓音频输出后端选择按钮（AAudio / OpenSL ES / AudioTrack）。
-class _AndroidOutputModeSwitch extends StatelessWidget {
-  const _AndroidOutputModeSwitch();
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final playbackService = PlayService.instance.playbackService;
-
-    return ValueListenableBuilder<AndroidAudioOutput>(
-      valueListenable: playbackService.androidOutput,
-      builder: (context, mode, _) {
-        final String shortLabel;
-        switch (mode) {
-          case AndroidAudioOutput.aaudio:
-            shortLabel = "AAudio";
-            break;
-          case AndroidAudioOutput.opensles:
-            shortLabel = "OpenSL";
-            break;
-          case AndroidAudioOutput.audiotrack:
-            shortLabel = "Track";
-            break;
-        }
-        return PopupMenuButton<AndroidAudioOutput>(
-          tooltip: "音频输出模式；现在：${mode.label}",
-          initialValue: mode,
-          onSelected: (value) {
-            playbackService.setAndroidOutput(value);
-          },
-          itemBuilder: (context) => [
-            for (final item in AndroidAudioOutput.values)
-              PopupMenuItem<AndroidAudioOutput>(
-                value: item,
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 24,
-                      child: item == mode
-                          ? Icon(Symbols.check, size: 18, color: scheme.primary)
-                          : null,
-                    ),
-                    Text(item.label),
-                  ],
-                ),
-              ),
-          ],
-          child: Padding(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 8.0, vertical: 10.0),
-            child: Text(
-              shortLabel,
-              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold),
-            ),
-          ),
-        );
-      },
     );
   }
 }
@@ -438,11 +387,13 @@ class _NowPlayingMoreAction extends StatelessWidget {
     final nowPlaying = playbackService.nowPlaying;
     final scheme = Theme.of(context).colorScheme;
 
+    final moreIcon =
+        Platform.isAndroid ? Symbols.more_horiz : Symbols.more_vert;
     if (nowPlaying == null) {
       return IconButton(
         tooltip: "更多",
         onPressed: null,
-        icon: const Icon(Symbols.more_vert),
+        icon: Icon(moreIcon),
         color: scheme.onSecondaryContainer,
       );
     }
@@ -494,7 +445,7 @@ class _NowPlayingMoreAction extends StatelessWidget {
             controller.open();
           }
         },
-        icon: const Icon(Symbols.more_vert),
+        icon: Icon(moreIcon),
         color: scheme.onSecondaryContainer,
       ),
     );
@@ -692,6 +643,72 @@ class _NowPlayingMainControls extends StatelessWidget {
     final playbackService = PlayService.instance.playbackService;
     final pixel = isPixelUi;
 
+    if (Platform.isAndroid) {
+      // Salt Player 风格：无底色大号实心图标，播放键使用莫奈强调色
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            tooltip: "上一曲",
+            onPressed: playbackService.lastAudio,
+            icon: const Icon(Symbols.skip_previous, fill: 1),
+            iconSize: 34.0,
+            color: scheme.onSecondaryContainer,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 56.0, height: 56.0),
+          ),
+          const SizedBox(width: 22.0),
+          StreamBuilder(
+            stream: playbackService.playerStateStream,
+            initialData: playbackService.playerState,
+            builder: (context, snapshot) {
+              final playerState = snapshot.data!;
+              final onTap = switch (playerState) {
+                PlayerState.playing => playbackService.pause,
+                PlayerState.completed => playbackService.playAgain,
+                _ => playbackService.start,
+              };
+              return IconButton(
+                tooltip: playerState == PlayerState.playing ? "暂停" : "播放",
+                onPressed: onTap,
+                padding: EdgeInsets.zero,
+                constraints:
+                    const BoxConstraints.tightFor(width: 64.0, height: 64.0),
+                iconSize: 50.0,
+                color: scheme.primary,
+                icon: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 200),
+                  switchInCurve: Curves.easeOutBack,
+                  switchOutCurve: Curves.easeIn,
+                  transitionBuilder: (child, animation) => ScaleTransition(
+                    scale: animation,
+                    child: FadeTransition(opacity: animation, child: child),
+                  ),
+                  child: Icon(
+                    playerState == PlayerState.playing
+                        ? Symbols.pause
+                        : Symbols.play_arrow,
+                    key: ValueKey(playerState == PlayerState.playing),
+                    fill: 1,
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(width: 22.0),
+          IconButton(
+            tooltip: "下一曲",
+            onPressed: playbackService.nextAudio,
+            icon: const Icon(Symbols.skip_next, fill: 1),
+            iconSize: 34.0,
+            color: scheme.onSecondaryContainer,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 56.0, height: 56.0),
+          ),
+        ],
+      );
+    }
+
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -705,7 +722,7 @@ class _NowPlayingMainControls extends StatelessWidget {
               ? null
               : LargeFilledIconButtonStyle(primary: false, scheme: scheme),
         ),
-        SizedBox(width: pixel ? 24.0 : 16.0),
+        SizedBox(width: pixel ? 24.0 : 12.0),
         StreamBuilder(
           stream: playbackService.playerStateStream,
           initialData: playbackService.playerState,
@@ -747,7 +764,7 @@ class _NowPlayingMainControls extends StatelessWidget {
             );
           },
         ),
-        SizedBox(width: pixel ? 24.0 : 16.0),
+        SizedBox(width: pixel ? 24.0 : 12.0),
         IconButton(
           tooltip: "下一曲",
           onPressed: playbackService.nextAudio,
@@ -821,9 +838,27 @@ class _NowPlayingSliderState extends State<_NowPlayingSlider> {
           return Column(
             children: [
               SliderTheme(
-                data: const SliderThemeData(
-                  showValueIndicator: ShowValueIndicator.always,
-                ),
+                data: Platform.isAndroid
+                    // Salt Player 风格：极细轨道 + 小圆点滑块，主色取莫奈强调色
+                    ? SliderThemeData(
+                        trackHeight: 2.5,
+                        activeTrackColor: scheme.primary,
+                        inactiveTrackColor: scheme.onSecondaryContainer
+                            .withValues(alpha: 0.28),
+                        thumbColor: scheme.primary,
+                        overlayColor: scheme.primary.withValues(alpha: 0.12),
+                        thumbShape: const RoundSliderThumbShape(
+                          enabledThumbRadius: 4.0,
+                          elevation: 1.0,
+                        ),
+                        overlayShape: const RoundSliderOverlayShape(
+                          overlayRadius: 12.0,
+                        ),
+                        showValueIndicator: ShowValueIndicator.never,
+                      )
+                    : const SliderThemeData(
+                        showValueIndicator: ShowValueIndicator.always,
+                      ),
                 child: ValueListenableBuilder<double>(
                   valueListenable: displayPosition,
                   builder: (context, pos, _) => ValueListenableBuilder<double>(
@@ -872,19 +907,34 @@ class _NowPlayingSliderState extends State<_NowPlayingSlider> {
                     ValueListenableBuilder<double>(
                       valueListenable: displayPosition,
                       builder: (context, pos, _) => Text(
-                        Duration(
-                          milliseconds: (pos * 1000).toInt(),
-                        ).toStringHMMSS(),
-                        style: TextStyle(color: scheme.onSecondaryContainer),
+                        Platform.isAndroid
+                            ? _saltTimeText(pos)
+                            : Duration(
+                                milliseconds: (pos * 1000).toInt(),
+                              ).toStringHMMSS(),
+                        style: TextStyle(
+                          color: scheme.onSecondaryContainer
+                              .withValues(alpha: 0.86),
+                          fontSize: Platform.isAndroid ? 12.0 : null,
+                          fontWeight:
+                              Platform.isAndroid ? FontWeight.w500 : null,
+                        ),
                       ),
                     ),
                     Text(
-                      Duration(
-                        milliseconds:
-                            ((hasLength ? nowPlayingLength : 0.0) * 1000)
-                                .toInt(),
-                      ).toStringHMMSS(),
-                      style: TextStyle(color: scheme.onSecondaryContainer),
+                      Platform.isAndroid
+                          ? _saltTimeText(hasLength ? nowPlayingLength : 0.0)
+                          : Duration(
+                              milliseconds:
+                                  ((hasLength ? nowPlayingLength : 0.0) * 1000)
+                                      .toInt(),
+                            ).toStringHMMSS(),
+                      style: TextStyle(
+                        color:
+                            scheme.onSecondaryContainer.withValues(alpha: 0.86),
+                        fontSize: Platform.isAndroid ? 12.0 : null,
+                        fontWeight: Platform.isAndroid ? FontWeight.w500 : null,
+                      ),
                     ),
                   ],
                 ),
@@ -899,17 +949,7 @@ class _NowPlayingSliderState extends State<_NowPlayingSlider> {
 
 /// 正在播放页主视图：顶部歌名与艺术家、大圆角封面、底部音频信息。
 class _NowPlayingInfo extends StatefulWidget {
-  const _NowPlayingInfo({
-    super.key,
-    this.onLyricsTap,
-    this.coverOnly = false,
-  });
-
-  /// 点击右上角歌词按钮时切换歌词页（仅小屏封面页传入）
-  final VoidCallback? onLyricsTap;
-
-  /// 仅显示封面：安卓横屏左栏使用，标题与音频信息改由右侧控制面板显示
-  final bool coverOnly;
+  const _NowPlayingInfo();
 
   @override
   State<_NowPlayingInfo> createState() => __NowPlayingInfoState();
@@ -1008,18 +1048,10 @@ class __NowPlayingInfoState extends State<_NowPlayingInfo> {
       ),
     );
 
-    if (widget.coverOnly) {
-      // 安卓横屏左栏：只显示封面，标题与音频信息由右侧控制面板显示
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4.0),
-        child: coverBox,
-      );
-    }
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _NowPlayingTitleBar(onLyricsTap: widget.onLyricsTap),
+        const _NowPlayingTitleBar(),
         const SizedBox(height: 8.0),
         Expanded(child: coverBox),
         const SizedBox(height: 10.0),
@@ -1036,12 +1068,23 @@ class __NowPlayingInfoState extends State<_NowPlayingInfo> {
   }
 }
 
+/// 安卓播放页时间格式：mm:ss（超过一小时为 h:mm:ss）。
+String _saltTimeText(double seconds) {
+  final total = seconds.isFinite && seconds > 0 ? seconds : 0.0;
+  final d = Duration(milliseconds: (total * 1000).toInt());
+  final m = d.inMinutes.remainder(60).toString().padLeft(2, "0");
+  final s = d.inSeconds.remainder(60).toString().padLeft(2, "0");
+  if (d.inHours > 0) return "${d.inHours}:$m:$s";
+  return "$m:$s";
+}
+
 /// 封面下方展示的音频信息，如「AAudio  FLAC  44.1 kHz  830 kbps」
 String _nowPlayingMetaText(Audio? nowPlaying) {
   if (nowPlaying == null) return "";
   final playbackService = PlayService.instance.playbackService;
   final parts = <String>[];
   if (Platform.isAndroid) {
+    // 显示当前安卓音频输出后端（共享模式）
     parts.add(playbackService.androidOutput.value.label);
   }
   if (!nowPlaying.isRemote) {
@@ -1080,9 +1123,11 @@ class _NowPlayingTitleBar extends StatelessWidget {
           return Row(
             children: [
               Expanded(
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 220),
-                  child: Column(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    child: Column(
                     key: ValueKey(nowPlaying?.path ?? "empty"),
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
@@ -1095,24 +1140,29 @@ class _NowPlayingTitleBar extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: scheme.onSurface,
-                          fontSize: 22.0,
-                          fontWeight: FontWeight.w600,
+                          fontSize: Platform.isAndroid ? 23.0 : 22.0,
+                          fontWeight: Platform.isAndroid
+                              ? FontWeight.w700
+                              : FontWeight.w600,
                         ),
                       ),
                       const SizedBox(height: 2.0),
                       Text(
                         nowPlaying == null
                             ? "Enjoy Music"
-                            : "${nowPlaying.artist} - ${nowPlaying.album}",
+                            : Platform.isAndroid
+                                ? nowPlaying.artist
+                                : "${nowPlaying.artist} - ${nowPlaying.album}",
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: scheme.onSurface.withValues(alpha: 0.82),
-                          fontSize: 13.0,
+                          color: scheme.onSurface.withValues(alpha: 0.66),
+                          fontSize: Platform.isAndroid ? 13.5 : 13.0,
                           fontWeight: FontWeight.w500,
                         ),
                       ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -1120,8 +1170,11 @@ class _NowPlayingTitleBar extends StatelessWidget {
                 IconButton(
                   tooltip: "歌词",
                   onPressed: onLyricsTap,
-                  icon: const Icon(Symbols.lyrics),
-                  color: scheme.onSurface.withValues(alpha: 0.85),
+                  icon: Icon(
+                    Platform.isAndroid ? Symbols.sensors : Symbols.lyrics,
+                  ),
+                  iconSize: Platform.isAndroid ? 26.0 : 24.0,
+                  color: scheme.onSurface.withValues(alpha: 0.90),
                 ),
             ],
           );
@@ -1159,6 +1212,412 @@ class _NowPlayingMetaText extends StatelessWidget {
               fontSize: 12.5,
               fontWeight: FontWeight.w500,
               letterSpacing: 0.2,
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+
+/// 安卓竖屏 Salt Player 风格播放页主视图：
+/// 大圆角方形封面（居中、投影） + 下方两行当前歌词预览。
+class _SaltNowPlayingMain extends StatefulWidget {
+  const _SaltNowPlayingMain({super.key, this.coverOnly = false});
+
+  /// 仅显示封面（横屏左栏使用）
+  final bool coverOnly;
+
+  @override
+  State<_SaltNowPlayingMain> createState() => _SaltNowPlayingMainState();
+}
+
+class _SaltNowPlayingMainState extends State<_SaltNowPlayingMain> {
+  final playbackService = PlayService.instance.playbackService;
+  Future<ImageProvider<Object>?>? nowPlayingCover;
+
+  void updateCover() {
+    setState(() {
+      nowPlayingCover = playbackService.nowPlaying?.largeCover;
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    playbackService.addListener(updateCover);
+    nowPlayingCover = playbackService.nowPlaying?.largeCover;
+  }
+
+  @override
+  void dispose() {
+    playbackService.removeListener(updateCover);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final nowPlaying = playbackService.nowPlaying;
+
+    final placeholder = Center(
+      child: Icon(
+        Symbols.broken_image,
+        size: 96.0,
+        color: scheme.onSecondaryContainer.withValues(alpha: 0.5),
+      ),
+    );
+
+    const loadingWidget = Center(
+      child: SizedBox(
+        width: 24,
+        height: 24,
+        child: CircularProgressIndicator(strokeWidth: 2.0),
+      ),
+    );
+
+    final Widget cover = nowPlayingCover == null
+        ? placeholder
+        : FutureBuilder(
+            future: nowPlayingCover,
+            builder: (context, snapshot) {
+              final Widget content = switch (snapshot.connectionState) {
+                ConnectionState.done => snapshot.data == null
+                    ? placeholder
+                    : Image(
+                        image: snapshot.data!,
+                        fit: BoxFit.cover,
+                        width: double.infinity,
+                        height: double.infinity,
+                        errorBuilder: (_, __, ___) => placeholder,
+                      ),
+                _ => loadingWidget,
+              };
+              return AnimatedSwitcher(
+                duration: const Duration(milliseconds: 260),
+                child: KeyedSubtree(
+                  key: ValueKey(
+                    "${nowPlaying?.path ?? ''}-${snapshot.connectionState}-${snapshot.data != null}",
+                  ),
+                  child: content,
+                ),
+              );
+            },
+          );
+
+    final Widget coverBox = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 28.0),
+      child: Center(
+        child: AspectRatio(
+          aspectRatio: 1.0,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14.0),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.26),
+                  blurRadius: 28.0,
+                  offset: const Offset(0.0, 12.0),
+                ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(14.0),
+              child: RepaintBoundary(child: cover),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (widget.coverOnly) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4.0),
+        child: coverBox,
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 6.0),
+        Expanded(child: coverBox),
+        const SizedBox(height: 4.0),
+        const _NowPlayingLyricPreview(),
+        const SizedBox(height: 2.0),
+      ],
+    );
+  }
+}
+
+/// 主视图封面下方的两行歌词预览：
+/// 第一行为当前歌词（逐字歌词按播放进度高亮，已唱部分亮、未唱部分暗），
+/// 第二行为下一句歌词（弱化显示）。无歌词时不占位。
+class _NowPlayingLyricPreview extends StatelessWidget {
+  const _NowPlayingLyricPreview();
+
+  static String _plainText(LyricLine line) {
+    if (line is SyncLyricLine) return line.content;
+    if (line is LrcLine) {
+      if (line.isBlank) return "";
+      return line.content.split("┃").first;
+    }
+    return "";
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textColor = scheme.onSecondaryContainer;
+    final lyricService = PlayService.instance.lyricService;
+    final playbackService = PlayService.instance.playbackService;
+
+    return SizedBox(
+      height: 66.0,
+      child: ListenableBuilder(
+        listenable: lyricService,
+        builder: (context, _) => FutureBuilder<Lyric?>(
+          future: lyricService.currLyricFuture,
+          builder: (context, snapshot) {
+            final lyric = snapshot.data;
+            if (snapshot.connectionState != ConnectionState.done ||
+                lyric == null ||
+                lyric.lines.isEmpty) {
+              return const SizedBox.shrink();
+            }
+            return StreamBuilder<int>(
+              stream: lyricService.lyricLineStream,
+              builder: (context, _) {
+                final posMs = playbackService.position * 1000;
+                var idx = lyric.lines
+                    .lastIndexWhere((l) => l.start.inMilliseconds <= posMs + 30);
+                if (idx < 0) idx = 0;
+                var curr = lyric.lines[idx];
+                if (_plainText(curr).trim().isEmpty) {
+                  // 间奏 / 空白行：取下一句非空歌词作为当前行
+                  for (var i = idx + 1; i < lyric.lines.length; i++) {
+                    if (_plainText(lyric.lines[i]).trim().isNotEmpty) {
+                      idx = i;
+                      curr = lyric.lines[i];
+                      break;
+                    }
+                  }
+                }
+                // 找下一句非空歌词
+                LyricLine? next;
+                for (var i = idx + 1; i < lyric.lines.length; i++) {
+                  if (_plainText(lyric.lines[i]).trim().isNotEmpty) {
+                    next = lyric.lines[i];
+                    break;
+                  }
+                }
+
+                final Widget currentLine = curr is SyncLyricLine &&
+                        curr.words.isNotEmpty
+                    ? _buildKaraokeLine(curr, textColor, playbackService)
+                    : Text(
+                        _plainText(curr).isEmpty ? "♪" : _plainText(curr),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: textColor,
+                          fontSize: 17.5,
+                          fontWeight: FontWeight.w700,
+                          height: 1.3,
+                        ),
+                      );
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24.0),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 48.0),
+                        child: ClipRect(child: currentLine),
+                      ),
+                    ),
+                    const SizedBox(height: 5.0),
+                    if (next != null)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24.0),
+                        child: Text(
+                          _plainText(next),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: textColor.withValues(alpha: 0.45),
+                            fontSize: 14.0,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildKaraokeLine(
+    SyncLyricLine line,
+    Color textColor,
+    PlaybackService playbackService,
+  ) {
+    return StreamBuilder<double>(
+      stream: playbackService.positionStream,
+      initialData: playbackService.position,
+      builder: (context, snapshot) {
+        final posInMs = (snapshot.data ?? 0) * 1000;
+        return Wrap(
+          alignment: WrapAlignment.start,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            for (final word in line.words)
+              ShaderMask(
+                blendMode: BlendMode.dstIn,
+                shaderCallback: (bounds) {
+                  final posFromWordStart =
+                      max(posInMs - word.start.inMilliseconds, 0);
+                  final progress = word.length.inMilliseconds <= 0
+                      ? 1.0
+                      : min(posFromWordStart / word.length.inMilliseconds, 1.0);
+                  return LinearGradient(
+                    colors: [
+                      textColor,
+                      textColor,
+                      textColor.withValues(alpha: 0.42),
+                      textColor.withValues(alpha: 0.42),
+                    ],
+                    stops: [0, progress, progress, 1],
+                  ).createShader(bounds);
+                },
+                child: Text(
+                  word.content,
+                  style: TextStyle(
+                    color: textColor,
+                    fontSize: 17.5,
+                    fontWeight: FontWeight.w700,
+                    height: 1.3,
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// 底部功能行的音量平衡按钮：图标 + 下方「RG -11.88 dB」响度增益标签。
+class _SaltBalanceButton extends StatelessWidget {
+  const _SaltBalanceButton();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final playbackService = PlayService.instance.playbackService;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        playbackService,
+        playbackService.balanceGainDb,
+        playbackService.balanceAnalyzing,
+      ]),
+      builder: (context, _) {
+        final enabled = playbackService.volumeBalanceEnabled;
+        final gain = playbackService.balanceGainDb.value;
+        final analyzing = playbackService.balanceAnalyzing.value;
+        String label = "";
+        if (enabled) {
+          if (analyzing) {
+            label = "RG 分析中";
+          } else if (gain != null) {
+            final sign = gain >= 0 ? "+" : "";
+            label = "RG $sign${gain.toStringAsFixed(2)} dB";
+          } else {
+            label = "RG --";
+          }
+        }
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              tooltip: "音量平衡；现在：${enabled ? "启用" : "禁用"}",
+              padding: EdgeInsets.zero,
+              constraints:
+                  const BoxConstraints.tightFor(width: 44.0, height: 40.0),
+              onPressed: () async {
+                playbackService.setVolumeBalance(!enabled);
+                await AppPreference.instance.save();
+              },
+              icon: Icon(Symbols.graphic_eq, fill: enabled ? 1 : 0, size: 24.0),
+              color: enabled ? scheme.primary : scheme.onSecondaryContainer,
+            ),
+            SizedBox(
+              height: 14.0,
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.clip,
+                style: TextStyle(
+                  color: scheme.onSecondaryContainer.withValues(alpha: 0.82),
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.1,
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// 定时关闭（睡眠定时）按钮：菜单选择时长，倒计时结束自动暂停播放。
+class _SleepTimerButton extends StatelessWidget {
+  const _SleepTimerButton();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    const options = <(String, int)>[
+      ("关闭定时", 0),
+      ("15 分钟", 15),
+      ("30 分钟", 30),
+      ("1 小时", 60),
+      ("2 小时", 120),
+    ];
+    return ValueListenableBuilder<Duration?>(
+      valueListenable: SleepTimer.instance.remaining,
+      builder: (context, remaining, _) {
+        final active = remaining != null;
+        final mins = remaining == null ? 0 : (remaining.inSeconds / 60).ceil();
+        return PopupMenuButton<int>(
+          tooltip: active ? "定时关闭：剩余约 $mins 分钟" : "定时关闭",
+          padding: EdgeInsets.zero,
+          color: scheme.surfaceContainerHigh,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12.0),
+          ),
+          onSelected: (value) => SleepTimer.instance
+              .set(value == 0 ? null : Duration(minutes: value)),
+          itemBuilder: (context) => [
+            for (final (label, value) in options)
+              PopupMenuItem<int>(value: value, child: Text(label)),
+          ],
+          child: SizedBox(
+            width: 44.0,
+            height: 40.0,
+            child: Icon(
+              Symbols.timer,
+              size: 24.0,
+              color: active ? scheme.primary : scheme.onSecondaryContainer,
             ),
           ),
         );

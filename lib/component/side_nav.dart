@@ -1,9 +1,13 @@
 // ignore_for_file: camel_case_types
 
+import 'dart:io';
+
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/background_provider.dart';
+import 'package:coriander_player/component/android_drawer.dart';
 import 'package:coriander_player/component/pixel_ui.dart';
 import 'package:coriander_player/component/responsive_builder.dart';
+import 'package:coriander_player/salt_ui.dart';
 import 'package:coriander_player/app_paths.dart' as app_paths;
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -32,6 +36,14 @@ class SideNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 安卓端：竖屏使用 Salt Player 风格悬浮卡片抽屉；
+    // 横屏 / 平板使用同风格的固定侧栏
+    if (Platform.isAndroid) {
+      if (MediaQuery.sizeOf(context).width <= 640.0) {
+        return const SaltAndroidDrawer();
+      }
+      return const SaltAndroidSidebar();
+    }
     final scheme = Theme.of(context).colorScheme;
     final location = GoRouterState.of(context).uri.toString();
     int selected = destinations.indexWhere(
@@ -60,9 +72,10 @@ class SideNav extends StatelessWidget {
             // 启用自定义背景时（Pixel 风格）使用半透明表面色，形成毛玻璃侧栏。
             final bgActive = BackgroundProvider.instance.isActive;
             final pixel = isPixelUi;
-            final navColor = bgActive && pixel
-                ? scheme.surfaceContainerLow
-                : backgroundAwareColor(scheme.surface);
+            // SaltUI：侧边栏使用 subBackground，与页面背景形成层次；启用自定义背景时透出背景
+            final navColor = bgActive
+                ? (pixel ? scheme.surfaceContainerLow : Colors.transparent)
+                : scheme.surfaceContainerLow;
             final baseDrawerTheme = Theme.of(context).drawerTheme;
             final baseNavDrawerTheme = Theme.of(context).navigationDrawerTheme;
             final navTheme = Theme.of(context).copyWith(
@@ -71,7 +84,7 @@ class SideNav extends StatelessWidget {
                 surfaceTintColor: Colors.transparent,
                 shadowColor: Colors.transparent,
                 elevation: 0,
-                width: pixel ? 240.0 : 210.0,
+                width: pixel ? 240.0 : 220.0,
                 shape: pixel
                     ? const RoundedRectangleBorder(
                         borderRadius: BorderRadius.horizontal(
@@ -86,15 +99,23 @@ class SideNav extends StatelessWidget {
                       surfaceTintColor: Colors.transparent,
                       shadowColor: Colors.transparent,
                       elevation: 0,
+                      tileHeight: 52.0,
+                      indicatorShape: RoundedRectangleBorder(
+                        borderRadius:
+                            BorderRadius.circular(SaltTokens.radiusSmall),
+                      ),
                     )
                   : baseNavDrawerTheme.copyWith(
                       backgroundColor: navColor,
                       surfaceTintColor: Colors.transparent,
                       shadowColor: Colors.transparent,
                       elevation: 0,
-                      indicatorShape: const RoundedRectangleBorder(),
-                      indicatorSize: const Size(186.0, 40.0),
-                      tileHeight: 44.0,
+                      indicatorShape: RoundedRectangleBorder(
+                        borderRadius:
+                            BorderRadius.circular(SaltTokens.radiusSmall),
+                      ),
+                      indicatorSize: const Size(186.0, 36.0),
+                      tileHeight: 40.0,
                     ),
             );
             // 不再额外包裹同色 ColoredBox，避免与 Drawer/Rail 自身的
@@ -107,10 +128,10 @@ class SideNav extends StatelessWidget {
                     surfaceTintColor: Colors.transparent,
                     shadowColor: Colors.transparent,
                     elevation: 0,
-                    // 选中项指示器：Pixel 为胶囊，桌面端保持直角风格
-                    indicatorShape: pixel
-                        ? const StadiumBorder()
-                        : const RoundedRectangleBorder(),
+                    // 选中项指示器：SaltUI 小圆角高亮底色
+                    indicatorShape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(SaltTokens.radiusSmall),
+                    ),
                     selectedIndex: selected,
                     onDestinationSelected: onDestinationSelected,
                     children: [

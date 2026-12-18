@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/app_settings.dart';
 import 'package:coriander_player/component/audio_tile.dart';
@@ -6,6 +8,7 @@ import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/src/rust/api/tag_reader.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:coriander_player/library/audio_library.dart';
+import 'package:coriander_player/page/audios_page_android.dart';
 import 'package:coriander_player/page/uni_page.dart';
 import 'package:coriander_player/page/uni_page_components.dart';
 import 'package:flutter/material.dart';
@@ -56,6 +59,14 @@ class _AudiosPageState extends State<AudiosPage> {
 
   @override
   Widget build(BuildContext context) {
+    // 安卓端使用 Salt Player 风格歌曲列表页
+    if (Platform.isAndroid) {
+      return SaltAudiosPage(
+        locateTo: widget.locateTo,
+        onRefresh: _refreshLibrary,
+        refreshing: _refreshing,
+      );
+    }
     final contentList = List<Audio>.from(AudioLibrary.instance.audioCollection);
     final multiSelectController = MultiSelectController<Audio>();
     return UniPage<Audio>(

@@ -1,6 +1,11 @@
-import 'package:coriander_player/component/pixel_ui.dart';
+import 'dart:io';
+
+import 'package:coriander_player/salt_ui.dart';
 import 'package:flutter/material.dart';
 
+/// SaltUI 风格设置项：左侧标题 + 12px 次要说明，右侧为操作控件。
+///
+/// 由外层 [SaltSection] 提供分组圆角卡片背景，本组件只负责行内容与最小高度。
 class SettingsTile extends StatelessWidget {
   const SettingsTile({
     super.key,
@@ -16,54 +21,47 @@ class SettingsTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final pixel = isPixelUi;
-    final content = Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                description,
-                style: pixel
-                    ? TextStyle(
-                        color: scheme.onSurface,
-                        fontSize: 16.0,
-                        fontWeight: FontWeight.w500,
-                      )
-                    : TextStyle(color: scheme.onSurface, fontSize: 18.0),
-              ),
-              if (subtitle != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 2.0),
-                  child: Text(
-                    subtitle!,
+    final android = Platform.isAndroid;
+
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: android ? 56.0 : 44.0),
+      child: Padding(
+        padding: EdgeInsets.symmetric(vertical: android ? 12.0 : 10.0),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    description,
                     style: TextStyle(
-                      color: scheme.onSurfaceVariant,
-                      fontSize: pixel ? 13.0 : 12.0,
+                      color: scheme.onSurface,
+                      fontSize: SaltTokens.bodySize,
+                      fontWeight: FontWeight.w500,
                     ),
                   ),
-                ),
-            ],
-          ),
+                  if (subtitle != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2.0),
+                      child: Text(
+                        subtitle!,
+                        style: TextStyle(
+                          color: scheme.onSurfaceVariant,
+                          fontSize: SaltTokens.subTextSize,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12.0),
+            action,
+          ],
         ),
-        const SizedBox(width: 12.0),
-        action,
-      ],
-    );
-
-    if (!pixel) return content;
-
-    // Pixel 风格：大圆角设置卡片
-    return Material(
-      color: scheme.surfaceContainerLow,
-      borderRadius: BorderRadius.circular(24.0),
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20.0, 16.0, 16.0, 16.0),
-        child: content,
       ),
     );
   }

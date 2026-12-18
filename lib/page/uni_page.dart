@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/component/pixel_ui.dart';
 import 'package:coriander_player/page/uni_page_components.dart';
+import 'package:coriander_player/salt_ui.dart';
 import 'package:coriander_player/page/page_scaffold.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -48,9 +49,9 @@ enum ContentView {
   }
 }
 
-const gridDelegate = SliverGridDelegateWithMaxCrossAxisExtent(
+final gridDelegate = SliverGridDelegateWithMaxCrossAxisExtent(
   maxCrossAxisExtent: 300,
-  mainAxisExtent: 64,
+  mainAxisExtent: SaltTokens.twoLineItemHeight,
   mainAxisSpacing: 8.0,
   crossAxisSpacing: 8.0,
 );
@@ -436,7 +437,7 @@ class _UniPageState<T> extends State<UniPage<T>> {
                 controller: scrollController,
                 padding: EdgeInsets.only(bottom: showFab ? 112.0 : 96.0),
                 itemCount: itemCount,
-                itemExtent: 64,
+                itemExtent: SaltTokens.twoLineItemHeight,
                 itemBuilder: (context, i) {
                   final index = indices?[i] ?? i;
                   return widget.contentBuilder(

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'dart:async';
 import 'dart:math';
 
@@ -69,14 +71,30 @@ class _VerticalLyricViewState extends State<VerticalLyricView> {
 
                   return Stack(
                     children: [
-                      switch (snapshot.connectionState) {
-                        ConnectionState.none => loadingWidget,
-                        ConnectionState.waiting => loadingWidget,
-                        ConnectionState.active => loadingWidget,
-                        ConnectionState.done => lyricNullable == null
-                            ? noLyricWidget
-                            : _VerticalLyricScrollView(lyric: lyricNullable),
-                      },
+                      // 安卓端歌词区域底部留出空间，避免歌词文字贴近 / 压住左下角
+                      // 的来源徽标与下方进度条
+                      Padding(
+                        padding: EdgeInsets.only(
+                          bottom: Platform.isAndroid ? 46.0 : 0.0,
+                        ),
+                        child: switch (snapshot.connectionState) {
+                          ConnectionState.none => loadingWidget,
+                          ConnectionState.waiting => loadingWidget,
+                          ConnectionState.active => loadingWidget,
+                          ConnectionState.done => lyricNullable == null
+                              ? noLyricWidget
+                              : _VerticalLyricScrollView(lyric: lyricNullable),
+                        },
+                      ),
+                      // 安卓端歌词页左下角展示歌词来源徽标（词 EMBEDDED / ONLINE）
+                      if (Platform.isAndroid &&
+                          snapshot.connectionState == ConnectionState.done &&
+                          lyricNullable != null)
+                        Positioned(
+                          left: 24.0,
+                          bottom: 6.0,
+                          child: _LyricSourceBadge(lyric: lyricNullable),
+                        ),
                       if (isHovering || ALWAYS_SHOW_LYRIC_VIEW_CONTROLS)
                         const Align(
                           alignment: Alignment.bottomRight,
@@ -234,5 +252,59 @@ class _VerticalLyricScrollViewState extends State<_VerticalLyricScrollView> {
     super.dispose();
     lyricLineStreamSubscription.cancel();
     scrollController.dispose();
+  }
+}
+
+
+/// 歌词来源徽标：方框「词」+ 大写来源（EMBEDDED / ONLINE）。
+class _LyricSourceBadge extends StatelessWidget {
+  const _LyricSourceBadge({required this.lyric});
+
+  final Lyric lyric;
+
+  String get _label {
+    if (lyric is Lrc) {
+      return (lyric as Lrc).source == LrcSource.local ? "EMBEDDED" : "ONLINE";
+    }
+    return "ONLINE";
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final color = scheme.onSecondaryContainer.withValues(alpha: 0.85);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 18.0,
+          height: 18.0,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(4.0),
+            border: Border.all(color: color, width: 1.2),
+          ),
+          child: Text(
+            "词",
+            style: TextStyle(
+              color: color,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              height: 1.0,
+            ),
+          ),
+        ),
+        const SizedBox(width: 6.0),
+        Text(
+          _label,
+          style: TextStyle(
+            color: color,
+            fontSize: 11.0,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 1.1,
+          ),
+        ),
+      ],
+    );
   }
 }

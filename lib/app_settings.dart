@@ -61,6 +61,9 @@ class AppSettings {
   /// 跟随系统主题色
   bool useSystemTheme = true;
 
+  /// 是否使用「主题选择器」自定义的强调色（SaltUI 默认使用固定高亮蓝）
+  bool useCustomHighlight = false;
+
   /// 跟随系统主题模式
   bool useSystemThemeMode = true;
 
@@ -210,6 +213,15 @@ class AppSettings {
         _instance.dynamicTheme = dt;
       }
 
+      final uch = settingsMap["UseCustomHighlight"];
+      if (uch is bool) {
+        _instance.useCustomHighlight = uch;
+      }
+      if (_instance.useCustomHighlight &&
+          settingsMap["DefaultTheme"] != null) {
+        _instance.defaultTheme = settingsMap["DefaultTheme"];
+      }
+
       final as = settingsMap["ArtistSeparator"];
       if (as != null) {
         _instance.artistSeparator = as;
@@ -289,6 +301,7 @@ class AppSettings {
         "UseSystemTheme": useSystemTheme,
         "UseSystemThemeMode": useSystemThemeMode,
         "DefaultTheme": defaultTheme,
+        "UseCustomHighlight": useCustomHighlight,
         "ArtistSeparator": artistSeparator,
         "LocalLyricFirst": localLyricFirst,
         "IsWindowMaximized": isMaximized,

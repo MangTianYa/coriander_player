@@ -7,6 +7,7 @@ import 'package:coriander_player/component/folder_picker.dart';
 import 'package:coriander_player/component/settings_tile.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/library/playlist.dart';
+import 'package:coriander_player/salt_ui.dart';
 import 'package:coriander_player/lyric/lyric_source.dart';
 import 'package:coriander_player/play_service/auto_tag_service.dart';
 import 'package:coriander_player/play_service/play_service.dart';
@@ -31,7 +32,7 @@ class _VolumeBalanceControlState extends State<VolumeBalanceControl> {
       subtitle: Platform.isAndroid
           ? "自动统一不同歌曲的响度，仅使用音乐文件中的 ReplayGain / R128 响度标签（不做本地分析）"
           : "自动统一不同歌曲的响度，本地音乐首次播放时后台分析（目标 -14 LUFS）",
-      action: Switch(
+      action: SaltSwitcher(
         value: playbackService.volumeBalanceEnabled,
         onChanged: (value) async {
           setState(() {
@@ -56,54 +57,50 @@ class AndroidOutputControl extends StatelessWidget {
     return ValueListenableBuilder<AndroidAudioOutput>(
       valueListenable: playbackService.androidOutput,
       builder: (context, mode, _) {
-        return Material(
-          color: scheme.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(24.0),
-          clipBehavior: Clip.antiAlias,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20.0, 16.0, 20.0, 20.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  "音频输出模式",
-                  style: TextStyle(
-                    color: scheme.onSurface,
-                    fontSize: 16.0,
-                    fontWeight: FontWeight.w500,
-                  ),
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10.0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                "音频输出模式",
+                style: TextStyle(
+                  color: scheme.onSurface,
+                  fontSize: SaltTokens.bodySize,
+                  fontWeight: FontWeight.w500,
                 ),
-                const SizedBox(height: 2.0),
-                Text(
-                  "切换安卓音频输出后端，立即生效并自动保存；若出现无声或卡顿可尝试其它模式",
-                  style: TextStyle(
-                    color: scheme.onSurfaceVariant,
-                    fontSize: 13.0,
-                  ),
+              ),
+              const SizedBox(height: 2.0),
+              Text(
+                "切换安卓音频输出后端，立即生效并自动保存",
+                style: TextStyle(
+                  color: scheme.onSurfaceVariant,
+                  fontSize: SaltTokens.subTextSize,
+                  height: 1.35,
                 ),
-                const SizedBox(height: 14.0),
-                SizedBox(
-                  width: double.infinity,
-                  child: SegmentedButton<AndroidAudioOutput>(
-                    showSelectedIcon: false,
-                    expandedInsets: EdgeInsets.zero,
-                    segments: [
-                      for (final item in AndroidAudioOutput.values)
-                        ButtonSegment<AndroidAudioOutput>(
-                          value: item,
-                          label: Text(item.label),
-                        ),
-                    ],
-                    selected: {mode},
-                    onSelectionChanged: (selection) async {
-                      final target = selection.first;
-                      if (target == mode) return;
-                      await playbackService.setAndroidOutput(target);
-                    },
-                  ),
+              ),
+              const SizedBox(height: 10.0),
+              SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<AndroidAudioOutput>(
+                  showSelectedIcon: false,
+                  expandedInsets: EdgeInsets.zero,
+                  segments: [
+                    for (final item in AndroidAudioOutput.values)
+                      ButtonSegment<AndroidAudioOutput>(
+                        value: item,
+                        label: Text(item.label),
+                      ),
+                  ],
+                  selected: {mode},
+                  onSelectionChanged: (selection) async {
+                    final target = selection.first;
+                    if (target == mode) return;
+                    await playbackService.setAndroidOutput(target);
+                  },
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         );
       },
@@ -129,7 +126,7 @@ class _ReplayGainTagControlState extends State<ReplayGainTagControl> {
           description: "自动写入响度标签",
           subtitle:
               status ?? "检测到缺少 ReplayGain 标签的本地歌曲时，使用内置 rsgain 自动写入（仅本地文件）",
-          action: Switch(
+          action: SaltSwitcher(
             value: pref.autoTagReplayGain,
             onChanged: (value) async {
               setState(() {

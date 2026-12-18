@@ -121,8 +121,8 @@ class BassPlayer {
   /// 只有真正播放过（观察到 playing）之后，stopped 才视为播放结束。
   bool _hasStartedPlaying = false;
 
-  /// 是否启用 wasapi 独占模式
-  bool wasapiExclusive = false;
+  /// 是否启用独占模式（Windows：WASAPI 独占）。
+  bool exclusiveMode = false;
 
   /// 用户音量（0~1，来自音量滑块），独立于音量平衡增益保存，
   /// 这样界面显示的是用户设置的音量而不是叠加平衡增益后的值。
@@ -157,7 +157,7 @@ class BassPlayer {
       case BASS.BASS_ACTIVE_STOPPED:
         return PlayerState.stopped;
       case BASS.BASS_ACTIVE_PLAYING:
-        if (wasapiExclusive && _bassWasapi != null) {
+        if (exclusiveMode && Platform.isWindows && _bassWasapi != null) {
           /// wasapi exclusive's channel is a decoding channel,
           /// will be BASS_ACTIVE_PLAYING as long as there is still data to decode.
           /// So here we check BASS_WASAPI_IsStarted to
@@ -511,9 +511,9 @@ class BassPlayer {
 
   /// true: 切换成功；false: 切换失败（已回退/恢复原模式）
   bool useExclusiveMode(bool exclusive) {
-    // 独占模式（WASAPI）仅 Windows 可用
+    // 独占模式仅支持 Windows（WASAPI 独占）；安卓端不提供独占输出
     if (!Platform.isWindows) return false;
-    final prevState = wasapiExclusive;
+    final prevState = exclusiveMode;
     if (prevState == exclusive) return true;
     final lastPos = position;
     try {
@@ -521,7 +521,7 @@ class BassPlayer {
         _bassWasapi!.BASS_WASAPI_Free();
         _bassInit();
       }
-      wasapiExclusive = exclusive;
+      exclusiveMode = exclusive;
       if (_fstream != null && _fPath != null) {
         setSource(_fPath!, isUrl: _fIsUrl);
         setVolumeDsp(AppPreference.instance.playbackPref.volumeDsp);
@@ -529,11 +529,11 @@ class BassPlayer {
         start();
       }
       // 独占模式启动失败时 start() 会自动回退到共享模式
-      if (wasapiExclusive != exclusive) return false;
+      if (exclusiveMode != exclusive) return false;
       return true;
     } catch (err, trace) {
       LOGGER.e("[use exclusive mode] $err", stackTrace: trace);
-      wasapiExclusive = prevState;
+      exclusiveMode = prevState;
       // 恢复切换前的模式继续播放
       try {
         if (_fstream != null && _fPath != null) {
@@ -574,7 +574,7 @@ class BassPlayer {
         BASS.BASS_ASYNCFILE |
         (useUnicode ? BASS.BASS_UNICODE : 0);
     final exclusiveFlags = flags | BASS.BASS_STREAM_DECODE;
-    final usedFlags = wasapiExclusive ? exclusiveFlags : flags;
+    final usedFlags = exclusiveMode ? exclusiveFlags : flags;
 
     final int handle;
     if (isUrl) {
@@ -585,7 +585,7 @@ class BassPlayer {
       handle = _bass.BASS_StreamCreateURL(
         pathPointer,
         0,
-        wasapiExclusive ? urlExclusiveFlags : urlFlags,
+        exclusiveMode ? urlExclusiveFlags : urlFlags,
         ffi.nullptr,
         ffi.nullptr,
       );
@@ -675,7 +675,7 @@ class BassPlayer {
     final urlFlags =
         BASS.BASS_SAMPLE_FLOAT | (useUnicode ? BASS.BASS_UNICODE : 0);
     final urlExclusiveFlags = urlFlags | BASS.BASS_STREAM_DECODE;
-    final usedFlags = wasapiExclusive ? urlExclusiveFlags : urlFlags;
+    final usedFlags = exclusiveMode ? urlExclusiveFlags : urlFlags;
 
     final bassLibPath = _resolveBassLibPath();
     final url = path;
@@ -815,7 +815,7 @@ class BassPlayer {
     final mixer = _exclusiveMixer;
     if (mixer == null) return;
     _exclusiveMixer = null;
-    if (stopWasapi && wasapiExclusive) {
+    if (stopWasapi && exclusiveMode && Platform.isWindows) {
       try {
         _bassWasapi!.BASS_WASAPI_Stop(BASS.TRUE);
       } catch (err) {
@@ -960,18 +960,21 @@ class BassPlayer {
     final lastPath = _fPath;
     final lastUrl = _fIsUrl;
     final lastPos = position;
-    try {
-      _bassWasapi!.BASS_WASAPI_Stop(BASS.TRUE);
-    } catch (_) {}
-    try {
-      _bassWasapi!.BASS_WASAPI_Free();
-    } catch (_) {}
+    if (Platform.isWindows) {
+      try {
+        _bassWasapi!.BASS_WASAPI_Stop(BASS.TRUE);
+      } catch (_) {}
+      try {
+        _bassWasapi!.BASS_WASAPI_Free();
+      } catch (_) {}
+    }
     _freeExclusiveMixer(stopWasapi: false);
-    wasapiExclusive = false;
+    exclusiveMode = false;
     try {
       _bassInit();
     } catch (err, trace) {
-      LOGGER.e("[wasapi fallback] bass init failed: $err", stackTrace: trace);
+      LOGGER.e("[exclusive fallback] bass init failed: $err",
+          stackTrace: trace);
     }
     try {
       if (lastPath != null) {
@@ -981,7 +984,7 @@ class BassPlayer {
         start();
       }
     } catch (err, trace) {
-      LOGGER.e("[wasapi fallback] restore failed: $err", stackTrace: trace);
+      LOGGER.e("[exclusive fallback] restore failed: $err", stackTrace: trace);
     }
     showTextOnSnackBar("独占模式不可用（设备不支持当前音频格式或设备被占用），已切换为共享模式播放");
   }
@@ -1014,7 +1017,7 @@ class BassPlayer {
   void start() {
     if (_fstream == null) return;
 
-    if (wasapiExclusive) {
+    if (exclusiveMode) {
       try {
         return _start_wasapiExclusive();
       } catch (err, trace) {
@@ -1065,7 +1068,7 @@ class BassPlayer {
   void pause() {
     if (_fstream == null) return;
 
-    if (wasapiExclusive) {
+    if (exclusiveMode) {
       return _pause_wasapiExclusive();
     }
 
@@ -1175,7 +1178,7 @@ class BassPlayer {
   ///
   /// Also free the bass.dll.
   void free() {
-    if (wasapiExclusive) {
+    if (Platform.isWindows && exclusiveMode) {
       _bassWasapi!.BASS_WASAPI_Stop(BASS.TRUE);
       _bassWasapi!.BASS_WASAPI_Free();
     }

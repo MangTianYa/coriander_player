@@ -161,14 +161,14 @@ class PlaybackService extends ChangeNotifier {
     LOGGER.i("[volume balance] apply ${gainDb.toStringAsFixed(2)} dB");
   }
 
-  late final _wasapiExclusive = ValueNotifier(_player.wasapiExclusive);
-  ValueNotifier<bool> get wasapiExclusive => _wasapiExclusive;
+  late final _exclusiveMode = ValueNotifier(_player.exclusiveMode);
+  ValueNotifier<bool> get exclusiveMode => _exclusiveMode;
 
-  /// 独占模式
+  /// 独占模式（仅 Windows：WASAPI 独占；安卓不提供独占输出）
   void useExclusiveMode(bool exclusive) {
     _player.useExclusiveMode(exclusive);
     // 若独占启动失败自动回退到共享模式，同步真实状态
-    _wasapiExclusive.value = _player.wasapiExclusive;
+    _exclusiveMode.value = _player.exclusiveMode;
   }
 
   late final _androidOutput = ValueNotifier(_player.androidOutput);
@@ -302,7 +302,7 @@ class PlaybackService extends ChangeNotifier {
         }
         if (resumePlay) {
           _player.start();
-          _wasapiExclusive.value = _player.wasapiExclusive;
+          _exclusiveMode.value = _player.exclusiveMode;
           _smtc.updateState(state: SMTCState.playing);
         } else {
           _smtc.updateState(state: SMTCState.paused);
@@ -310,7 +310,7 @@ class PlaybackService extends ChangeNotifier {
         _smtc.updateTimeProperties(progress: (pos * 1000).floor());
       } else {
         _player.start();
-        _wasapiExclusive.value = _player.wasapiExclusive;
+        _exclusiveMode.value = _player.exclusiveMode;
         _smtc.updateState(state: SMTCState.playing);
       }
 
@@ -644,7 +644,7 @@ class PlaybackService extends ChangeNotifier {
   void start() {
     try {
       _player.start();
-      _wasapiExclusive.value = _player.wasapiExclusive;
+      _exclusiveMode.value = _player.exclusiveMode;
       _smtc.updateState(state: SMTCState.playing);
       playService.desktopLyricService.canSendMessage.then((canSend) {
         if (!canSend) return;

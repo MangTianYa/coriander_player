@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:coriander_player/component/settings_tile.dart';
 
 import 'package:coriander_player/app_exit.dart';
 import 'package:coriander_player/app_settings.dart';
@@ -174,13 +175,18 @@ class _CheckForUpdateState extends State<CheckForUpdate> {
   bool isChecking = false;
   @override
   Widget build(BuildContext context) {
-    return Row(children: [
-      FilledButton.icon(
-        icon: const Icon(Symbols.update),
-        label: const Text("检查更新"),
-        onPressed: isChecking
-            ? null
-            : () async {
+    return SettingsTile(
+      description: "检查更新",
+      subtitle: "当前版本：${AppSettings.version}",
+      action: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          FilledButton.icon(
+            icon: const Icon(Symbols.update),
+            label: const Text("检查更新"),
+            onPressed: isChecking
+                ? null
+                : () async {
                 setState(() {
                   isChecking = true;
                 });
@@ -237,20 +243,18 @@ class _CheckForUpdateState extends State<CheckForUpdate> {
                 }
               },
       ),
-      const Padding(
-        padding: EdgeInsets.symmetric(horizontal: 8.0),
-        child: Text("当前版本：${AppSettings.version}"),
+          if (isChecking)
+            const Padding(
+              padding: EdgeInsets.only(left: 12.0),
+              child: SizedBox(
+                width: 16.0,
+                height: 16.0,
+                child: CircularProgressIndicator(strokeWidth: 2.0),
+              ),
+            ),
+        ],
       ),
-      if (isChecking)
-        const Padding(
-          padding: EdgeInsets.only(left: 16.0),
-          child: SizedBox(
-            width: 16.0,
-            height: 16.0,
-            child: CircularProgressIndicator(),
-          ),
-        ),
-    ]);
+    );
   }
 }
 

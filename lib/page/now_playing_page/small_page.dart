@@ -107,61 +107,51 @@ class _NowPlayingPage_SmallState extends State<_NowPlayingPage_Small> {
   }
 
   Widget _buildAndroidView({bool coverOnly = false}) {
-    return GestureDetector(
+    final viewsStack = GestureDetector(
       behavior: HitTestBehavior.opaque,
       onHorizontalDragEnd: _onHorizontalDragEnd,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Positioned.fill(
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 180),
-              transitionBuilder: (child, animation) {
-                // 退场页面向相反方向滑出，与进入方向一致
-                final outgoing = animation.status == AnimationStatus.reverse;
-                final dir = outgoing ? -_androidSlideDir : _androidSlideDir;
-                final slide = Tween(
-                  begin: Offset(0.05 * dir, 0.0),
-                  end: Offset.zero,
-                ).animate(animation);
-                return FadeTransition(
-                  opacity: animation,
-                  child: SlideTransition(position: slide, child: child),
-                );
-              },
-              child: switch (_androidView) {
-                NowPlayingViewMode.onlyMain => _NowPlayingInfo(
-                    key: const ValueKey("cover"),
-                    onLyricsTap: () => changeView(NowPlayingViewMode.withLyric),
-                    coverOnly: coverOnly,
-                  ),
-                NowPlayingViewMode.withLyric =>
-                  const VerticalLyricView(key: ValueKey("lyric")),
-                NowPlayingViewMode.withPlaylist =>
-                  const CurrentPlaylistView(key: ValueKey("playlist")),
-              },
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 180),
+        transitionBuilder: (child, animation) {
+          // 退场页面向相反方向滑出，与进入方向一致
+          final outgoing = animation.status == AnimationStatus.reverse;
+          final dir = outgoing ? -_androidSlideDir : _androidSlideDir;
+          final slide = Tween(
+            begin: Offset(0.05 * dir, 0.0),
+            end: Offset.zero,
+          ).animate(animation);
+          return FadeTransition(
+            opacity: animation,
+            child: SlideTransition(position: slide, child: child),
+          );
+        },
+        child: switch (_androidView) {
+          NowPlayingViewMode.onlyMain => _SaltNowPlayingMain(
+              key: const ValueKey("cover"),
+              coverOnly: coverOnly,
             ),
-          ),
-          // 歌词 / 播放列表页右上角返回封面页
-          if (_androidView != NowPlayingViewMode.onlyMain)
-            Positioned(
-              top: 14.0,
-              right: 22.0,
-              child: Material(
-                color: Colors.black.withValues(alpha: 0.32),
-                shape: const CircleBorder(),
-                clipBehavior: Clip.antiAlias,
-                child: IconButton(
-                  tooltip: "封面",
-                  iconSize: 20.0,
-                  onPressed: () => changeView(NowPlayingViewMode.onlyMain),
-                  icon: const Icon(Symbols.album),
-                  color: Colors.white,
-                ),
-              ),
-            ),
-        ],
+          NowPlayingViewMode.withLyric =>
+            const VerticalLyricView(key: ValueKey("lyric")),
+          NowPlayingViewMode.withPlaylist =>
+            const CurrentPlaylistView(key: ValueKey("playlist")),
+        },
       ),
+    );
+    if (coverOnly) return viewsStack;
+    // 竖屏：顶部固定标题栏（歌名 / 艺术家 + 右上角歌词切换），
+    // 下方视图区在封面、歌词与播放列表之间左右滑动切换。
+    return Column(
+      children: [
+        _NowPlayingTitleBar(
+          onLyricsTap: () => changeView(
+            _androidView == NowPlayingViewMode.withLyric
+                ? NowPlayingViewMode.onlyMain
+                : NowPlayingViewMode.withLyric,
+          ),
+        ),
+        const SizedBox(height: 2.0),
+        Expanded(child: viewsStack),
+      ],
     );
   }
 
@@ -230,7 +220,7 @@ class _NowPlayingPage_SmallState extends State<_NowPlayingPage_Small> {
     }
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 16),
+      padding: EdgeInsets.only(top: isAndroid ? 4.0 : 16.0, bottom: 12.0),
       child: Column(
         children: [
           Expanded(
@@ -263,22 +253,24 @@ class _NowPlayingPage_SmallState extends State<_NowPlayingPage_Small> {
                     ],
                   ),
           ),
-          const SizedBox(height: 8.0),
+          // 安卓端加大歌词 / 封面区域与进度条之间的间距
+          SizedBox(height: isAndroid ? 16.0 : 8.0),
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 16),
             child: _NowPlayingSlider(),
           ),
-          const SizedBox(height: 8.0),
+          SizedBox(height: isAndroid ? 0.0 : 8.0),
           const _NowPlayingMainControls(),
-          const SizedBox(height: 8.0),
+          SizedBox(height: isAndroid ? 4.0 : 8.0),
           if (isAndroid)
+            // Salt Player 风格底部功能行：播放模式 / 定时 / 音量平衡(含 RG 标签) / 播放列表 / 更多
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                const _NowPlayingShuffleSwitch(),
                 const _NowPlayingPlayModeSwitch(),
-                const _NowPlayingVolDspSlider(),
-                const _VolumeBalanceSwitch(),
+                const _SleepTimerButton(),
+                const _SaltBalanceButton(),
                 _NowPlayingPlaylistSwitch(
                   active: _androidView == NowPlayingViewMode.withPlaylist,
                   onTap: () => changeView(
@@ -322,7 +314,10 @@ class _NowPlayingPlaylistSwitch extends StatelessWidget {
     return IconButton(
       tooltip: active ? "收起播放列表" : "播放列表",
       onPressed: onTap,
-      icon: Icon(Symbols.queue_music, fill: active ? 1 : 0),
+      icon: Icon(
+        Platform.isAndroid ? Symbols.format_list_bulleted : Symbols.queue_music,
+        fill: active ? 1 : 0,
+      ),
       color: active ? scheme.primary : scheme.onSecondaryContainer,
     );
   }

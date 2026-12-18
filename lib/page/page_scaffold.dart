@@ -1,6 +1,8 @@
+import 'dart:io';
+
 import 'package:coriander_player/background_provider.dart';
-import 'package:coriander_player/component/pixel_ui.dart';
 import 'package:coriander_player/component/responsive_builder.dart';
+import 'package:coriander_player/salt_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
@@ -110,6 +112,12 @@ class PageScaffold extends StatelessWidget {
         }
       }
 
+      if (Platform.isAndroid) {
+        // 安卓端：页面标题左侧显示圆形菜单按钮，用于打开 Salt Player 风格抽屉
+        rowChildren.insert(0, const _DrawerMenuButton());
+        rowChildren.insert(1, const SizedBox(width: 8.0));
+      }
+
       return ListenableBuilder(
         listenable: BackgroundProvider.instance,
         builder: (context, _) => ColoredBox(
@@ -117,13 +125,13 @@ class PageScaffold extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(
               horizontal: 16.0,
-              vertical: 8.0,
+              vertical: 4.0,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Padding(
-                  padding: const EdgeInsets.all(16.0),
+                  padding: const EdgeInsets.fromLTRB(8.0, 12.0, 8.0, 8.0),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: rowChildren,
@@ -143,9 +151,9 @@ class PageScaffold extends StatelessWidget {
       child: Text(
         title,
         style: TextStyle(
-          fontSize: 32.0,
+          fontSize: SaltTokens.titleSize,
           color: scheme.onSurface,
-          fontWeight: isPixelUi ? FontWeight.w500 : null,
+          fontWeight: FontWeight.w600,
         ),
         overflow: TextOverflow.ellipsis,
       ),
@@ -160,21 +168,51 @@ class PageScaffold extends StatelessWidget {
           Text(
             title,
             style: TextStyle(
-              fontSize: 28.0,
+              fontSize: SaltTokens.titleSize,
               color: scheme.onSurface,
-              fontWeight: isPixelUi ? FontWeight.w500 : null,
+              fontWeight: FontWeight.w600,
             ),
             overflow: TextOverflow.ellipsis,
           ),
+          const SizedBox(height: 2.0),
           Text(
             subtitle!,
             style: TextStyle(
-              fontSize: 14.0,
-              color: isPixelUi ? scheme.onSurfaceVariant : scheme.onSurface,
+              fontSize: SaltTokens.subTextSize,
+              color: scheme.onSurfaceVariant,
             ),
             overflow: TextOverflow.ellipsis,
           )
         ],
+      ),
+    );
+  }
+}
+
+class _DrawerMenuButton extends StatelessWidget {
+  const _DrawerMenuButton();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.surfaceContainerHigh,
+      shape: const CircleBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () {
+          final scaffold = Scaffold.maybeOf(context);
+          if (scaffold != null && scaffold.hasDrawer) scaffold.openDrawer();
+        },
+        child: SizedBox(
+          width: 42.0,
+          height: 42.0,
+          child: Icon(
+            Symbols.menu,
+            size: 22.0,
+            color: scheme.onSurface,
+          ),
+        ),
       ),
     );
   }

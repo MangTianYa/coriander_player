@@ -39,7 +39,8 @@ const List<int> kCommonExclusiveRates = [
 ///
 /// 例如 44.1kHz 立体声源会得到：44100/2、48000/2、96000/2、88200/2、192000/2、
 /// 176400/2、32000/2。
-List<ExclusiveFormat> buildExclusiveCandidates(int sourceFreq, int sourceChans) {
+List<ExclusiveFormat> buildExclusiveCandidates(
+    int sourceFreq, int sourceChans) {
   final result = <ExclusiveFormat>[];
   void add(int freq, int chans) {
     if (freq <= 0 || chans <= 0) return;

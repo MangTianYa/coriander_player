@@ -7,47 +7,6 @@ import 'package:flutter/material.dart';
 /// 实际值会再乘以界面不透明度设置。
 const double kBgContentSurfaceAlpha = 0.62;
 
-/// PC 端启用自定义背景时，界面不透明度低于该阈值就为文字加光晕：
-/// 此时半透明面板几乎透明，文字直接叠在背景图片上，需要额外对比度保证可读。
-const double kBgTextHaloSurfaceThreshold = 0.65;
-
-/// 与主题明度相反的文字光晕：浅色模式用白色光晕、深色模式用深色光晕，
-/// 让文字在任意亮度的背景图上都能看清（不改变背景与面板透明度）。
-List<Shadow> textHaloFor(Brightness brightness) {
-  if (brightness == Brightness.dark) {
-    return [
-      Shadow(color: Colors.black.withValues(alpha: 0.90), blurRadius: 3.0),
-      Shadow(color: Colors.black.withValues(alpha: 0.70), blurRadius: 8.0),
-    ];
-  }
-  return [
-    Shadow(color: Colors.white.withValues(alpha: 0.96), blurRadius: 3.0),
-    Shadow(color: Colors.white.withValues(alpha: 0.82), blurRadius: 8.0),
-  ];
-}
-
-/// 为文本主题中的每个样式追加光晕阴影。
-TextTheme _withTextShadows(TextTheme theme, List<Shadow> shadows) {
-  TextStyle? add(TextStyle? style) => style?.copyWith(shadows: shadows);
-  return theme.copyWith(
-    displayLarge: add(theme.displayLarge),
-    displayMedium: add(theme.displayMedium),
-    displaySmall: add(theme.displaySmall),
-    headlineLarge: add(theme.headlineLarge),
-    headlineMedium: add(theme.headlineMedium),
-    headlineSmall: add(theme.headlineSmall),
-    titleLarge: add(theme.titleLarge),
-    titleMedium: add(theme.titleMedium),
-    titleSmall: add(theme.titleSmall),
-    bodyLarge: add(theme.bodyLarge),
-    bodyMedium: add(theme.bodyMedium),
-    bodySmall: add(theme.bodySmall),
-    labelLarge: add(theme.labelLarge),
-    labelMedium: add(theme.labelMedium),
-    labelSmall: add(theme.labelSmall),
-  );
-}
-
 /// 给 [FileImage] 附加版本号，使同一路径被新图片覆盖后得到新的图片缓存键。
 /// 安卓端导入背景图片始终写入 custom_background.<ext>（路径不变），
 /// 若不区分版本，Flutter 图片缓存会按路径复用旧图，导致更换背景后画面不刷新。
@@ -128,6 +87,18 @@ class BackgroundProvider extends ChangeNotifier {
   /// 页面级表面遮罩的不透明度：随界面不透明度变化，越透明遮罩越淡。
   double get scrimOpacity =>
       (kBgContentSurfaceAlpha * _surfaceOpacity).clamp(0.0, 1.0);
+
+  /// 桌面端页面级遮罩不透明度（安卓端仍使用 [scrimOpacity]，不受影响）。
+  ///
+  /// 桌面端界面不透明度较低时不再使用文字描边 / 光晕，而是在背景图上叠加
+  /// 一层柔和的底色面纱：浅色模式加白色柔光、深色模式加深色柔光，
+  /// 既保留背景图的透出感，又让普通文字（无阴影）在任意背景上清晰可读。
+  double desktopScrimAlpha(Brightness brightness) {
+    final t = _surfaceOpacity.clamp(0.0, 1.0);
+    final base = scrimOpacity;
+    final veil = (brightness == Brightness.dark ? 0.58 : 0.62) * (1.0 - t);
+    return (base + veil).clamp(0.0, brightness == Brightness.dark ? 0.78 : 0.80);
+  }
 
   void _loadImage() {
     final p = _path;
@@ -247,8 +218,10 @@ class BackgroundProvider extends ChangeNotifier {
       surfaceContainerHigh: base.surfaceContainerHigh.withValues(alpha: a),
       surfaceContainerHighest:
           base.surfaceContainerHighest.withValues(alpha: a),
+      primaryContainer:
+          base.primaryContainer.withValues(alpha: (a + 0.10).clamp(0.0, 1.0)),
       secondaryContainer:
-          base.secondaryContainer.withValues(alpha: (a + 0.08).clamp(0.0, 1.0)),
+          base.secondaryContainer.withValues(alpha: (a + 0.10).clamp(0.0, 1.0)),
     );
   }
 
@@ -256,21 +229,17 @@ class BackgroundProvider extends ChangeNotifier {
   ThemeData buildTheme(ThemeData base) {
     final baseScheme = base.colorScheme;
     final desktop = !Platform.isAndroid;
-    // 桌面端在低界面不透明度下为文字加光晕（浅色白晕 / 深色黑晕），
-    // 保证浅色 / 深色模式下文字叠在任意背景图片上都清晰可读。
-    final halo = desktop && _surfaceOpacity < kBgTextHaloSurfaceThreshold
-        ? textHaloFor(baseScheme.brightness)
-        : null;
     final translucent = translucentScheme(baseScheme);
-    // 光晕会让 12~13px 的次要文字发灰，低不透明度下把次要文字与描边色加深以保持对比。
-    final s = halo == null
-        ? translucent
-        : translucent.copyWith(
-            onSurfaceVariant:
-                Color.lerp(translucent.onSurfaceVariant, translucent.onSurface, 0.55),
-            outline: translucent.onSurface.withValues(alpha: 0.62),
-            outlineVariant: translucent.onSurface.withValues(alpha: 0.36),
-          );
+    // 桌面端低界面不透明度下的可读性改由背景柔光面纱（desktopScrimAlpha）保证，
+    // 文字保持干净的纯色、不加描边或光晕；仅把描边 / 分隔线适当加深，
+    // 避免滑块轨道、开关边框等被背景图吞没。
+    final lowOpacity = desktop && _surfaceOpacity < 0.65;
+    final s = lowOpacity
+        ? translucent.copyWith(
+            outline: translucent.onSurface.withValues(alpha: 0.55),
+            outlineVariant: translucent.onSurface.withValues(alpha: 0.30),
+          )
+        : translucent;
 
     // 桌面端半透明面板上的控件需要更高对比度：滑块未激活轨道、开关轨道与描边、
     // 分段按钮选中背景与描边在低不透明度下容易被背景图片吞没。
@@ -328,9 +297,7 @@ class BackgroundProvider extends ChangeNotifier {
                       : s.onSurface.withValues(alpha: 0.45),
                 );
               }),
-              textStyle: WidgetStatePropertyAll(
-                base.textTheme.labelLarge?.copyWith(shadows: halo),
-              ),
+              textStyle: WidgetStatePropertyAll(base.textTheme.labelLarge),
             ),
           )
         : null;
@@ -351,11 +318,6 @@ class BackgroundProvider extends ChangeNotifier {
 
     return base.copyWith(
       colorScheme: s,
-      textTheme:
-          halo == null ? base.textTheme : _withTextShadows(base.textTheme, halo),
-      primaryTextTheme: halo == null
-          ? base.primaryTextTheme
-          : _withTextShadows(base.primaryTextTheme, halo),
       scaffoldBackgroundColor: Colors.transparent,
       canvasColor: s.surface,
       cardTheme: base.cardTheme.copyWith(color: s.surfaceContainerLow),
@@ -374,33 +336,8 @@ class BackgroundProvider extends ChangeNotifier {
       ),
       navigationBarTheme:
           base.navigationBarTheme.copyWith(backgroundColor: s.surfaceContainer),
-      navigationDrawerTheme: (desktop && halo != null)
-          ? base.navigationDrawerTheme.copyWith(
-              backgroundColor: s.surfaceContainerLow,
-              labelTextStyle: WidgetStateProperty.resolveWith((states) {
-                final selected = states.contains(WidgetState.selected);
-                return TextStyle(
-                  fontSize: 14.0,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                  color: selected
-                      ? s.onSecondaryContainer
-                      : s.onSurfaceVariant,
-                  shadows: halo,
-                );
-              }),
-              iconTheme: WidgetStateProperty.resolveWith((states) {
-                final selected = states.contains(WidgetState.selected);
-                return IconThemeData(
-                  size: 24.0,
-                  color: selected
-                      ? s.onSecondaryContainer
-                      : s.onSurfaceVariant,
-                  shadows: halo,
-                );
-              }),
-            )
-          : base.navigationDrawerTheme
-              .copyWith(backgroundColor: s.surfaceContainerLow),
+      navigationDrawerTheme: base.navigationDrawerTheme
+          .copyWith(backgroundColor: s.surfaceContainerLow),
       drawerTheme:
           base.drawerTheme.copyWith(backgroundColor: s.surfaceContainerLow),
       popupMenuTheme: base.popupMenuTheme.copyWith(

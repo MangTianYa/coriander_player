@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/background_provider.dart';
 import 'package:coriander_player/page/uni_page.dart';
+import 'package:coriander_player/salt_ui.dart';
 import 'package:coriander_player/page/uni_page_components.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -188,7 +189,7 @@ class _UniDetailPageState<P, S, T> extends State<UniDetailPage<P, S, T>> {
                       // secondary content
                       switch (currContentView) {
                         ContentView.list => SliverFixedExtentList.builder(
-                            itemExtent: 64,
+                            itemExtent: SaltTokens.twoLineItemHeight,
                             itemCount: widget.secondaryContent.length,
                             itemBuilder: (context, i) =>
                                 widget.secondaryContentBuilder(
@@ -219,8 +220,8 @@ class _UniDetailPageState<P, S, T> extends State<UniDetailPage<P, S, T>> {
                             widget.tertiaryContentTitle,
                             style: TextStyle(
                               color: scheme.onSurface,
-                              fontSize: 18.0,
-                              fontWeight: FontWeight.bold,
+                              fontSize: 16.0,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ),

@@ -215,7 +215,10 @@ class _SyncLineContent extends StatelessWidget {
         LyricTextAlign.center => TextAlign.center,
         LyricTextAlign.right => TextAlign.right,
       },
-      style: TextStyle(color: scheme.onSecondaryContainer, fontSize: fontSize),
+      style: TextStyle(
+        color: scheme.onSecondaryContainer.withValues(alpha: 0.55),
+        fontSize: fontSize,
+      ),
     );
   }
 }
@@ -303,7 +306,10 @@ class _LrcLineContent extends StatelessWidget {
         LyricTextAlign.center => TextAlign.center,
         LyricTextAlign.right => TextAlign.right,
       },
-      style: TextStyle(color: scheme.onSecondaryContainer, fontSize: fontSize),
+      style: TextStyle(
+        color: scheme.onSecondaryContainer.withValues(alpha: 0.55),
+        fontSize: fontSize,
+      ),
     );
   }
 }

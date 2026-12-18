@@ -10,7 +10,10 @@ void main() {
       lastPlayedPath: r'C:\music\sample.flac',
       lastPlayedPosition: 123.4,
       lastPlayedPlaylistPaths: [r'C:\music\a.flac', r'C:\music\sample.flac'],
-      lastPlayedPlaylistBackupPaths: [r'C:\music\sample.flac', r'C:\music\a.flac'],
+      lastPlayedPlaylistBackupPaths: [
+        r'C:\music\sample.flac',
+        r'C:\music\a.flac'
+      ],
       lastPlayedShuffle: true,
     );
     final restored = PlaybackPreference.fromMap(pref.toMap());

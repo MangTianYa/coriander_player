@@ -8,6 +8,7 @@ import 'package:coriander_player/component/animated_playing_indicator.dart';
 import 'package:coriander_player/component/pixel_ui.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/play_service/playback_service.dart';
+import 'package:coriander_player/salt_ui.dart';
 import 'package:coriander_player/src/bass/bass_player.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -222,7 +223,7 @@ class AudioTile extends StatelessWidget {
 
     if (isPixelUi) {
       return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2.0),
+        padding: const EdgeInsets.symmetric(vertical: 3.0),
         child: _buildTile(
           context,
           audio,
@@ -369,24 +370,27 @@ class AudioTile extends StatelessWidget {
             : isPlaying
                 ? (pixel
                     ? scheme.primaryContainer
-                    : scheme.primary.withValues(alpha: 0.14))
+                    : scheme.primary.withValues(alpha: 0.10))
                 : (pixel ? scheme.surfaceContainerLow : Colors.transparent);
-        final radius = pixel ? 20.0 : 8.0;
+        final radius = pixel ? SaltTokens.radiusMedium : SaltTokens.radiusSmall;
+        final coverRadius =
+            pixel ? SaltTokens.radiusSmall + 2 : SaltTokens.radiusSmall;
+        final coverSize = pixel ? 48.0 : 40.0;
         final placeholder = Icon(
           Symbols.broken_image,
-          size: 48.0,
-          color: scheme.onSurface,
+          size: coverSize,
+          color: scheme.onSurfaceVariant,
         );
         final deferredPlaceholder = Container(
-          width: 48.0,
-          height: 48.0,
+          width: coverSize,
+          height: coverSize,
           decoration: BoxDecoration(
-            color: scheme.surfaceContainerHighest,
-            borderRadius: BorderRadius.circular(pixel ? 12.0 : 8.0),
+            color: scheme.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(coverRadius),
           ),
           child: Icon(
             Symbols.music_note,
-            size: 22.0,
+            size: 20.0,
             color: scheme.onSurfaceVariant,
           ),
         );
@@ -395,7 +399,7 @@ class AudioTile extends StatelessWidget {
         // 背景色与水波纹都在条目本地绘制，滚动时不会触发外层 Material 的
         // 墨迹层整表重绘，也能被 ListView 的逐项 RepaintBoundary 正确隔离。
         return SizedBox(
-          height: pixel ? 60.0 : 64.0,
+          height: pixel ? 60.0 : SaltTokens.twoLineItemHeight,
           child: Material(
             color: backgroundColor,
             borderRadius: BorderRadius.circular(radius),
@@ -453,11 +457,11 @@ class AudioTile extends StatelessWidget {
                       }
 
                       return ClipRRect(
-                        borderRadius: BorderRadius.circular(pixel ? 12.0 : 8.0),
+                        borderRadius: BorderRadius.circular(coverRadius),
                         child: Image(
                           image: snapshot.data!,
-                          width: 48.0,
-                          height: 48.0,
+                          width: coverSize,
+                          height: coverSize,
                           errorBuilder: (_, __, ___) => placeholder,
                         ),
                       );
@@ -475,21 +479,21 @@ class AudioTile extends StatelessWidget {
                           audio.title,
                           style: TextStyle(
                             color: textColor,
-                            fontSize: pixel ? 15.0 : 16.0,
-                            fontWeight: pixel ? FontWeight.w500 : null,
+                            fontSize: pixel ? 15.0 : 14.0,
+                            fontWeight: FontWeight.w500,
                           ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
-                        const SizedBox(width: 4.0),
+                        const SizedBox(height: 2.0),
                         Text(
                           "${audio.artist} - ${audio.album}",
-                          style: pixel
-                              ? TextStyle(
-                                  color: textColor.withValues(alpha: 0.72),
-                                  fontSize: 12.5,
-                                )
-                              : TextStyle(color: textColor),
+                          style: TextStyle(
+                            color: focus || isPlaying
+                                ? textColor.withValues(alpha: 0.72)
+                                : scheme.onSurfaceVariant,
+                            fontSize: 12.0,
+                          ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -511,7 +515,12 @@ class AudioTile extends StatelessWidget {
                   const SizedBox(width: 8.0),
                   Text(
                     Duration(seconds: audio.duration).toStringHMMSS(),
-                    style: TextStyle(color: textColor),
+                    style: TextStyle(
+                      color: focus || isPlaying
+                          ? textColor
+                          : scheme.onSurfaceVariant,
+                      fontSize: pixel ? 14.0 : 12.0,
+                    ),
                   ),
                   if (action != null)
                     Padding(

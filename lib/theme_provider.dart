@@ -3,65 +3,56 @@ import 'dart:io';
 import 'package:coriander_player/app_settings.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/play_service/play_service.dart';
+import 'package:coriander_player/salt_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// 安卓端文字配色：浅色模式使用黑色字体，深色模式使用白色字体。
-///
-/// 只调整文字类角色（onSurface / onSurfaceVariant / on*Container），
-/// 容器色与主色保持 Material You 动态取色，保证对比度与主题一致性。
-ColorScheme androidReadableTextScheme(ColorScheme base) {
-  final isDark = base.brightness == Brightness.dark;
-  final text = isDark ? Colors.white : Colors.black;
-  return base.copyWith(
-    onSurface: text,
-    onBackground: text,
-    onSurfaceVariant: text.withValues(alpha: isDark ? 0.76 : 0.70),
-    onSecondaryContainer: text,
-    onPrimaryContainer: text,
-  );
-}
-
 class ThemeProvider extends ChangeNotifier {
-  ColorScheme lightScheme = ColorScheme.fromSeed(
-    seedColor: Color(AppSettings.instance.defaultTheme),
-    brightness: Brightness.light,
-  );
+  /// SaltUI 浅色配色（默认使用 SaltUI 高亮蓝 #0470E6）。
+  ColorScheme lightScheme = saltColorScheme(Brightness.light);
 
-  ColorScheme darkScheme = ColorScheme.fromSeed(
-    seedColor: Color(AppSettings.instance.defaultTheme),
-    brightness: Brightness.dark,
-  );
-
-  /// Android 12+ 系统动态取色（Monet）主色，null 表示系统不支持。
-  int? systemAccentColor;
+  /// SaltUI 深色配色（默认使用 SaltUI 高亮蓝 #0088FF）。
+  ColorScheme darkScheme = saltColorScheme(Brightness.dark);
 
   String? fontFamily = AppSettings.instance.fontFamily;
 
-  /// 安卓端使用系统动态取色（Material You）初始化主题。
+  ThemeProvider._() {
+    refreshSchemes(notify: false);
+  }
+
+  /// 当前自定义强调色；未开启自定义时返回 null（使用 SaltUI 默认高亮蓝）。
+  Color? get _customHighlight {
+    final settings = AppSettings.instance;
+    return settings.useCustomHighlight ? Color(settings.defaultTheme) : null;
+  }
+
+  /// 系统莫奈取色（Android 12+ 从壁纸 Monet 调色板读取的主色）。
+  Color? monetHighlight;
+
+  /// 按当前设置重建 SaltUI 浅色 / 深色配色。
+  /// 高亮色优先级：主题选择器自定义色 > 系统莫奈取色 > SaltUI 默认高亮蓝。
+  void refreshSchemes({bool notify = true}) {
+    final settings = AppSettings.instance;
+    final highlight = _customHighlight ??
+        (Platform.isAndroid && settings.useSystemTheme ? monetHighlight : null);
+    lightScheme = saltColorScheme(Brightness.light, highlight: highlight);
+    darkScheme = saltColorScheme(Brightness.dark, highlight: highlight);
+    if (notify) notifyListeners();
+  }
+
+  /// 初始化安卓系统莫奈取色：读取系统主题色作为全局高亮色，
+  /// 所有主色控件（按钮 / 开关 / 滑块 / 选中态 / 播放页强调色）统一跟随壁纸取色。
   Future<void> initAndroidDynamicColor() async {
-    if (!Platform.isAndroid) return;
-    try {
-      final accent = await const MethodChannel("coriander_player/platform")
-          .invokeMethod<int>("getSystemAccentColor");
-      if (accent != null) {
-        systemAccentColor = accent;
-      }
-    } catch (_) {}
-    final seed = Color(
-      AppSettings.instance.useSystemTheme
-          ? (systemAccentColor ?? AppSettings.instance.defaultTheme)
-          : AppSettings.instance.defaultTheme,
-    );
-    lightScheme = ColorScheme.fromSeed(
-      seedColor: seed,
-      brightness: Brightness.light,
-    );
-    darkScheme = ColorScheme.fromSeed(
-      seedColor: seed,
-      brightness: Brightness.dark,
-    );
-    notifyListeners();
+    if (Platform.isAndroid) {
+      try {
+        final accent = await const MethodChannel("coriander_player/platform")
+            .invokeMethod<int>("getSystemAccentColor");
+        if (accent != null) {
+          monetHighlight = Color(accent);
+        }
+      } catch (_) {}
+    }
+    refreshSchemes();
   }
 
   Brightness get _platformBrightness =>
@@ -115,7 +106,6 @@ class ThemeProvider extends ChangeNotifier {
 
   static ThemeProvider? _instance;
 
-  ThemeProvider._();
 
   static ThemeProvider get instance {
     _instance ??= ThemeProvider._();
@@ -123,16 +113,10 @@ class ThemeProvider extends ChangeNotifier {
   }
 
   void applyTheme({required Color seedColor}) {
-    lightScheme = ColorScheme.fromSeed(
-      seedColor: seedColor,
-      brightness: Brightness.light,
-    );
-
-    darkScheme = ColorScheme.fromSeed(
-      seedColor: seedColor,
-      brightness: Brightness.dark,
-    );
-    notifyListeners();
+    final settings = AppSettings.instance;
+    settings.useCustomHighlight = true;
+    settings.defaultTheme = seedColor.value;
+    refreshSchemes();
 
     PlayService.instance.desktopLyricService.canSendMessage.then((canSend) {
       if (!canSend) return;
@@ -154,12 +138,15 @@ class ThemeProvider extends ChangeNotifier {
       brightness: brightness,
     ).then(
       (value) {
+        // SaltUI：用封面取色的主色作为高亮色重建配色
+        final highlight = value.primary;
         switch (brightness) {
           case Brightness.light:
-            lightScheme = value;
+            lightScheme =
+                saltColorScheme(Brightness.light, highlight: highlight);
             break;
           case Brightness.dark:
-            darkScheme = value;
+            darkScheme = saltColorScheme(Brightness.dark, highlight: highlight);
             break;
         }
 

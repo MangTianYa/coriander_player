@@ -167,11 +167,6 @@ Future<void> main() async {
 
   await RustLib.init();
 
-  if (Platform.isAndroid) {
-    // Material You：使用系统动态取色（Monet）初始化主题
-    await ThemeProvider.instance.initAndroidDynamicColor();
-  }
-
   initRustLogger().listen((msg) {
     LOGGER.i("[rs]: $msg");
   });
@@ -195,6 +190,11 @@ Future<void> main() async {
   }
   if (File(path.join(supportPath, "app_preference.json")).existsSync()) {
     await AppPreference.read();
+  }
+
+  if (Platform.isAndroid) {
+    // Material You：读取设置后再初始化系统莫奈取色，确保「跟随系统莫奈」开关生效
+    await ThemeProvider.instance.initAndroidDynamicColor();
   }
 
   // 读取 Jellyfin 服务器配置（若已登录）

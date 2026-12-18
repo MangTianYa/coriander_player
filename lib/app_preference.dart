@@ -89,7 +89,7 @@ class PlaybackPreference {
   /// 上一次关闭应用时是否正在播放（用于重启后恢复播放/暂停状态）。
   bool lastPlayedPlaying;
 
-  /// 安卓音频输出后端（AAudio / OpenSL ES / AudioTrack）。
+  /// 安卓音频输出后端（AAudio / OpenSL ES / AudioTrack，均为共享模式）。
   AndroidAudioOutput androidOutput;
 
   PlaybackPreference(

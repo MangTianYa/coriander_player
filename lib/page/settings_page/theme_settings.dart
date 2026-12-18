@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:coriander_player/app_settings.dart';
 import 'package:coriander_player/component/settings_tile.dart';
 import 'package:coriander_player/page/settings_page/theme_picker_dialog.dart';
+import 'package:coriander_player/salt_ui.dart';
 import 'package:coriander_player/theme_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -46,9 +47,44 @@ class ThemeModeControl extends StatefulWidget {
 class _ThemeModeControlState extends State<ThemeModeControl> {
   final settings = AppSettings.instance;
 
+  Widget _buildSegmented(ThemeMode selected, {bool fullWidth = false}) {
+    return SegmentedButton<ThemeMode>(
+      showSelectedIcon: false,
+      expandedInsets: fullWidth ? EdgeInsets.zero : null,
+      segments: const [
+        ButtonSegment<ThemeMode>(
+          value: ThemeMode.system,
+          icon: Icon(Symbols.brightness_auto),
+          label: Text("自动"),
+        ),
+        ButtonSegment<ThemeMode>(
+          value: ThemeMode.light,
+          icon: Icon(Symbols.light_mode),
+          label: Text("浅色"),
+        ),
+        ButtonSegment<ThemeMode>(
+          value: ThemeMode.dark,
+          icon: Icon(Symbols.dark_mode),
+          label: Text("深色"),
+        ),
+      ],
+      selected: {selected},
+      onSelectionChanged: (newSelection) async {
+        final mode = newSelection.first;
+        if (mode == selected) return;
+
+        setState(() {});
+        // 立即切换并持久化：自动=跟随系统，浅色/深色=固定外观
+        ThemeProvider.instance.setThemeMode(mode);
+        await settings.saveSettings();
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final selected =
         settings.useSystemThemeMode ? ThemeMode.system : settings.themeMode;
     final isDark = theme.brightness == Brightness.dark;
@@ -57,39 +93,47 @@ class _ThemeModeControlState extends State<ThemeModeControl> {
       ThemeMode.light => "浅色",
       ThemeMode.dark => "深色",
     };
-    return SettingsTile(
-      description: "外观模式",
-      subtitle: "当前：$currentLabel",
-      action: SegmentedButton<ThemeMode>(
-        showSelectedIcon: false,
-        segments: const [
-          ButtonSegment<ThemeMode>(
-            value: ThemeMode.system,
-            icon: Icon(Symbols.brightness_auto),
-            label: Text("自动"),
-          ),
-          ButtonSegment<ThemeMode>(
-            value: ThemeMode.light,
-            icon: Icon(Symbols.light_mode),
-            label: Text("浅色"),
-          ),
-          ButtonSegment<ThemeMode>(
-            value: ThemeMode.dark,
-            icon: Icon(Symbols.dark_mode),
-            label: Text("深色"),
-          ),
-        ],
-        selected: {selected},
-        onSelectionChanged: (newSelection) async {
-          final mode = newSelection.first;
-          if (mode == selected) return;
 
-          setState(() {});
-          // 立即切换并持久化：自动=跟随系统，浅色/深色=固定外观
-          ThemeProvider.instance.setThemeMode(mode);
-          await settings.saveSettings();
-        },
-      ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 520.0) {
+          // 窄屏（手机）：标题与说明在上，分段按钮独占一行，避免标题被挤压换行
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10.0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  "外观模式",
+                  style: TextStyle(
+                    color: scheme.onSurface,
+                    fontSize: SaltTokens.bodySize,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                const SizedBox(height: 2.0),
+                Text(
+                  "当前：$currentLabel",
+                  style: TextStyle(
+                    color: scheme.onSurfaceVariant,
+                    fontSize: SaltTokens.subTextSize,
+                  ),
+                ),
+                const SizedBox(height: 10.0),
+                SizedBox(
+                  width: double.infinity,
+                  child: _buildSegmented(selected, fullWidth: true),
+                ),
+              ],
+            ),
+          );
+        }
+        return SettingsTile(
+          description: "外观模式",
+          subtitle: "当前：$currentLabel",
+          action: _buildSegmented(selected),
+        );
+      },
     );
   }
 }
@@ -108,7 +152,7 @@ class _DynamicThemeSwitchState extends State<DynamicThemeSwitch> {
   Widget build(BuildContext context) {
     return SettingsTile(
       description: "动态主题",
-      action: Switch(
+      action: SaltSwitcher(
         value: settings.dynamicTheme,
         onChanged: (_) async {
           setState(() {
@@ -134,14 +178,18 @@ class _UseSystemThemeSwitchState extends State<UseSystemThemeSwitch> {
   @override
   Widget build(BuildContext context) {
     return SettingsTile(
-      description: "启动时使用系统主题",
-      action: Switch(
+      description: Platform.isAndroid ? "跟随系统莫奈取色" : "启动时使用系统主题",
+      subtitle: Platform.isAndroid ? "使用系统壁纸取色作为全局强调色（Android 12+）" : null,
+      action: SaltSwitcher(
         value: settings.useSystemTheme,
         onChanged: (_) async {
           setState(() {
             settings.useSystemTheme = !settings.useSystemTheme;
           });
           await settings.saveSettings();
+          if (Platform.isAndroid) {
+            await ThemeProvider.instance.initAndroidDynamicColor();
+          }
         },
       ),
     );
@@ -211,7 +259,7 @@ class _FontSelector extends StatelessWidget {
     return Dialog(
       insetPadding: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12.0),
+        borderRadius: BorderRadius.circular(SaltTokens.radiusLarge),
       ),
       child: SizedBox(
         width: 350.0,

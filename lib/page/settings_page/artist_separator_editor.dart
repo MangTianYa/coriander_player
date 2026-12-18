@@ -1,5 +1,6 @@
 import 'package:coriander_player/app_settings.dart';
 import 'package:coriander_player/component/settings_tile.dart';
+import 'package:coriander_player/salt_ui.dart';
 import 'package:coriander_player/hotkeys_helper.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:flutter/material.dart';
@@ -89,7 +90,7 @@ class __ArtistSeparatorEditDialogState
     return Dialog(
       insetPadding: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12.0),
+        borderRadius: BorderRadius.circular(SaltTokens.radiusLarge),
       ),
       child: SizedBox(
         width: 350.0,

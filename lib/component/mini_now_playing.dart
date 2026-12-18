@@ -50,7 +50,7 @@ class _MiniNowPlayingState extends State<MiniNowPlaying> {
           }
         },
         child: Material(
-          color: scheme.secondaryContainer,
+          color: scheme.surfaceContainerLow,
           child: DecoratedBox(
             decoration: BoxDecoration(
               // Pixel 风格下迷你播放栏为圆角卡片，无需顶部分割线
@@ -67,13 +67,15 @@ class _MiniNowPlayingState extends State<MiniNowPlaying> {
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final width = constraints.maxWidth;
-                  // 手机竖屏等窄屏：信息 + 上一曲/播放/下一曲，进度条单独占一行
+                  // 手机竖屏（Salt Player 风格底部播放栏）：顶部细进度条 +
+                  // 封面信息 + 上一曲 / 播放(纯图标) / 下一曲 / 播放列表按钮
                   if (width < 600.0) {
-                    return Padding(
-                      padding: const EdgeInsets.fromLTRB(8.0, 4.0, 8.0, 2.0),
-                      child: Column(
-                        children: [
-                          const Expanded(
+                    return Column(
+                      children: [
+                        const _MiniSeekBar(),
+                        const Expanded(
+                          child: Padding(
+                            padding: EdgeInsets.fromLTRB(10.0, 0.0, 4.0, 0.0),
                             child: Row(
                               children: [
                                 Expanded(
@@ -82,15 +84,12 @@ class _MiniNowPlayingState extends State<MiniNowPlaying> {
                                 _PreviousButton(),
                                 _PlayPauseButton(compact: true),
                                 _NextButton(),
+                                _QueueButton(),
                               ],
                             ),
                           ),
-                          const Padding(
-                            padding: EdgeInsets.symmetric(horizontal: 8.0),
-                            child: _BottomBarProgress(),
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     );
                   }
                   final showVolumeSlider = width >= 860;
@@ -145,7 +144,7 @@ class _NowPlayingInfoSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final playbackService = PlayService.instance.playbackService;
-    final coverSize = compact ? 42.0 : 52.0;
+    final coverSize = compact ? 44.0 : 52.0;
 
     return InkWell(
       borderRadius: BorderRadius.circular(8.0),
@@ -162,7 +161,7 @@ class _NowPlayingInfoSection extends StatelessWidget {
             final placeholder = Icon(
               Symbols.broken_image,
               size: coverSize,
-              color: scheme.onSecondaryContainer,
+              color: scheme.onSurfaceVariant,
             );
 
             return Row(
@@ -212,8 +211,8 @@ class _NowPlayingInfoSection extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: scheme.onSecondaryContainer,
-                          fontSize: 15.0,
+                          color: scheme.onSurface,
+                          fontSize: compact ? 16.0 : 15.0,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -225,8 +224,7 @@ class _NowPlayingInfoSection extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: scheme.onSecondaryContainer
-                              .withValues(alpha: 0.75),
+                          color: scheme.onSurfaceVariant,
                           fontSize: 12.0,
                         ),
                       ),
@@ -289,7 +287,7 @@ class _ShuffleSwitch extends StatelessWidget {
         iconSize: 20.0,
         onPressed: () => playbackService.useShuffle(!shuffle),
         icon: Icon(shuffle ? Symbols.shuffle_on : Symbols.shuffle),
-        color: scheme.onSecondaryContainer,
+        color: shuffle ? scheme.primary : scheme.onSurfaceVariant,
       ),
     );
   }
@@ -335,7 +333,9 @@ class _PlayModeSwitch extends StatelessWidget {
             }
           },
           icon: Icon(icon),
-          color: scheme.onSecondaryContainer,
+          color: playMode == PlayMode.forward
+              ? scheme.onSurfaceVariant
+              : scheme.primary,
         );
       },
     );
@@ -362,7 +362,7 @@ class _PreviousButton extends StatelessWidget {
             ? null
             : playbackService.lastAudio,
         icon: const Icon(Symbols.skip_previous),
-        color: scheme.onSecondaryContainer,
+        color: scheme.onSurface,
       ),
     );
   }
@@ -388,7 +388,7 @@ class _NextButton extends StatelessWidget {
             ? null
             : playbackService.nextAudio,
         icon: const Icon(Symbols.skip_next),
-        color: scheme.onSecondaryContainer,
+        color: scheme.onSurface,
       ),
     );
   }
@@ -418,32 +418,197 @@ class _PlayPauseButton extends StatelessWidget {
           onTap = playbackService.start;
         }
 
+        final icon = AnimatedSwitcher(
+          duration: const Duration(milliseconds: 180),
+          switchInCurve: Curves.easeOutBack,
+          switchOutCurve: Curves.easeIn,
+          transitionBuilder: (child, animation) => ScaleTransition(
+            scale: animation,
+            child: FadeTransition(opacity: animation, child: child),
+          ),
+          child: Icon(
+            playerState == PlayerState.playing
+                ? Symbols.pause
+                : Symbols.play_arrow,
+            key: ValueKey(playerState == PlayerState.playing),
+            fill: 1,
+          ),
+        );
+        if (compact) {
+          // Salt Player 风格：纯白色图标播放键（无圆形底色）
+          return IconButton(
+            tooltip: playerState == PlayerState.playing ? "暂停" : "播放",
+            onPressed: onTap,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(
+              width: 42.0,
+              height: 44.0,
+            ),
+            iconSize: 32.0,
+            color: Theme.of(context).colorScheme.onSurface,
+            icon: icon,
+          );
+        }
         return Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4.0),
           child: IconButton.filled(
             tooltip: playerState == PlayerState.playing ? "暂停" : "播放",
             onPressed: onTap,
-            iconSize: compact ? 22.0 : 26.0,
+            iconSize: 26.0,
             constraints: BoxConstraints.tightFor(width: size, height: size),
             padding: EdgeInsets.zero,
-            icon: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 180),
-              switchInCurve: Curves.easeOutBack,
-              switchOutCurve: Curves.easeIn,
-              transitionBuilder: (child, animation) => ScaleTransition(
-                scale: animation,
-                child: FadeTransition(opacity: animation, child: child),
-              ),
-              child: Icon(
-                playerState == PlayerState.playing
-                    ? Symbols.pause
-                    : Symbols.play_arrow,
-                key: ValueKey(playerState == PlayerState.playing),
-              ),
-            ),
+            // PC 端保持圆形播放键；安卓端沿用 SaltUI 的圆角矩形
+            style: isPixelUi
+                ? null
+                : IconButton.styleFrom(shape: const CircleBorder()),
+            icon: icon,
           ),
         );
       },
+    );
+  }
+}
+
+/// 播放列表按钮：打开正在播放页（Salt Player 底栏样式）。
+class _QueueButton extends StatelessWidget {
+  const _QueueButton();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return IconButton(
+      tooltip: "播放列表",
+      visualDensity: VisualDensity.compact,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 40.0, height: 40.0),
+      iconSize: 24.0,
+      onPressed: () => context.push(app_paths.NOW_PLAYING_PAGE),
+      icon: const Icon(Symbols.queue_music),
+      color: scheme.onSurface,
+    );
+  }
+}
+
+/// 底栏顶部细进度条：无时间文字，可拖动跳转（保持原进度条拖动能力）。
+class _MiniSeekBar extends StatefulWidget {
+  const _MiniSeekBar();
+
+  @override
+  State<_MiniSeekBar> createState() => _MiniSeekBarState();
+}
+
+class _MiniSeekBarState extends State<_MiniSeekBar> {
+  final display = ValueNotifier<double>(0.0);
+  final drag = ValueNotifier<double>(0.0);
+  bool isDragging = false;
+  StreamSubscription<double>? _positionSub;
+  DateTime _lastUpdate = DateTime.fromMillisecondsSinceEpoch(0);
+  double _lastPos = -1;
+
+  @override
+  void initState() {
+    super.initState();
+    final playbackService = PlayService.instance.playbackService;
+    display.value = playbackService.position;
+    _lastPos = display.value;
+    _positionSub = playbackService.positionStream.listen((pos) {
+      if (isDragging) return;
+      final now = DateTime.now();
+      final jumped = _lastPos < 0 || (pos - _lastPos).abs() > 0.5;
+      if (jumped || now.difference(_lastUpdate).inMilliseconds >= 250) {
+        _lastUpdate = now;
+        _lastPos = pos;
+        display.value = pos;
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _positionSub?.cancel();
+    display.dispose();
+    drag.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final playbackService = PlayService.instance.playbackService;
+    return RepaintBoundary(
+      child: ListenableBuilder(
+        listenable: playbackService,
+        builder: (context, _) {
+          final length = playbackService.length;
+          final hasTrack = playbackService.nowPlaying != null &&
+              length.isFinite &&
+              length > 0;
+          return ValueListenableBuilder<double>(
+            valueListenable: display,
+            builder: (context, rawPos, _) {
+              final pos = hasTrack ? rawPos.clamp(0.0, length).toDouble() : 0.0;
+              return ValueListenableBuilder<double>(
+                valueListenable: drag,
+                builder: (context, dragValue, _) {
+                  final value = isDragging && hasTrack
+                      ? dragValue.clamp(0.0, length).toDouble()
+                      : pos;
+                  return SizedBox(
+                    height: 10.0,
+                    child: SliderTheme(
+                      data: SliderThemeData(
+                        trackHeight: 3.0,
+                        thumbShape: const RoundSliderThumbShape(
+                          enabledThumbRadius: 4.0,
+                        ),
+                        overlayShape: const RoundSliderOverlayShape(
+                          overlayRadius: 8.0,
+                        ),
+                        activeTrackColor: scheme.primary,
+                        inactiveTrackColor:
+                            scheme.onSurfaceVariant.withValues(alpha: 0.24),
+                        thumbColor: scheme.primary,
+                        overlayColor: scheme.primary.withValues(alpha: 0.12),
+                        disabledActiveTrackColor: scheme.onSurfaceVariant
+                            .withValues(alpha: 0.35),
+                        disabledInactiveTrackColor: scheme.onSurfaceVariant
+                            .withValues(alpha: 0.16),
+                        disabledThumbColor:
+                            scheme.onSurfaceVariant.withValues(alpha: 0.4),
+                      ),
+                      child: Slider(
+                        min: 0.0,
+                        max: hasTrack ? length : 1.0,
+                        value: value,
+                        onChanged: hasTrack
+                            ? (v) {
+                                setState(() {
+                                  isDragging = true;
+                                });
+                                drag.value = v;
+                              }
+                            : null,
+                        onChangeEnd: hasTrack
+                            ? (v) {
+                                final target = v.clamp(0.0, length).toDouble();
+                                display.value = target;
+                                _lastPos = target;
+                                _lastUpdate = DateTime.now();
+                                setState(() {
+                                  isDragging = false;
+                                });
+                                playbackService.seek(target);
+                              }
+                            : null,
+                      ),
+                    ),
+                  );
+                },
+              );
+            },
+          );
+        },
+      ),
     );
   }
 }
@@ -516,7 +681,7 @@ class _BottomBarProgressState extends State<_BottomBarProgress> {
                   final value = isDragging && hasTrack ? dragClamped : pos;
                   final shown = isDragging && hasTrack ? value : pos;
                   final timeStyle = TextStyle(
-                    color: scheme.onSecondaryContainer.withValues(alpha: 0.75),
+                    color: scheme.onSurfaceVariant,
                     fontSize: 11.0,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   );
@@ -539,19 +704,18 @@ class _BottomBarProgressState extends State<_BottomBarProgress> {
                               overlayShape: const RoundSliderOverlayShape(
                                 overlayRadius: 9.0,
                               ),
-                              activeTrackColor: scheme.onSecondaryContainer,
-                              inactiveTrackColor: scheme.onSecondaryContainer
+                              activeTrackColor: scheme.primary,
+                              inactiveTrackColor: scheme.onSurfaceVariant
                                   .withValues(alpha: 0.22),
-                              thumbColor: scheme.onSecondaryContainer,
-                              disabledActiveTrackColor: scheme
-                                  .onSecondaryContainer
+                              thumbColor: scheme.primary,
+                              disabledActiveTrackColor: scheme.onSurfaceVariant
                                   .withValues(alpha: 0.4),
                               disabledInactiveTrackColor: scheme
-                                  .onSecondaryContainer
-                                  .withValues(alpha: 0.18),
-                              disabledThumbColor: scheme.onSecondaryContainer
+                                  .onSurfaceVariant
+                                  .withValues(alpha: 0.16),
+                              disabledThumbColor: scheme.onSurfaceVariant
                                   .withValues(alpha: 0.5),
-                              overlayColor: scheme.onSecondaryContainer
+                              overlayColor: scheme.primary
                                   .withValues(alpha: 0.12),
                             ),
                             child: Slider(
@@ -638,7 +802,7 @@ class _BottomBarVolumeState extends State<_BottomBarVolume> {
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints.tightFor(width: 36.0, height: 36.0),
       iconSize: 20.0,
-      color: scheme.onSecondaryContainer,
+      color: scheme.onSurface,
       icon: Icon(icon),
       onPressed: () {
         if (playbackService.volumeDsp > 0.001) {
@@ -667,11 +831,11 @@ class _BottomBarVolumeState extends State<_BottomBarVolume> {
               trackHeight: 3.0,
               thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5.0),
               overlayShape: const RoundSliderOverlayShape(overlayRadius: 10.0),
-              activeTrackColor: scheme.onSecondaryContainer,
+              activeTrackColor: scheme.primary,
               inactiveTrackColor:
-                  scheme.onSecondaryContainer.withValues(alpha: 0.22),
-              thumbColor: scheme.onSecondaryContainer,
-              overlayColor: scheme.onSecondaryContainer.withValues(alpha: 0.12),
+                  scheme.onSurfaceVariant.withValues(alpha: 0.22),
+              thumbColor: scheme.primary,
+              overlayColor: scheme.primary.withValues(alpha: 0.12),
             ),
             child: Slider(
               min: 0.0,
@@ -698,3 +862,4 @@ class _BottomBarVolumeState extends State<_BottomBarVolume> {
     );
   }
 }
+

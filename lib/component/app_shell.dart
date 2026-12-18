@@ -13,6 +13,9 @@ import 'package:flutter/services.dart';
 
 const _platformChannel = MethodChannel("coriander_player/platform");
 
+/// 主界面 Scaffold 的 key：返回键处理需要判断侧边抽屉是否处于打开状态。
+final _shellScaffoldKey = GlobalKey<ScaffoldState>();
+
 class AppShell extends StatelessWidget {
   const AppShell({super.key, required this.page});
 
@@ -38,6 +41,12 @@ class AppShell extends StatelessWidget {
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) return;
+        // 抽屉打开时按返回键先关闭抽屉，而不是直接退到后台
+        final scaffold = _shellScaffoldKey.currentState;
+        if (scaffold != null && scaffold.isDrawerOpen) {
+          scaffold.closeDrawer();
+          return;
+        }
         _platformChannel.invokeMethod("moveTaskToBack");
       },
       // ShellRoute 内嵌的 Navigator 会单独派发 NavigationNotification；停留在
@@ -72,16 +81,12 @@ class _AppShell_Small extends StatelessWidget {
           children: [
             Expanded(child: page),
             if (isPixelUi) ...[
-              // Pixel 风格：圆角悬浮迷你播放栏 + 底部胶囊导航栏，
-              // 底部安全区由导航栏统一处理，避免出现双重底部留白。
-              const Padding(
-                padding: EdgeInsets.fromLTRB(8.0, 0.0, 8.0, 4.0),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.all(Radius.circular(24.0)),
-                  child: MiniNowPlaying(),
-                ),
+              // Salt Player 风格安卓界面：底部为通栏迷你播放栏（无底部导航栏，
+              // 导航通过页面左上角菜单按钮打开侧边抽屉）。
+              const SafeArea(
+                top: false,
+                child: MiniNowPlaying(),
               ),
-              const PixelBottomNavBar(),
             ] else
               const SafeArea(
                 top: false,
@@ -90,6 +95,7 @@ class _AppShell_Small extends StatelessWidget {
           ],
         );
         return Scaffold(
+          key: _shellScaffoldKey,
           backgroundColor: bgActive ? Colors.transparent : scheme.surface,
           // 安卓端移除桌面风格标题栏（抽屉按钮 / 返回按钮 / 应用名），
           // 页面自身标题上移到状态栏下方，界面更简洁。
@@ -109,6 +115,8 @@ class _AppShell_Small extends StatelessWidget {
                   ),
                 ),
           drawer: const SideNav(),
+          // 抽屉使用独立高斯模糊，外层遮罩保持较轻，使抽屉内的磨砂效果可见
+          drawerScrimColor: Colors.black.withValues(alpha: 0.18),
           body: isAndroid ? SafeArea(bottom: false, child: body) : body,
         );
       },

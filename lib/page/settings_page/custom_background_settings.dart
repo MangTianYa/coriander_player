@@ -1,8 +1,8 @@
 import 'dart:io';
 
 import 'package:coriander_player/background_provider.dart';
-import 'package:coriander_player/component/pixel_ui.dart';
 import 'package:coriander_player/component/settings_tile.dart';
+import 'package:coriander_player/salt_ui.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:filepicker_windows/filepicker_windows.dart';
 import 'package:flutter/material.dart';
@@ -50,177 +50,33 @@ class CustomBackgroundControl extends StatelessWidget {
     await BackgroundProvider.instance.setImagePath(file.path);
   }
 
-  Widget _pixelCard(BuildContext context, Widget child) {
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: scheme.surfaceContainerLow,
-      borderRadius: BorderRadius.circular(24.0),
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20.0, 16.0, 20.0, 16.0),
-        child: child,
-      ),
-    );
-  }
-
-  Widget _pixelSliderCard(
-    BuildContext context, {
-    required String title,
-    required String valueLabel,
-    required Widget slider,
-  }) {
-    final scheme = Theme.of(context).colorScheme;
-    return _pixelCard(
-      context,
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                title,
-                style: TextStyle(
-                  color: scheme.onSurface,
-                  fontSize: 16.0,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              Text(
-                valueLabel,
-                style: TextStyle(
-                  color: scheme.onSurfaceVariant,
-                  fontSize: 13.0,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4.0),
-          slider,
-        ],
-      ),
-    );
-  }
-
-  /// 安卓端 Pixel 风格布局：纵向卡片，适配手机窄屏
-  Widget _buildPixel(
-    BuildContext context,
-    BackgroundProvider bg,
-    String? fileName,
-  ) {
-    final scheme = Theme.of(context).colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _pixelCard(
-          context,
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                "自定义背景",
-                style: TextStyle(
-                  color: scheme.onSurface,
-                  fontSize: 16.0,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              const SizedBox(height: 2.0),
-              Text(
-                fileName == null ? "选择一张图片作为播放器背景（仅保存在本机）" : "当前图片：$fileName",
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: scheme.onSurfaceVariant,
-                  fontSize: 13.0,
-                ),
-              ),
-              const SizedBox(height: 14.0),
-              Wrap(
-                spacing: 8.0,
-                runSpacing: 8.0,
-                children: [
-                  FilledButton.icon(
-                    onPressed: _pickImage,
-                    icon: const Icon(Symbols.image),
-                    label: const Text("选择图片"),
-                  ),
-                  if (bg.hasImage)
-                    OutlinedButton(
-                      onPressed: () => bg.clearImage(),
-                      child: const Text("清除"),
-                    ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        if (bg.hasImage) ...[
-          const SizedBox(height: 8.0),
-          SettingsTile(
-            description: "启用自定义背景",
-            action: Switch(
-              value: bg.isOn,
-              onChanged: (value) => bg.setEnabled(value),
-            ),
-          ),
-          const SizedBox(height: 8.0),
-          _pixelSliderCard(
-            context,
-            title: "背景不透明度",
-            valueLabel: "${(bg.opacity * 100).round()}%",
-            slider: Slider(
-              value: bg.opacity,
-              min: 0.05,
-              max: 1.0,
-              onChanged: bg.previewOpacity,
-              onChangeEnd: bg.setOpacity,
-            ),
-          ),
-          const SizedBox(height: 8.0),
-          _pixelSliderCard(
-            context,
-            title: "界面不透明度",
-            valueLabel: "${(bg.surfaceOpacity * 100).round()}%",
-            slider: Slider(
-              value: bg.surfaceOpacity,
-              min: 0.15,
-              max: 1.0,
-              onChanged: bg.previewSurfaceOpacity,
-              onChangeEnd: bg.setSurfaceOpacity,
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
+    final android = Platform.isAndroid;
     return ListenableBuilder(
       listenable: BackgroundProvider.instance,
       builder: (context, _) {
         final bg = BackgroundProvider.instance;
         final fileName = bg.path?.split(Platform.pathSeparator).last;
 
-        if (isPixelUi) return _buildPixel(context, bg, fileName);
-
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SettingsTile(
               description: "自定义背景",
-              subtitle:
-                  fileName == null ? "选择一张图片作为播放器背景（仅保存在本机）" : "当前图片：$fileName",
+              subtitle: fileName == null
+                  ? "选择一张图片作为播放器背景（仅保存在本机）"
+                  : "当前图片：$fileName",
               action: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (bg.hasImage) ...[
-                    TextButton(
+                    IconButton(
+                      tooltip: "清除背景",
                       onPressed: () => bg.clearImage(),
-                      child: const Text("清除"),
+                      icon: const Icon(Symbols.delete),
                     ),
-                    const SizedBox(width: 8.0),
+                    const SizedBox(width: 4.0),
                   ],
                   FilledButton.icon(
                     onPressed: _pickImage,
@@ -231,20 +87,18 @@ class CustomBackgroundControl extends StatelessWidget {
               ),
             ),
             if (bg.hasImage) ...[
-              const SizedBox(height: 8.0),
               SettingsTile(
                 description: "启用自定义背景",
-                action: Switch(
+                action: SaltSwitcher(
                   value: bg.isOn,
                   onChanged: (value) => bg.setEnabled(value),
                 ),
               ),
-              const SizedBox(height: 8.0),
               SettingsTile(
                 description: "背景不透明度",
                 subtitle: "${(bg.opacity * 100).round()}%",
                 action: SizedBox(
-                  width: 220,
+                  width: android ? 140.0 : 220.0,
                   child: Slider(
                     value: bg.opacity,
                     min: 0.05,
@@ -254,12 +108,11 @@ class CustomBackgroundControl extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(height: 8.0),
               SettingsTile(
                 description: "界面不透明度",
                 subtitle: "${(bg.surfaceOpacity * 100).round()}%",
                 action: SizedBox(
-                  width: 220,
+                  width: android ? 140.0 : 220.0,
                   child: Slider(
                     value: bg.surfaceOpacity,
                     min: 0.15,
@@ -291,78 +144,50 @@ class GlassBlurControl extends StatelessWidget {
         final scheme = Theme.of(context).colorScheme;
         final label = "${bg.glassBlur.round()}";
 
-        if (isPixelUi) {
-          return Material(
-            color: scheme.surfaceContainerLow,
-            borderRadius: BorderRadius.circular(24.0),
-            clipBehavior: Clip.antiAlias,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20.0, 16.0, 20.0, 16.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10.0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        "高斯模糊强度",
-                        style: TextStyle(
-                          color: scheme.onSurface,
-                          fontSize: 16.0,
-                          fontWeight: FontWeight.w500,
-                        ),
+                  Expanded(
+                    child: Text(
+                      "高斯模糊强度",
+                      style: TextStyle(
+                        color: scheme.onSurface,
+                        fontSize: SaltTokens.bodySize,
+                        fontWeight: FontWeight.w500,
                       ),
-                      Text(
-                        label,
-                        style: TextStyle(
-                          color: scheme.onSurfaceVariant,
-                          fontSize: 13.0,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 2.0),
-                  Text(
-                    "统一调节应用背景、毛玻璃面板与播放页的高斯模糊程度，0 为关闭模糊",
-                    style: TextStyle(
-                      color: scheme.onSurfaceVariant,
-                      fontSize: 13.0,
                     ),
                   ),
-                  Slider(
-                    value: bg.glassBlur.clamp(0.0, 60.0),
-                    min: 0.0,
-                    max: 60.0,
-                    divisions: 60,
-                    label: label,
-                    onChanged: bg.previewGlassBlur,
-                    onChangeEnd: bg.setGlassBlur,
+                  Text(
+                    label,
+                    style: TextStyle(
+                      color: scheme.onSurfaceVariant,
+                      fontSize: SaltTokens.subTextSize,
+                    ),
                   ),
                 ],
               ),
-            ),
-          );
-        }
-
-        return SettingsTile(
-          description: "高斯模糊强度",
-          subtitle: "统一调节应用背景、毛玻璃面板与播放页的高斯模糊程度，0 为关闭模糊",
-          action: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(label),
-              const SizedBox(width: 8.0),
-              SizedBox(
-                width: 220.0,
-                child: Slider(
-                  value: bg.glassBlur.clamp(0.0, 60.0),
-                  min: 0.0,
-                  max: 60.0,
-                  divisions: 60,
-                  label: label,
-                  onChanged: bg.previewGlassBlur,
-                  onChangeEnd: bg.setGlassBlur,
+              const SizedBox(height: 2.0),
+              Text(
+                "统一调节应用背景、毛玻璃面板与播放页的高斯模糊程度，0 为关闭模糊",
+                style: TextStyle(
+                  color: scheme.onSurfaceVariant,
+                  fontSize: SaltTokens.subTextSize,
+                  height: 1.35,
                 ),
+              ),
+              const SizedBox(height: 4.0),
+              Slider(
+                value: bg.glassBlur.clamp(0.0, 60.0),
+                min: 0.0,
+                max: 60.0,
+                divisions: 60,
+                label: label,
+                onChanged: bg.previewGlassBlur,
+                onChangeEnd: bg.setGlassBlur,
               ),
             ],
           ),
