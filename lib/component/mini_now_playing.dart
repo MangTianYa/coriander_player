@@ -55,8 +55,10 @@ class _MiniNowPlayingState extends State<MiniNowPlaying> {
             _openNowPlaying();
           }
         },
+        // 播放栏背景保持透明：直接透出页面底色 / 自定义背景图，
+        // 不再叠加黑色半透明底色（旧版浅/深色下会显得发黑）
         child: Material(
-          color: scheme.surfaceContainerLow,
+          color: Colors.transparent,
           child: DecoratedBox(
             decoration: BoxDecoration(
               // Pixel / 安卓 Salt 风格下迷你播放栏无顶部分割线
