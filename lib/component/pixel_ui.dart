@@ -33,36 +33,44 @@ class PixelBottomNavBar extends StatelessWidget {
     int selected = destinations.indexWhere((d) => location.startsWith(d.path));
     if (selected < 0) selected = 0;
 
-    // 启用自定义背景时主题配色已替换为半透明版本，这里直接使用
-    return ColoredBox(
-      color: scheme.surfaceContainer,
-      child: SafeArea(
-        top: false,
-        child: NavigationBar(
-          height: 72.0,
-          selectedIndex: selected,
-          backgroundColor: Colors.transparent,
-          surfaceTintColor: Colors.transparent,
-          shadowColor: Colors.transparent,
-          elevation: 0.0,
-          indicatorColor: scheme.secondaryContainer,
-          labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-          onDestinationSelected: (value) {
-            if (value == selected) return;
-            final index =
-                app_paths.START_PAGES.indexOf(destinations[value].path);
-            if (index != -1) AppPreference.instance.startPage = index;
-            context.go(destinations[value].path);
-          },
-          destinations: [
-            for (final d in destinations)
-              NavigationDestination(
-                // 主题色图标：选中时填充，未选中为线性
-                icon: Icon(d.icon, fill: 0),
-                selectedIcon: Icon(d.icon, fill: 1),
-                label: d.label,
-              ),
-          ],
+    // 启用自定义背景时主题配色已替换为半透明版本，这里直接使用。
+    // 与上方迷你播放栏保持一致：左右 8px 留白、圆角 24 的悬浮卡片，
+    // 底部安全区留给系统手势条，让背景图透出。
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8.0, 0.0, 8.0, 4.0),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(24.0),
+          child: ColoredBox(
+            color: scheme.surfaceContainer,
+            child: NavigationBar(
+              height: 72.0,
+              selectedIndex: selected,
+              backgroundColor: Colors.transparent,
+              surfaceTintColor: Colors.transparent,
+              shadowColor: Colors.transparent,
+              elevation: 0.0,
+              indicatorColor: scheme.secondaryContainer,
+              labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+              onDestinationSelected: (value) {
+                if (value == selected) return;
+                final index =
+                    app_paths.START_PAGES.indexOf(destinations[value].path);
+                if (index != -1) AppPreference.instance.startPage = index;
+                context.go(destinations[value].path);
+              },
+              destinations: [
+                for (final d in destinations)
+                  NavigationDestination(
+                    // 主题色图标：选中时填充，未选中为线性
+                    icon: Icon(d.icon, fill: 0),
+                    selectedIcon: Icon(d.icon, fill: 1),
+                    label: d.label,
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );

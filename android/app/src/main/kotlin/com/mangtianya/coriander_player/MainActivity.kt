@@ -207,19 +207,21 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onDestroy() {
-        // 应用被关闭（Activity 正常结束）时清理前台服务与媒体会话，避免残留通知。
-        // 同时通过 BASS 原生接口暂停输出：Flutter 引擎销毁不会自动释放 BASS 流，
-        // 若此时正在播放会出现「无通知/无界面但继续出声」的幽灵播放。
-        if (isFinishing) {
-            try {
-                com.un4seen.bass.BASS.BASS_Pause()
-            } catch (e: Throwable) {
-                android.util.Log.w("CorianderPlayer", "pause bass on finish failed: ${e.message}")
-            }
-            MediaPlaybackService.clear(applicationContext)
-        }
+        MediaPlaybackService.clear(applicationContext)
         MediaPlaybackService.attach(applicationContext, null)
+        // 先销毁 FlutterEngine（终止 Dart isolate），再释放进程级全局的 BASS 资源，
+        // 避免 Dart 侧在 BASS 释放期间并发调用原生接口。
         super.onDestroy()
+        // Flutter 引擎销毁不会释放 BASS 的输出设备与解码流。若只暂停不释放，
+        // 旧流会残留在同一进程的 libbass 中：重新打开应用时新引擎的 BASS_Init
+        // 会返回 BASS_ERROR_ALREADY 并复用旧输出设备，新旧流同时混音，表现为
+        // 「幽灵播放 / 暂停无效 / 两个声音一起播放」。
+        // 因此 Activity 销毁时无条件释放 BASS 全部流并关闭输出设备。
+        try {
+            com.un4seen.bass.BASS.BASS_Free()
+        } catch (e: Throwable) {
+            android.util.Log.w("CorianderPlayer", "free bass on destroy failed: ${e.message}")
+        }
     }
 
     private fun audioPermissionName(): String {

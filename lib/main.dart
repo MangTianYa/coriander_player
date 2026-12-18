@@ -191,4 +191,15 @@ Future<void> main() async {
   }
 
   runApp(Entry(welcome: welcome));
+
+  if (Platform.isAndroid) {
+    // Flutter 3.27 在冷启动首帧可能因生命周期状态尚未就绪而丢弃
+    // NavigationNotification，导致 FlutterFragment 的返回键回调一直处于禁用状态，
+    // 按返回键会直接 finish Activity 绕过 PopScope（销毁 Flutter 引擎）。
+    // 首帧后再显式声明由 Flutter 框架处理返回键，保证主界面返回键走
+    // moveTaskToBack 切到后台继续播放，而不是销毁并重建引擎。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      SystemNavigator.setFrameworkHandlesBack(true);
+    });
+  }
 }

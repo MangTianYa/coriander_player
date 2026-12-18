@@ -40,7 +40,15 @@ class AppShell extends StatelessWidget {
         if (didPop) return;
         _platformChannel.invokeMethod("moveTaskToBack");
       },
-      child: content,
+      // ShellRoute 内嵌的 Navigator 会单独派发 NavigationNotification；停留在
+      // 主界面时它总是携带 canHandlePop=false，冒泡到 WidgetsApp 后会禁用
+      // FlutterFragment 的返回键回调，导致系统返回键直接 finish Activity、
+      // 绕过上面的 PopScope 并销毁重建引擎。拦截内嵌 Navigator 的通知，
+      // 只让外层 ShellRoute 路由（带 PopScope）的通知决定是否需要框架处理返回键。
+      child: NotificationListener<NavigationNotification>(
+        onNotification: (_) => true,
+        child: content,
+      ),
     );
   }
 }

@@ -331,7 +331,24 @@ class BassPlayer {
     }
     // Android 上 freq 仅在指定 BASS_DEVICE_FREQ 时生效，否则使用设备原生采样率
     if (_bass.BASS_Init(-1, 48000, flags, ffi.nullptr, ffi.nullptr) == 0) {
-      final code = _bass.BASS_ErrorGetCode();
+      var code = _bass.BASS_ErrorGetCode();
+      if (code == BASS.BASS_ERROR_ALREADY) {
+        // 进程内残留了上一次 Flutter 引擎遗留的 BASS 输出/流（例如热重启或
+        // Activity 被系统销毁后保留进程）。直接复用会让旧流与新流同时混音，
+        // 造成幽灵播放、暂停无效与双声，先彻底释放再重新初始化。
+        LOGGER.w(
+          "[bass android] output already initialized, freeing stale streams and retrying",
+        );
+        _bass.BASS_Free();
+        _bass.BASS_SetConfig(
+          BASS.BASS_CONFIG_ANDROID_AAUDIO,
+          androidOutput == AndroidAudioOutput.aaudio ? BASS.TRUE : BASS.FALSE,
+        );
+        if (_bass.BASS_Init(-1, 48000, flags, ffi.nullptr, ffi.nullptr) != 0) {
+          return;
+        }
+        code = _bass.BASS_ErrorGetCode();
+      }
       throw FormatException(
         "安卓音频输出初始化失败（${androidOutput.label}，错误码 $code）。",
       );
