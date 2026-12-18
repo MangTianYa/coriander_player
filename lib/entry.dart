@@ -174,13 +174,13 @@ class Entry extends StatelessWidget {
                             ),
                             // 统一叠加半透明表面色（随界面不透明度变化）：页面自身
                             // 不再绘制底色，切换页面时底色保持稳定，不会因半透明页面
-                            // 叠加变暗。安卓深色模式下不叠加遮罩（取消壁纸压暗），
-                            // 改由列表行/工具栏等面板的深色半透明底保证可读性；
-                            // 桌面端保持原有柔光面纱（浅色白纱 / 深色暗纱）。
+                            // 叠加变暗。
                             ColoredBox(
+                              // 桌面端在界面透明度较低时使用柔光面纱提升可读性
+                              // （浅色加白纱 / 深色加深纱）；安卓端保持原遮罩。
                               color: baseScheme.surface.withValues(
                                 alpha: Platform.isAndroid
-                                    ? (isDark ? 0.0 : bg.scrimOpacity)
+                                    ? bg.scrimOpacity
                                     : bg.desktopScrimAlpha(
                                         baseTheme.brightness),
                               ),

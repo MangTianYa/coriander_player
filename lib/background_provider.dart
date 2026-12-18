@@ -97,8 +97,7 @@ class BackgroundProvider extends ChangeNotifier {
     final t = _surfaceOpacity.clamp(0.0, 1.0);
     final base = scrimOpacity;
     final veil = (brightness == Brightness.dark ? 0.58 : 0.62) * (1.0 - t);
-    return (base + veil)
-        .clamp(0.0, brightness == Brightness.dark ? 0.78 : 0.80);
+    return (base + veil).clamp(0.0, brightness == Brightness.dark ? 0.78 : 0.80);
   }
 
   void _loadImage() {
@@ -379,13 +378,4 @@ class BackgroundProvider extends ChangeNotifier {
 Color backgroundAwareColor(Color base) {
   if (!BackgroundProvider.instance.isActive) return base;
   return Colors.transparent;
-}
-
-/// 深色模式且启用自定义背景时（此时壁纸不压暗），列表行、工具栏、卡片等内容
-/// 面板使用的深色半透明底，避免白色文字直接压在亮壁纸上难以辨认。
-/// 非该场景返回 null，保持原有透明 / 主题底色。
-Color? backgroundAwarePanelColor(BuildContext context) {
-  if (!BackgroundProvider.instance.isActive) return null;
-  if (Theme.of(context).brightness != Brightness.dark) return null;
-  return Colors.black.withValues(alpha: 0.46);
 }

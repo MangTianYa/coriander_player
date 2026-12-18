@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:coriander_player/background_provider.dart';
 import 'package:flutter/material.dart';
 
 /// SaltUI 设计系统（Flutter 移植版）
@@ -788,13 +787,10 @@ class SaltSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    // 安卓深色模式 + 自定义背景（壁纸不压暗）时使用深色半透明底，保证文字可读
-    final panelColor =
-        Platform.isAndroid ? backgroundAwarePanelColor(context) : null;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 6.0),
       child: Material(
-        color: panelColor ?? scheme.surfaceContainerLow,
+        color: scheme.surfaceContainerLow,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(SaltTokens.radiusMedium),
           side: BorderSide(color: scheme.outlineVariant),

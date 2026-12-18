@@ -1,6 +1,5 @@
 import 'package:coriander_player/app_paths.dart' as app_paths;
 import 'package:coriander_player/app_preference.dart';
-import 'package:coriander_player/background_provider.dart';
 import 'package:coriander_player/component/android_drawer.dart';
 import 'package:coriander_player/component/predictive_back_transition.dart';
 import 'package:coriander_player/library/audio_library.dart';
@@ -468,8 +467,7 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
                       right: 16.0,
                       bottom: 16.0,
                       child: Material(
-                        color: backgroundAwarePanelColor(context) ??
-                            scheme.surfaceContainerHigh,
+                        color: scheme.surfaceContainerHigh,
                         shape: const CircleBorder(),
                         elevation: 0,
                         clipBehavior: Clip.antiAlias,
@@ -505,38 +503,33 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
   }
 
   Widget _buildTitleRow(ColorScheme scheme) {
-    return _PanelSurface(
-      padding: const EdgeInsets.symmetric(horizontal: 6.0, vertical: 4.0),
-      child: Row(
-        children: [
-          _CircleButton(
-            icon: Symbols.menu,
-            tooltip: "打开导航栏",
-            onTap: () {
-              final scaffold = Scaffold.maybeOf(context);
-              if (scaffold != null && scaffold.hasDrawer) {
-                scaffold.openDrawer();
-              }
-            },
-          ),
-          const SizedBox(width: 14.0),
-          Expanded(
-            child: Text(
-              "歌曲",
-              style: TextStyle(
-                color: scheme.onSurface,
-                fontSize: 22.0,
-                fontWeight: FontWeight.w600,
-              ),
+    return Row(
+      children: [
+        _CircleButton(
+          icon: Symbols.menu,
+          tooltip: "打开导航栏",
+          onTap: () {
+            final scaffold = Scaffold.maybeOf(context);
+            if (scaffold != null && scaffold.hasDrawer) scaffold.openDrawer();
+          },
+        ),
+        const SizedBox(width: 14.0),
+        Expanded(
+          child: Text(
+            "歌曲",
+            style: TextStyle(
+              color: scheme.onSurface,
+              fontSize: 22.0,
+              fontWeight: FontWeight.w600,
             ),
           ),
-          _CircleButton(
-            icon: Symbols.search,
-            tooltip: "搜索歌曲",
-            onTap: _openSearch,
-          ),
-        ],
-      ),
+        ),
+        _CircleButton(
+          icon: Symbols.search,
+          tooltip: "搜索歌曲",
+          onTap: _openSearch,
+        ),
+      ],
     );
   }
 
@@ -561,8 +554,7 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
               decoration: InputDecoration(
                 isDense: true,
                 filled: true,
-                fillColor: backgroundAwarePanelColor(context) ??
-                    scheme.surfaceContainerHigh,
+                fillColor: scheme.surfaceContainerHigh,
                 hintText: "搜索歌曲",
                 hintStyle:
                     TextStyle(color: scheme.onSurfaceVariant, fontSize: 15.0),
@@ -620,45 +612,41 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
 
   Widget _buildToolbar(ColorScheme scheme) {
     final count = _list.length;
-    return _PanelSurface(
-      padding: const EdgeInsets.symmetric(horizontal: 6.0, vertical: 2.0),
-      child: Row(
-        children: [
-          InkWell(
-            borderRadius: BorderRadius.circular(SaltTokens.radiusSmall),
-            onTap: () => PlayService.instance.playbackService
-                .shuffleAndPlay(List<Audio>.from(_list)),
-            child: Padding(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 8.0, vertical: 8.0),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Symbols.shuffle, size: 22.0, color: scheme.onSurface),
-                  const SizedBox(width: 8.0),
-                  Text(
-                    "$count",
-                    style: TextStyle(
-                      color: scheme.onSurface,
-                      fontSize: 15.0,
-                      fontWeight: FontWeight.w500,
-                    ),
+    return Row(
+      children: [
+        InkWell(
+          borderRadius: BorderRadius.circular(SaltTokens.radiusSmall),
+          onTap: () => PlayService.instance.playbackService
+              .shuffleAndPlay(List<Audio>.from(_list)),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 8.0),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Symbols.shuffle, size: 22.0, color: scheme.onSurface),
+                const SizedBox(width: 8.0),
+                Text(
+                  "$count",
+                  style: TextStyle(
+                    color: scheme.onSurface,
+                    fontSize: 15.0,
+                    fontWeight: FontWeight.w500,
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
-          const Spacer(),
-          // 刷新音乐库 / 排序方式 / 升序降序 / 切换视图收纳进二级菜单
-          SaltIconButton(
-            tooltip: "菜单",
-            icon: Symbols.tune,
-            size: 40.0,
-            iconSize: 22.0,
-            onPressed: () => _openMenu(context),
-          ),
-        ],
-      ),
+        ),
+        const Spacer(),
+        // 刷新音乐库 / 排序方式 / 升序降序 / 切换视图收纳进二级菜单
+        SaltIconButton(
+          tooltip: "菜单",
+          icon: Symbols.tune,
+          size: 40.0,
+          iconSize: 22.0,
+          onPressed: () => _openMenu(context),
+        ),
+      ],
     );
   }
 
@@ -674,62 +662,30 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
       behavior: HitTestBehavior.opaque,
       onTapDown: (d) => handle(d.localPosition),
       onVerticalDragUpdate: (d) => handle(d.localPosition),
-      child: _PanelSurface(
-        padding: const EdgeInsets.symmetric(vertical: 6.0),
-        borderRadius: 10.0,
-        child: SizedBox(
-          width: 20.0,
-          height: totalHeight,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final letter in _railLetters)
-                SizedBox(
-                  height: _railItemHeight,
-                  width: 20.0,
-                  child: Center(
-                    child: Text(
-                      letter,
-                      style: TextStyle(
-                        fontSize: 9.0,
-                        fontWeight: FontWeight.w600,
-                        color: scheme.onSurfaceVariant,
-                      ),
+      child: SizedBox(
+        width: 20.0,
+        height: totalHeight,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final letter in _railLetters)
+              SizedBox(
+                height: _railItemHeight,
+                width: 20.0,
+                child: Center(
+                  child: Text(
+                    letter,
+                    style: TextStyle(
+                      fontSize: 9.0,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurfaceVariant,
                     ),
                   ),
                 ),
-            ],
-          ),
+              ),
+          ],
         ),
       ),
-    );
-  }
-}
-
-/// 深色模式 + 自定义背景（壁纸不压暗）时，为标题栏 / 工具栏 / 索引条等内容
-/// 区域叠加一层深色半透明圆角底，避免白色文字和图标直接压在亮壁纸上看不清；
-/// 其他场景不改变原有布局。
-class _PanelSurface extends StatelessWidget {
-  const _PanelSurface({
-    required this.child,
-    this.padding = const EdgeInsets.symmetric(horizontal: 6.0, vertical: 4.0),
-    this.borderRadius = 22.0,
-  });
-
-  final Widget child;
-  final EdgeInsetsGeometry padding;
-  final double borderRadius;
-
-  @override
-  Widget build(BuildContext context) {
-    final panel = backgroundAwarePanelColor(context);
-    if (panel == null) return child;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: panel,
-        borderRadius: BorderRadius.circular(borderRadius),
-      ),
-      child: Padding(padding: padding, child: child),
     );
   }
 }
@@ -987,8 +943,7 @@ class _CircleButton extends StatelessWidget {
     return Tooltip(
       message: tooltip ?? "",
       child: Material(
-        color:
-            backgroundAwarePanelColor(context) ?? scheme.surfaceContainerHigh,
+        color: scheme.surfaceContainerHigh,
         shape: const CircleBorder(),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -1053,110 +1008,99 @@ class _SaltAudioRow extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final titleColor = playing ? scheme.primary : scheme.onSurface;
     final badge = _badgeText();
-    final panel = backgroundAwarePanelColor(context);
-    final row = Padding(
-      padding: EdgeInsets.symmetric(horizontal: panel == null ? 16.0 : 12.0),
-      child: Row(
-        children: [
-          _Cover(audio: audio),
-          const SizedBox(width: 12.0),
-          Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  audio.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: titleColor,
-                    fontSize: 16.0,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 3.0),
-                Row(
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16.0),
+          child: Row(
+            children: [
+              _Cover(audio: audio),
+              const SizedBox(width: 12.0),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (badge != null) ...[
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 4.0,
-                          vertical: 1.0,
-                        ),
-                        decoration: BoxDecoration(
-                          color: _isLosslessBadge
-                              ? const Color(0xFFF2B01E)
-                              : const Color(0xFF2F80ED),
-                          borderRadius: BorderRadius.circular(3.0),
-                        ),
-                        child: Text(
-                          badge,
-                          style: TextStyle(
-                            color: _isLosslessBadge
-                                ? const Color(0xFF231A00)
-                                : Colors.white,
-                            fontSize: 9.0,
-                            fontWeight: FontWeight.w700,
-                            height: 1.2,
+                    Text(
+                      audio.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: titleColor,
+                        fontSize: 16.0,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 3.0),
+                    Row(
+                      children: [
+                        if (badge != null) ...[
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4.0,
+                              vertical: 1.0,
+                            ),
+                            decoration: BoxDecoration(
+                              color: _isLosslessBadge
+                                  ? const Color(0xFFF2B01E)
+                                  : const Color(0xFF2F80ED),
+                              borderRadius: BorderRadius.circular(3.0),
+                            ),
+                            child: Text(
+                              badge,
+                              style: TextStyle(
+                                color: _isLosslessBadge
+                                    ? const Color(0xFF231A00)
+                                    : Colors.white,
+                                fontSize: 9.0,
+                                fontWeight: FontWeight.w700,
+                                height: 1.2,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 5.0),
+                        ],
+                        Expanded(
+                          child: Text(
+                            "${audio.artist} - ${audio.album}",
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: scheme.onSurfaceVariant,
+                              fontSize: 12.0,
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 5.0),
-                    ],
-                    Expanded(
-                      child: Text(
-                        "${audio.artist} - ${audio.album}",
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: scheme.onSurfaceVariant,
-                          fontSize: 12.0,
-                        ),
-                      ),
+                      ],
                     ),
                   ],
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(width: 8.0),
+              // 下一首播放 / 更多：与播放页一致的精致圆形浅底按钮
+              SaltIconButton(
+                tooltip: "下一首播放",
+                icon: Symbols.add,
+                iconSize: 17.0,
+                size: 32.0,
+                circle: true,
+                onPressed: onAddNext,
+              ),
+              const SizedBox(width: 10.0),
+              SaltIconButton(
+                tooltip: "更多",
+                icon: Symbols.more_vert,
+                iconSize: 18.0,
+                size: 32.0,
+                circle: true,
+                onPressed: onMore,
+              ),
+            ],
           ),
-          const SizedBox(width: 8.0),
-          // 下一首播放 / 更多：与播放页一致的精致圆形浅底按钮
-          SaltIconButton(
-            tooltip: "下一首播放",
-            icon: Symbols.add,
-            iconSize: 17.0,
-            size: 32.0,
-            circle: true,
-            onPressed: onAddNext,
-          ),
-          const SizedBox(width: 10.0),
-          SaltIconButton(
-            tooltip: "更多",
-            icon: Symbols.more_vert,
-            iconSize: 18.0,
-            size: 32.0,
-            circle: true,
-            onPressed: onMore,
-          ),
-        ],
-      ),
-    );
-
-    if (panel == null) {
-      return Material(
-        color: Colors.transparent,
-        child: InkWell(onTap: onTap, onLongPress: onLongPress, child: row),
-      );
-    }
-    // 深色模式 + 自定义背景（壁纸不压暗）：每行加深色半透明圆角底，提升可读性
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 3.0),
-      child: Material(
-        color: panel,
-        borderRadius: BorderRadius.circular(16.0),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(onTap: onTap, onLongPress: onLongPress, child: row),
+        ),
       ),
     );
   }
