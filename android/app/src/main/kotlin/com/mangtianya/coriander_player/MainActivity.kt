@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -21,6 +22,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -67,6 +69,19 @@ class MainActivity : FlutterFragmentActivity() {
             android.util.Log.w("CorianderPlayer", "preload libbass failed: ${e.message}")
         }
         super.onCreate(savedInstanceState)
+        // 沉浸式边到边（edge-to-edge）：内容延伸到状态栏与手势导航栏（小白条）下方，
+        // 系统栏完全透明并关闭对比度遮罩，由 Flutter 侧按 SafeArea 留白。
+        try {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            window.statusBarColor = Color.TRANSPARENT
+            window.navigationBarColor = Color.TRANSPARENT
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                window.isStatusBarContrastEnforced = false
+                window.isNavigationBarContrastEnforced = false
+            }
+        } catch (e: Throwable) {
+            android.util.Log.w("CorianderPlayer", "edge-to-edge setup failed: ${e.message}")
+        }
         requestHighRefreshRate()
     }
 

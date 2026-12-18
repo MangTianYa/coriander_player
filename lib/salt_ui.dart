@@ -173,7 +173,8 @@ ColorScheme saltColorScheme(Brightness brightness, {Color? highlight}) {
     outline: outline,
     outlineVariant: outline,
     inverseSurface: isDark ? const Color(0xFFEBEEF1) : const Color(0xFF303030),
-    onInverseSurface: isDark ? const Color(0xFF303030) : const Color(0xFFEBEEF1),
+    onInverseSurface:
+        isDark ? const Color(0xFF303030) : const Color(0xFFEBEEF1),
     inversePrimary: accent,
     shadow: Colors.black,
     scrim: Colors.black,
@@ -290,6 +291,15 @@ ThemeData buildSaltTheme({
     brightness: brightness,
     fontFamily: fontFamily,
     colorScheme: scheme,
+    // 安卓端启用 Android 14+ 预测性返回手势动画（页面随返回手势缩放/退出，
+    // 可中途取消）；桌面端保持默认转场。
+    pageTransitionsTheme: android
+        ? const PageTransitionsTheme(
+            builders: <TargetPlatform, PageTransitionsBuilder>{
+              TargetPlatform.android: PredictiveBackPageTransitionsBuilder(),
+            },
+          )
+        : null,
     primaryColor: accent,
     canvasColor: scheme.surface,
     scaffoldBackgroundColor: scheme.surface,
@@ -573,7 +583,8 @@ ThemeData buildSaltTheme({
       shape: RoundedRectangleBorder(borderRadius: radiusSmall),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16.0),
       titleTextStyle: style(fontSize: bodySize, color: textColor),
-      subtitleTextStyle: style(fontSize: SaltTokens.subTextSize, color: subText),
+      subtitleTextStyle:
+          style(fontSize: SaltTokens.subTextSize, color: subText),
       iconColor: subText,
       minLeadingWidth: 24,
     ),
@@ -636,9 +647,7 @@ class SaltSwitcher extends StatelessWidget {
       toggled: value,
       enabled: enabled,
       child: MouseRegion(
-        cursor: enabled
-            ? SystemMouseCursors.click
-            : SystemMouseCursors.basic,
+        cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: enabled ? () => onChanged!(!value) : null,
@@ -683,6 +692,83 @@ class SaltSwitcher extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// SaltUI 精致图标按钮：圆角方形（或圆形）浅色底 + 极细描边，
+/// 激活态使用主题高亮色着色并带柔和底光，用于播放页等功能控制按钮。
+class SaltIconButton extends StatelessWidget {
+  const SaltIconButton({
+    super.key,
+    required this.icon,
+    required this.onPressed,
+    this.tooltip,
+    this.active = false,
+    this.size = 46.0,
+    this.iconSize = 22.0,
+    this.iconFill = 0.0,
+    this.circle = false,
+  });
+
+  final IconData icon;
+  final VoidCallback? onPressed;
+  final String? tooltip;
+  final bool active;
+  final double size;
+  final double iconSize;
+  final double iconFill;
+  final bool circle;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final enabled = onPressed != null;
+
+    final Color background = active
+        ? scheme.primary.withValues(alpha: dark ? 0.20 : 0.13)
+        : scheme.onSurface.withValues(alpha: dark ? 0.065 : 0.05);
+    final Color borderColor = active
+        ? scheme.primary.withValues(alpha: dark ? 0.42 : 0.30)
+        : scheme.onSurface.withValues(alpha: dark ? 0.07 : 0.06);
+    final Color foreground =
+        active ? scheme.primary : scheme.onSurface.withValues(alpha: 0.88);
+
+    final shape = circle
+        ? const CircleBorder()
+        : RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(size * 0.32),
+            side: BorderSide(color: borderColor, width: 1.0),
+          );
+
+    final button = Opacity(
+      opacity: enabled ? 1.0 : 0.38,
+      child: Material(
+        color: background,
+        shape: circle
+            ? CircleBorder(side: BorderSide(color: borderColor, width: 1.0))
+            : shape,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onPressed,
+          customBorder: circle ? const CircleBorder() : null,
+          child: SizedBox(
+            width: size,
+            height: size,
+            child: Icon(
+              icon,
+              size: iconSize,
+              color: foreground,
+              fill: iconFill,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (tooltip == null) return button;
+    return Tooltip(message: tooltip!, child: button);
   }
 }
 

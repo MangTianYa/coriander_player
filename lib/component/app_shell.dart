@@ -80,14 +80,13 @@ class _AppShell_Small extends StatelessWidget {
         final body = Column(
           children: [
             Expanded(child: page),
-            if (isPixelUi) ...[
+            if (isPixelUi)
               // Salt Player 风格安卓界面：底部为通栏迷你播放栏（无底部导航栏，
               // 导航通过页面左上角菜单按钮打开侧边抽屉）。
-              const SafeArea(
-                top: false,
-                child: MiniNowPlaying(),
-              ),
-            ] else
+              // 不再包 SafeArea：迷你播放栏背景延伸到手势导航栏（小白条）下方，
+              // 由 MiniNowPlaying 内部按底部安全区留白，实现沉浸式效果。
+              const MiniNowPlaying()
+            else
               const SafeArea(
                 top: false,
                 child: MiniNowPlaying(),
@@ -115,6 +114,9 @@ class _AppShell_Small extends StatelessWidget {
                   ),
                 ),
           drawer: const SideNav(),
+          // 安卓端禁用左边缘拖拽打开抽屉：系统返回手势同样从屏幕边缘触发，
+          // 两者会互相抢占导致误触返回；抽屉改由页面左上角菜单按钮打开。
+          drawerEnableOpenDragGesture: !isAndroid,
           // 抽屉使用独立高斯模糊，外层遮罩保持较轻，使抽屉内的磨砂效果可见
           drawerScrimColor: Colors.black.withValues(alpha: 0.18),
           body: isAndroid ? SafeArea(bottom: false, child: body) : body,
@@ -150,14 +152,16 @@ class _AppShell_Large extends StatelessWidget {
               ),
             ),
             if (isPixelUi)
-              const SafeArea(
-                top: false,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(8.0, 0.0, 8.0, 8.0),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.all(Radius.circular(24.0)),
-                    child: MiniNowPlaying(),
-                  ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  8.0,
+                  0.0,
+                  8.0,
+                  8.0 + MediaQuery.paddingOf(context).bottom,
+                ),
+                child: const ClipRRect(
+                  borderRadius: BorderRadius.all(Radius.circular(24.0)),
+                  child: MiniNowPlaying(),
                 ),
               )
             else

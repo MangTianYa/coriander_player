@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:coriander_player/app_paths.dart' as app_paths;
 import 'package:coriander_player/component/pixel_ui.dart';
+import 'package:coriander_player/page/now_playing_page/page.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/play_service/playback_service.dart';
 import 'package:coriander_player/src/bass/bass_player.dart';
@@ -30,6 +32,10 @@ class _MiniNowPlayingState extends State<MiniNowPlaying> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final isAndroid = Platform.isAndroid;
+    // 安卓端手势导航小白条沉浸：播放栏背景延伸到系统导航栏下方，
+    // 内部再用底部安全区留白，避免按钮被小白条遮挡。
+    final bottomInset = isAndroid ? MediaQuery.paddingOf(context).bottom : 0.0;
     // 启用自定义背景时，主题配色已替换为半透明版本（见 BackgroundProvider）
     // RepaintBoundary 隔离迷你播放栏，进度条每 50ms 刷新时不会连带重绘整页背景
     return RepaintBoundary(
@@ -53,7 +59,7 @@ class _MiniNowPlayingState extends State<MiniNowPlaying> {
           color: scheme.surfaceContainerLow,
           child: DecoratedBox(
             decoration: BoxDecoration(
-              // Pixel 风格下迷你播放栏为圆角卡片，无需顶部分割线
+              // Pixel / 安卓 Salt 风格下迷你播放栏无顶部分割线
               border: isPixelUi
                   ? null
                   : Border(
@@ -62,39 +68,71 @@ class _MiniNowPlayingState extends State<MiniNowPlaying> {
                       ),
                     ),
             ),
-            child: SizedBox(
-              height: 84.0,
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final width = constraints.maxWidth;
-                  // 手机竖屏（Salt Player 风格底部播放栏）：顶部细进度条 +
-                  // 封面信息 + 上一曲 / 播放(纯图标) / 下一曲 / 播放列表按钮
-                  if (width < 600.0) {
-                    return Column(
-                      children: [
-                        const _MiniSeekBar(),
-                        const Expanded(
-                          child: Padding(
-                            padding: EdgeInsets.fromLTRB(10.0, 0.0, 4.0, 0.0),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: _NowPlayingInfoSection(compact: true),
-                                ),
-                                _PreviousButton(),
-                                _PlayPauseButton(compact: true),
-                                _NextButton(),
-                                _QueueButton(),
-                              ],
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final maxWidth = constraints.maxWidth;
+                // 手机竖屏极简播放栏（参考 Salt Player 主页播放控件）：
+                // 圆角封面 + 歌名/副标题 + 播放/暂停 + 播放列表按钮
+                if (maxWidth < 600.0) {
+                  if (!isAndroid) {
+                    // 桌面端窄窗口保持原布局：顶部细进度条 +
+                    // 封面信息 + 上一曲 / 播放 / 下一曲 / 播放列表
+                    return SizedBox(
+                      height: 84.0,
+                      child: Column(
+                        children: [
+                          const _MiniSeekBar(),
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                  10.0, 0.0, 4.0, 0.0),
+                              child: Row(
+                                children: const [
+                                  Expanded(
+                                    child:
+                                        _NowPlayingInfoSection(compact: true),
+                                  ),
+                                  _PreviousButton(),
+                                  _PlayPauseButton(compact: true),
+                                  _NextButton(),
+                                  _QueueButton(),
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     );
                   }
-                  final showVolumeSlider = width >= 860;
-                  final compact = width < 700;
-                  return Padding(
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        height: 68.0,
+                        child: Padding(
+                          padding:
+                              const EdgeInsets.fromLTRB(12.0, 0.0, 6.0, 0.0),
+                          child: Row(
+                            children: const [
+                              Expanded(
+                                child: _NowPlayingInfoSection(compact: true),
+                              ),
+                              _PlayPauseButton(compact: true),
+                              _QueueButton(),
+                            ],
+                          ),
+                        ),
+                      ),
+                      // 系统手势导航栏安全区（背景色继续延伸，保持沉浸）
+                      SizedBox(height: bottomInset),
+                    ],
+                  );
+                }
+                final showVolumeSlider = maxWidth >= 860;
+                final compactWide = maxWidth < 700;
+                return SizedBox(
+                  height: 84.0,
+                  child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 12.0),
                     child: Row(
                       children: [
@@ -103,9 +141,9 @@ class _MiniNowPlayingState extends State<MiniNowPlaying> {
                           child: _NowPlayingInfoSection(),
                         ),
                         Expanded(
-                          flex: compact ? 5 : 4,
+                          flex: compactWide ? 5 : 4,
                           child: _NowPlayingCenterControls(
-                            compact: compact,
+                            compact: compactWide,
                           ),
                         ),
                         if (showVolumeSlider)
@@ -123,9 +161,9 @@ class _MiniNowPlayingState extends State<MiniNowPlaying> {
                           ),
                       ],
                     ),
-                  );
-                },
-              ),
+                  ),
+                );
+              },
             ),
           ),
         ),
@@ -144,15 +182,15 @@ class _NowPlayingInfoSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final playbackService = PlayService.instance.playbackService;
-    final coverSize = compact ? 44.0 : 52.0;
+    final coverSize = 52.0;
 
     return InkWell(
-      borderRadius: BorderRadius.circular(8.0),
+      borderRadius: BorderRadius.circular(10.0),
       onTap: () => context.push(app_paths.NOW_PLAYING_PAGE),
       child: Padding(
         padding: EdgeInsets.symmetric(
           horizontal: 4.0,
-          vertical: compact ? 2.0 : 6.0,
+          vertical: compact ? 0.0 : 6.0,
         ),
         child: ListenableBuilder(
           listenable: playbackService,
@@ -174,11 +212,12 @@ class _NowPlayingInfoSection extends StatelessWidget {
                           ConnectionState.done => snapshot.data == null
                               ? placeholder
                               : ClipRRect(
-                                  borderRadius: BorderRadius.circular(8.0),
+                                  borderRadius: BorderRadius.circular(10.0),
                                   child: Image(
                                     image: snapshot.data!,
                                     width: coverSize,
                                     height: coverSize,
+                                    fit: BoxFit.cover,
                                     errorBuilder: (_, __, ___) => placeholder,
                                   ),
                                 ),
@@ -212,8 +251,9 @@ class _NowPlayingInfoSection extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: scheme.onSurface,
-                          fontSize: compact ? 16.0 : 15.0,
+                          fontSize: compact ? 16.5 : 15.0,
                           fontWeight: FontWeight.w600,
+                          letterSpacing: 0.1,
                         ),
                       ),
                       const SizedBox(height: 2.0),
@@ -225,7 +265,7 @@ class _NowPlayingInfoSection extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: scheme.onSurfaceVariant,
-                          fontSize: 12.0,
+                          fontSize: compact ? 12.5 : 12.0,
                         ),
                       ),
                     ],
@@ -435,14 +475,14 @@ class _PlayPauseButton extends StatelessWidget {
           ),
         );
         if (compact) {
-          // Salt Player 风格：纯白色图标播放键（无圆形底色）
+          // Salt Player 极简底栏：纯图标播放键（无圆形底色）
           return IconButton(
             tooltip: playerState == PlayerState.playing ? "暂停" : "播放",
             onPressed: onTap,
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints.tightFor(
-              width: 42.0,
-              height: 44.0,
+              width: 46.0,
+              height: 46.0,
             ),
             iconSize: 32.0,
             color: Theme.of(context).colorScheme.onSurface,
@@ -469,7 +509,7 @@ class _PlayPauseButton extends StatelessWidget {
   }
 }
 
-/// 播放列表按钮：打开正在播放页（Salt Player 底栏样式）。
+/// 播放列表按钮：打开正在播放页的播放列表视图（Salt Player 底栏样式）。
 class _QueueButton extends StatelessWidget {
   const _QueueButton();
 
@@ -478,12 +518,15 @@ class _QueueButton extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return IconButton(
       tooltip: "播放列表",
-      visualDensity: VisualDensity.compact,
       padding: EdgeInsets.zero,
-      constraints: const BoxConstraints.tightFor(width: 40.0, height: 40.0),
-      iconSize: 24.0,
-      onPressed: () => context.push(app_paths.NOW_PLAYING_PAGE),
-      icon: const Icon(Symbols.queue_music),
+      constraints: const BoxConstraints.tightFor(width: 46.0, height: 46.0),
+      iconSize: 25.0,
+      onPressed: () {
+        // 直接进入正在播放页的播放列表视图
+        pendingNowPlayingView = NowPlayingViewMode.withPlaylist;
+        context.push(app_paths.NOW_PLAYING_PAGE);
+      },
+      icon: const Icon(Symbols.format_list_bulleted),
       color: scheme.onSurface,
     );
   }
@@ -569,10 +612,10 @@ class _MiniSeekBarState extends State<_MiniSeekBar> {
                             scheme.onSurfaceVariant.withValues(alpha: 0.24),
                         thumbColor: scheme.primary,
                         overlayColor: scheme.primary.withValues(alpha: 0.12),
-                        disabledActiveTrackColor: scheme.onSurfaceVariant
-                            .withValues(alpha: 0.35),
-                        disabledInactiveTrackColor: scheme.onSurfaceVariant
-                            .withValues(alpha: 0.16),
+                        disabledActiveTrackColor:
+                            scheme.onSurfaceVariant.withValues(alpha: 0.35),
+                        disabledInactiveTrackColor:
+                            scheme.onSurfaceVariant.withValues(alpha: 0.16),
                         disabledThumbColor:
                             scheme.onSurfaceVariant.withValues(alpha: 0.4),
                       ),
@@ -715,8 +758,8 @@ class _BottomBarProgressState extends State<_BottomBarProgress> {
                                   .withValues(alpha: 0.16),
                               disabledThumbColor: scheme.onSurfaceVariant
                                   .withValues(alpha: 0.5),
-                              overlayColor: scheme.primary
-                                  .withValues(alpha: 0.12),
+                              overlayColor:
+                                  scheme.primary.withValues(alpha: 0.12),
                             ),
                             child: Slider(
                               min: 0.0,
@@ -862,4 +905,3 @@ class _BottomBarVolumeState extends State<_BottomBarVolume> {
     );
   }
 }
-

@@ -156,6 +156,16 @@ Future<void> main() async {
   WidgetsBinding.instance.addObserver(AppLifecycleSaver());
 
   if (Platform.isAndroid) {
+    // 沉浸式边到边：内容延伸到状态栏与手势导航栏（小白条）下方，系统栏透明
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    SystemChrome.setSystemUIOverlayStyle(
+      const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        systemNavigationBarColor: Colors.transparent,
+        systemNavigationBarDividerColor: Colors.transparent,
+        systemNavigationBarContrastEnforced: false,
+      ),
+    );
     // 申请读取本地音频权限（Android 13+ 为 READ_MEDIA_AUDIO）与通知权限，
     // 不阻塞启动，结果由系统弹窗异步处理。
     const channel = MethodChannel("coriander_player/platform");

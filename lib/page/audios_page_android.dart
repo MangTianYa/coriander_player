@@ -119,8 +119,9 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
     _list = (query.isEmpty || !_searching)
         ? all
         : all
-            .where((a) =>
-                "${a.title}\n${a.artist}\n${a.album}".toLowerCase().contains(query))
+            .where((a) => "${a.title}\n${a.artist}\n${a.album}"
+                .toLowerCase()
+                .contains(query))
             .toList();
 
     // 字母索引：按标题首字符分组（非 A-Z 归入 #）
@@ -216,8 +217,7 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
       showDragHandle: true,
       isScrollControlled: true,
       builder: (sheetContext) {
-        Widget item(IconData icon, String text, VoidCallback onTap) =>
-            ListTile(
+        Widget item(IconData icon, String text, VoidCallback onTap) => ListTile(
               leading: Icon(icon, color: scheme.onSurfaceVariant),
               title: Text(text),
               onTap: onTap,
@@ -368,7 +368,8 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16.0, 8.0, 16.0, 2.0),
-            child: _searching ? _buildSearchRow(scheme) : _buildTitleRow(scheme),
+            child:
+                _searching ? _buildSearchRow(scheme) : _buildTitleRow(scheme),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(12.0, 0.0, 8.0, 2.0),
@@ -401,8 +402,7 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
                           return _SaltAudioRow(
                             audio: audio,
                             playing: audio.path == nowPath,
-                            onTap: () =>
-                                playbackService.play(i, _list),
+                            onTap: () => playbackService.play(i, _list),
                             onLongPress: () => _showActions(context, audio),
                             onMore: () => _showActions(context, audio),
                             onAddNext: () {
@@ -875,38 +875,23 @@ class _SaltAudioRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 4.0),
-              // 下一首播放
-              InkResponse(
-                radius: 20.0,
-                onTap: onAddNext,
-                child: Container(
-                  width: 26.0,
-                  height: 26.0,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: scheme.onSurfaceVariant.withValues(alpha: 0.55),
-                      width: 1.2,
-                    ),
-                  ),
-                  child: Icon(
-                    Symbols.add,
-                    size: 16.0,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
+              // 下一首播放 / 更多：与播放页一致的精致圆形浅底按钮
+              SaltIconButton(
+                tooltip: "下一首播放",
+                icon: Symbols.add,
+                iconSize: 17.0,
+                size: 32.0,
+                circle: true,
+                onPressed: onAddNext,
               ),
-              IconButton(
+              const SizedBox(width: 2.0),
+              SaltIconButton(
                 tooltip: "更多",
+                icon: Symbols.more_vert,
+                iconSize: 18.0,
+                size: 32.0,
+                circle: true,
                 onPressed: onMore,
-                icon: const Icon(Symbols.more_vert, size: 20.0),
-                color: scheme.onSurfaceVariant,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints.tightFor(
-                  width: 34.0,
-                  height: 40.0,
-                ),
-                visualDensity: VisualDensity.compact,
               ),
             ],
           ),
@@ -930,7 +915,8 @@ class _Cover extends StatelessWidget {
         color: scheme.surfaceContainerHigh,
         borderRadius: BorderRadius.circular(10.0),
       ),
-      child: Icon(Symbols.music_note, size: 22.0, color: scheme.onSurfaceVariant),
+      child:
+          Icon(Symbols.music_note, size: 22.0, color: scheme.onSurfaceVariant),
     );
     return ClipRRect(
       borderRadius: BorderRadius.circular(10.0),

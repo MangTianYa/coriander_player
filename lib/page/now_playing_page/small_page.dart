@@ -33,6 +33,24 @@ class _NowPlayingPage_SmallState extends State<_NowPlayingPage_Small> {
   /// 安卓端进入播放页固定从封面页开始，左右滑动在封面 / 歌词 / 播放列表之间切换
   NowPlayingViewMode _androidView = NowPlayingViewMode.onlyMain;
 
+  @override
+  void initState() {
+    super.initState();
+    // 从主页播放栏的播放列表按钮进入时直接显示播放列表视图
+    final pending = pendingNowPlayingView;
+    if (pending != null) {
+      pendingNowPlayingView = null;
+      _androidView = pending;
+      if (!Platform.isAndroid) {
+        views = switch (pending) {
+          NowPlayingViewMode.onlyMain => viewOnlyMain,
+          NowPlayingViewMode.withLyric => viewWithLyric,
+          NowPlayingViewMode.withPlaylist => viewWithPlaylist,
+        };
+      }
+    }
+  }
+
   /// 安卓端视图切换动画的滑动方向：+1 新页从右侧进入，-1 从左侧进入
   int _androidSlideDir = 1;
 
@@ -143,6 +161,7 @@ class _NowPlayingPage_SmallState extends State<_NowPlayingPage_Small> {
     return Column(
       children: [
         _NowPlayingTitleBar(
+          lyricsActive: _androidView == NowPlayingViewMode.withLyric,
           onLyricsTap: () => changeView(
             _androidView == NowPlayingViewMode.withLyric
                 ? NowPlayingViewMode.onlyMain
@@ -172,6 +191,7 @@ class _NowPlayingPage_SmallState extends State<_NowPlayingPage_Small> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _NowPlayingTitleBar(
+                  lyricsActive: _androidView == NowPlayingViewMode.withLyric,
                   onLyricsTap: () => changeView(
                     _androidView == NowPlayingViewMode.withLyric
                         ? NowPlayingViewMode.onlyMain
@@ -310,15 +330,14 @@ class _NowPlayingPlaylistSwitch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return IconButton(
+    return SaltIconButton(
       tooltip: active ? "收起播放列表" : "播放列表",
+      active: active,
+      icon: Platform.isAndroid
+          ? Symbols.format_list_bulleted
+          : Symbols.queue_music,
+      iconFill: active ? 1.0 : 0.0,
       onPressed: onTap,
-      icon: Icon(
-        Platform.isAndroid ? Symbols.format_list_bulleted : Symbols.queue_music,
-        fill: active ? 1 : 0,
-      ),
-      color: active ? scheme.primary : scheme.onSecondaryContainer,
     );
   }
 }

@@ -5,8 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioAttributes
@@ -62,6 +64,10 @@ class MediaPlaybackService : Service() {
         private var focusPausePending = false
         private var wakeLock: PowerManager.WakeLock? = null
         private var focusListener: AudioManager.OnAudioFocusChangeListener? = null
+
+        // 耳机拔出 / 蓝牙音频断开监听：收到 ACTION_AUDIO_BECOMING_NOISY 时立即暂停，
+        // 避免声音突然从扬声器外放。
+        private var noisyReceiver: BroadcastReceiver? = null
 
         // 通知内容缓存：进度更新不需要每秒重建通知（进度由 MediaSession PlaybackState 提供）
         private var lastNotifiedPlaying: Boolean? = null
@@ -602,6 +608,45 @@ class MediaPlaybackService : Service() {
         running = true
         ensureChannel(this)
         ensureSession(applicationContext)
+        registerNoisyReceiver()
+    }
+
+    /// 监听耳机拔出 / 蓝牙音频断开：系统在音频输出从耳机切换到扬声器前
+    /// 发送 ACTION_AUDIO_BECOMING_NOISY，此时立即暂停播放，防止外放。
+    private fun registerNoisyReceiver() {
+        if (noisyReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != AudioManager.ACTION_AUDIO_BECOMING_NOISY) return
+                android.util.Log.i("CorianderPlayer", "audio becoming noisy: pause playback")
+                // 属于用户/设备被动暂停：清除焦点恢复标记，避免后续 AUDIOFOCUS_GAIN 自动续播
+                pausedByFocusLoss = false
+                focusPausePending = false
+                if (isPlaying) sendAction("pause")
+            }
+        }
+        try {
+            val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                registerReceiver(receiver, filter)
+            }
+            noisyReceiver = receiver
+        } catch (e: Throwable) {
+            android.util.Log.w("CorianderPlayer", "register noisy receiver failed: ${e.message}")
+            noisyReceiver = null
+        }
+    }
+
+    private fun unregisterNoisyReceiver() {
+        val receiver = noisyReceiver ?: return
+        noisyReceiver = null
+        try {
+            unregisterReceiver(receiver)
+        } catch (_: Throwable) {
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -654,6 +699,7 @@ class MediaPlaybackService : Service() {
         running = false
         pausedByFocusLoss = false
         focusPausePending = false
+        unregisterNoisyReceiver()
         mainHandler.removeCallbacks(notifyRunnable)
         pendingNotifyContext = null
         releaseWakeLock()

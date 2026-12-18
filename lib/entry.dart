@@ -5,6 +5,7 @@ import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/component/custom_background.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/component/app_shell.dart';
+import 'package:coriander_player/component/predictive_back_transition.dart';
 import 'package:coriander_player/page/album_detail_page.dart';
 import 'package:coriander_player/page/albums_page.dart';
 import 'package:coriander_player/page/artist_detail_page.dart';
@@ -49,12 +50,16 @@ class SlideTransitionPage<T> extends CustomTransitionPage<T> {
 
   /// 原有滑动动画；自定义背景启用时页面底色透明（由全局背景层统一着色），
   /// 切换期间隐藏被覆盖的旧页面，避免新旧内容重叠产生重影。
+  ///
+  /// 外层包裹 [PredictiveBackTransition]：安卓预测性返回手势进行时，
+  /// 路由动画进度会随手指实时变化，页面过渡跟随手势滑动/淡出，可中途取消。
   static Widget _transitionsBuilder(
     BuildContext context,
     Animation<double> animation,
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
+    final navigator = Navigator.maybeOf(context);
     final tween = Tween(
       begin: const Offset(0, 0.10),
       end: const Offset(0, 0),
@@ -63,13 +68,21 @@ class SlideTransitionPage<T> extends CustomTransitionPage<T> {
       CurvedAnimation(parent: animation, curve: Curves.fastOutSlowIn),
     );
     final fade = CurvedAnimation(parent: animation, curve: Curves.easeOut);
-    return AnimatedBuilder(
-      animation: Listenable.merge([slide, secondaryAnimation]),
+    final transition = AnimatedBuilder(
+      animation: Listenable.merge([
+        slide,
+        secondaryAnimation,
+        if (navigator != null) navigator.userGestureInProgressNotifier,
+      ]),
       child: child,
       builder: (context, child) {
+        // 预测性返回手势进行中：保留底层旧页面可见，让上层页面随手指退出时
+        // 露出上一页，而不是露出空白背景。
+        final backGesture = navigator?.userGestureInProgress ?? false;
         // 每帧动态判断背景状态，兼容「先打开页面再启用背景」的情况。
         final hideOldPage = BackgroundProvider.instance.isActive &&
-            secondaryAnimation.value > 0.0;
+            secondaryAnimation.value > 0.0 &&
+            !backGesture;
         return Opacity(
           opacity: hideOldPage ? 0.0 : 1.0,
           child: FadeTransition(
@@ -79,6 +92,7 @@ class SlideTransitionPage<T> extends CustomTransitionPage<T> {
         );
       },
     );
+    return PredictiveBackTransition(child: transition);
   }
 }
 
@@ -167,7 +181,8 @@ class Entry extends StatelessWidget {
                               color: baseScheme.surface.withValues(
                                 alpha: Platform.isAndroid
                                     ? bg.scrimOpacity
-                                    : bg.desktopScrimAlpha(baseTheme.brightness),
+                                    : bg.desktopScrimAlpha(
+                                        baseTheme.brightness),
                               ),
                             ),
                           ],
@@ -199,6 +214,7 @@ class Entry extends StatelessWidget {
           reverseTransitionDuration: const Duration(milliseconds: 300),
           transitionsBuilder: (context, animation, secondaryAnimation, child) {
             // 底部导航切换动画：新页面淡入并轻微上移
+            final navigator = Navigator.maybeOf(context);
             final fade =
                 CurvedAnimation(parent: animation, curve: Curves.easeOut);
             final slide = Tween(
@@ -213,12 +229,17 @@ class Entry extends StatelessWidget {
             );
             // 打开播放页时主界面快速淡出隐藏，避免透过半透明播放页看到
             // 重影；关闭播放页时在末尾淡入恢复。
+            // 预测性返回手势进行中保持主界面可见（播放页随手指下滑时露出主界面）。
             // 每帧动态判断背景状态，兼容「先打开页面再启用背景」的情况。
             return AnimatedBuilder(
-              animation: secondaryAnimation,
+              animation: Listenable.merge([
+                secondaryAnimation,
+                if (navigator != null) navigator.userGestureInProgressNotifier,
+              ]),
               child: animatedChild,
               builder: (context, child) {
                 if (!BackgroundProvider.instance.isActive) return child!;
+                if (navigator?.userGestureInProgress ?? false) return child!;
                 final s = secondaryAnimation.value;
                 final opacity = s <= 0.0
                     ? 1.0
@@ -378,14 +399,16 @@ class Entry extends StatelessWidget {
               end: const Offset(0, 0),
             );
 
-            return SlideTransition(
-              position: tween.animate(
-                CurvedAnimation(
-                  parent: animation,
-                  curve: Curves.fastOutSlowIn,
+            return PredictiveBackTransition(
+              child: SlideTransition(
+                position: tween.animate(
+                  CurvedAnimation(
+                    parent: animation,
+                    curve: Curves.fastOutSlowIn,
+                  ),
                 ),
+                child: child,
               ),
-              child: child,
             );
           },
           child: const NowPlayingPage(),
