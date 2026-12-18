@@ -179,21 +179,10 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
             sortMethod: _sortMethod,
             sortOrder: _sortOrder,
             refreshing: widget.refreshing,
-            onRefresh: () {
-              Navigator.of(routeContext).pop();
-              if (!widget.refreshing) widget.onRefresh?.call();
-            },
-            onSelectSort: (method) {
-              Navigator.of(routeContext).pop();
-              _setSort(method);
-            },
-            onSelectOrder: (order) {
-              Navigator.of(routeContext).pop();
-              _setSortOrder(order);
-            },
-            onSwitchView: () {
-              Navigator.of(routeContext).pop();
-            },
+            onRefresh: widget.onRefresh,
+            onSelectSort: _setSort,
+            onSelectOrder: _setSortOrder,
+            onSwitchView: () {},
           );
         },
         transitionsBuilder: (context, animation, secondaryAnimation, child) {
@@ -702,8 +691,9 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
 }
 
 /// 歌曲页二级菜单：全屏覆盖主页面，收纳刷新音乐库、切换视图、
-/// 排序方式与排序方向；点击任一功能后执行并返回主页面。
-class _SaltAudiosMenuPage extends StatelessWidget {
+/// 排序方式与排序方向；点击功能只在菜单内生效并更新选中态，
+/// 不自动返回主页面，由用户通过返回键 / 返回手势 / 左上角返回按钮退出。
+class _SaltAudiosMenuPage extends StatefulWidget {
   const _SaltAudiosMenuPage({
     required this.sortMethod,
     required this.sortOrder,
@@ -717,10 +707,43 @@ class _SaltAudiosMenuPage extends StatelessWidget {
   final int sortMethod;
   final SortOrder sortOrder;
   final bool refreshing;
-  final VoidCallback onRefresh;
+  final Future<void> Function()? onRefresh;
   final ValueChanged<int> onSelectSort;
   final ValueChanged<SortOrder> onSelectOrder;
   final VoidCallback onSwitchView;
+
+  @override
+  State<_SaltAudiosMenuPage> createState() => _SaltAudiosMenuPageState();
+}
+
+class _SaltAudiosMenuPageState extends State<_SaltAudiosMenuPage> {
+  late int _sortMethod = widget.sortMethod;
+  late SortOrder _sortOrder = widget.sortOrder;
+  late bool _refreshing = widget.refreshing;
+
+  void _selectSort(int method) {
+    if (method != _sortMethod) {
+      setState(() => _sortMethod = method);
+    }
+    widget.onSelectSort(method);
+  }
+
+  void _selectOrder(SortOrder order) {
+    if (order != _sortOrder) {
+      setState(() => _sortOrder = order);
+    }
+    widget.onSelectOrder(order);
+  }
+
+  Future<void> _refresh() async {
+    if (_refreshing) return;
+    setState(() => _refreshing = true);
+    try {
+      await widget.onRefresh?.call();
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -763,8 +786,8 @@ class _SaltAudiosMenuPage extends StatelessWidget {
                       _MenuTile(
                         icon: Symbols.refresh,
                         title: "刷新音乐库",
-                        onTap: refreshing ? null : onRefresh,
-                        trailing: refreshing
+                        onTap: _refreshing ? null : _refresh,
+                        trailing: _refreshing
                             ? SizedBox(
                                 width: 18.0,
                                 height: 18.0,
@@ -778,7 +801,7 @@ class _SaltAudiosMenuPage extends StatelessWidget {
                       _MenuTile(
                         icon: Symbols.view_list,
                         title: "切换视图",
-                        onTap: onSwitchView,
+                        onTap: widget.onSwitchView,
                       ),
                     ],
                   ),
@@ -789,8 +812,8 @@ class _SaltAudiosMenuPage extends StatelessWidget {
                         _MenuTile(
                           icon: options[i].icon,
                           title: options[i].name,
-                          selected: i == sortMethod,
-                          onTap: () => onSelectSort(i),
+                          selected: i == _sortMethod,
+                          onTap: () => _selectSort(i),
                         ),
                     ],
                   ),
@@ -800,14 +823,14 @@ class _SaltAudiosMenuPage extends StatelessWidget {
                       _MenuTile(
                         icon: Symbols.arrow_upward,
                         title: "升序",
-                        selected: sortOrder == SortOrder.ascending,
-                        onTap: () => onSelectOrder(SortOrder.ascending),
+                        selected: _sortOrder == SortOrder.ascending,
+                        onTap: () => _selectOrder(SortOrder.ascending),
                       ),
                       _MenuTile(
                         icon: Symbols.arrow_downward,
                         title: "降序",
-                        selected: sortOrder == SortOrder.decending,
-                        onTap: () => onSelectOrder(SortOrder.decending),
+                        selected: _sortOrder == SortOrder.decending,
+                        onTap: () => _selectOrder(SortOrder.decending),
                       ),
                     ],
                   ),

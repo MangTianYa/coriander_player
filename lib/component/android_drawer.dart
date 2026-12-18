@@ -39,7 +39,6 @@ Future<void> scanMusicLibrary() async {
 class SaltAndroidDrawer extends StatelessWidget {
   const SaltAndroidDrawer({super.key});
 
-
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
@@ -101,8 +100,7 @@ class _DrawerGroup extends StatelessWidget {
         for (final item in items)
           _DrawerTile(
             item: item,
-            selected:
-                item.path != null && selectedPath.startsWith(item.path!),
+            selected: item.path != null && selectedPath.startsWith(item.path!),
             onTap: () =>
                 item.path != null ? onTap(item.path!) : item.onTap?.call(),
           ),
@@ -139,14 +137,10 @@ class _DrawerTile extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 10.0),
             child: Row(
               children: [
-                Container(
+                SizedBox(
                   width: 34.0,
                   height: 34.0,
-                  decoration: BoxDecoration(
-                    color: item.color,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(item.icon, size: 20.0, color: Colors.white),
+                  child: Icon(item.icon, size: 22.0, color: item.color),
                 ),
                 const SizedBox(width: 14.0),
                 Text(
@@ -181,11 +175,10 @@ class _RoundButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Tooltip(
       message: tooltip ?? "",
       child: Material(
-        color: scheme.onSurface.withValues(alpha: 0.08),
+        color: Colors.transparent,
         shape: const CircleBorder(),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -229,7 +222,6 @@ class _PillIcon extends StatelessWidget {
     );
   }
 }
-
 
 /// 固定侧栏（安卓横屏 / 平板）：与抽屉相同的分组卡片，不含关闭按钮。
 class SaltAndroidSidebar extends StatelessWidget {
@@ -310,10 +302,6 @@ class _DrawerBody extends StatelessWidget {
                         Container(
                           height: 44.0,
                           padding: const EdgeInsets.symmetric(horizontal: 4.0),
-                          decoration: BoxDecoration(
-                            color: scheme.onSurface.withValues(alpha: 0.08),
-                            borderRadius: BorderRadius.circular(22.0),
-                          ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -327,7 +315,8 @@ class _DrawerBody extends StatelessWidget {
                                       dark ? ThemeMode.light : ThemeMode.dark;
                                   ThemeProvider.instance.setThemeMode(target);
                                   AppSettings.instance.themeMode = target;
-                                  AppSettings.instance.useSystemThemeMode = false;
+                                  AppSettings.instance.useSystemThemeMode =
+                                      false;
                                   AppSettings.instance.saveSettings();
                                 },
                               ),
