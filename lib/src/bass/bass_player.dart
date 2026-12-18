@@ -7,6 +7,8 @@ import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/src/bass/bass_mix.dart' as BASS_MIX;
 import 'package:coriander_player/src/bass/bass_wasapi.dart' as BASS;
 import 'package:coriander_player/src/bass/exclusive_format.dart';
+import 'package:coriander_player/src/bass/usb_exclusive.dart';
+import 'package:coriander_player/src/bass/usb_exclusive_format.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:ffi/ffi.dart' as ffi;
 import 'package:path/path.dart' as path;
@@ -105,11 +107,35 @@ class BassPlayer {
   /// 独占模式下接入 WASAPI 的混音流句柄（源解码通道 → 混音/重采样 → WASAPI）。
   int? _exclusiveMixer;
 
+  /// 安卓 USB 独占输出（位完美）的 native 封装；仅 Android 加载，缺失时为 null。
+  AndroidUsbExclusiveOutput? _usbExclusive;
+
+  /// USB 独占引擎是否已成功 `usb_open`（暂停时仍为 true）。
+  bool _usbExclusiveOpened = false;
+
+  /// USB 独占模式是否使用数字音量（BASS 解码端软件增益）。
+  ///
+  /// false 时优先走 DAC 硬件音量（Feature Unit，保持位完美）；
+  /// DAC 不支持硬件音量时自动回退数字音量。
+  bool _usbDigitalVolume = false;
+
+  /// Kotlin 侧持有的 USB 设备文件描述符（native 只借用，不 close）。
+  int? _usbFd;
+
+  /// 最近一次 `usb_open` 协商出的输出格式（供信息行与 `playerState` 使用）。
+  int _usbRate = 0;
+  int _usbChannels = 0;
+  int _usbBitDepth = 0;
+
   String? _fPath;
   int? _fstream;
 
   /// 当前音源是否为网络流（URL）
   bool _fIsUrl = false;
+
+  /// 单曲循环是否已通过 BASS_SAMPLE_LOOP 标志交给 BASS 原生循环。
+  /// 新建解码流时会按该状态补设标志，避免曲末走 EOF→completed→重建通道。
+  bool _loopCurrent = false;
 
   /// 加载代次。每次调用 [setSource]/[setSourceAsync] 自增，
   /// 用于识别异步创建网络流期间用户又切歌的情况（丢弃过期的流句柄）。
@@ -121,7 +147,7 @@ class BassPlayer {
   /// 只有真正播放过（观察到 playing）之后，stopped 才视为播放结束。
   bool _hasStartedPlaying = false;
 
-  /// 是否启用独占模式（Windows：WASAPI 独占）。
+  /// 是否启用独占模式（Windows：WASAPI 独占；Android：USB 独占 · 位完美）。
   bool exclusiveMode = false;
 
   /// 用户音量（0~1，来自音量滑块），独立于音量平衡增益保存，
@@ -151,6 +177,26 @@ class BassPlayer {
   PlayerState get playerState {
     if (_fstream == null) {
       return PlayerState.unknown;
+    }
+
+    if (Platform.isAndroid && exclusiveMode) {
+      final active = _bass.BASS_ChannelIsActive(_fstream!);
+      if (!_usbExclusiveOpened) {
+        // 引擎尚未打开（刚 setSource / 切换曲目后）：解码通道会一直
+        // 报告 PLAYING，不能作为界面状态依据，否则界面卡在「播放中」，
+        // 点击按钮只会反复 pause() 而永远不会触发 start()。
+        return active == BASS.BASS_ACTIVE_STOPPED
+            ? PlayerState.stopped
+            : PlayerState.paused;
+      }
+      final usb = _usbExclusive!;
+      if (!usb.isStarted) return PlayerState.paused;
+      if (active == BASS.BASS_ACTIVE_STOPPED) {
+        // 解码已到 EOF，但环形缓冲 / 在途 URB 可能还有 1–2 秒数据：
+        // 必须等引擎排空后才报告 stopped，否则自动切歌会提前 1–2 秒。
+        return usb.isDrained ? PlayerState.stopped : PlayerState.playing;
+      }
+      return PlayerState.playing;
     }
 
     switch (_bass.BASS_ChannelIsActive(_fstream!)) {
@@ -312,6 +358,25 @@ class BassPlayer {
   /// - OpenSL ES：BASS_DEVICE_OPENSLES；
   /// - AudioTrack：BASS_DEVICE_AUDIOTRACK。
   void _initAndroidOutput() {
+    if (exclusiveMode) {
+      // USB 独占：BASS 只做解码，使用无声设备（device=0），避免占用系统音频输出；
+      // PCM 由 native 等时引擎经 usbfs 直接发往 DAC。
+      if (_bass.BASS_Init(0, 48000, 0, ffi.nullptr, ffi.nullptr) == 0) {
+        var code = _bass.BASS_ErrorGetCode();
+        if (code == BASS.BASS_ERROR_ALREADY) {
+          LOGGER.w(
+            "[bass android usb] output already initialized, freeing stale streams and retrying",
+          );
+          _bass.BASS_Free();
+          if (_bass.BASS_Init(0, 48000, 0, ffi.nullptr, ffi.nullptr) != 0) {
+            return;
+          }
+          code = _bass.BASS_ErrorGetCode();
+        }
+        throw FormatException("安卓 USB 独占初始化失败（无声设备，错误码 $code）。");
+      }
+      return;
+    }
     // AAudio 开关，改动在下次 BASS_Init 生效
     _bass.BASS_SetConfig(
       BASS.BASS_CONFIG_ANDROID_AAUDIO,
@@ -437,6 +502,12 @@ class BassPlayer {
           );
         }
       }
+
+      // USB 独占原生库（libcoriander_usb.so）：缺失时不影响共享输出
+      _usbExclusive = AndroidUsbExclusiveOutput.load();
+      if (_usbExclusive == null) {
+        LOGGER.w("[usb exclusive] libcoriander_usb.so 不可用，USB 独占功能禁用");
+      }
     } else {
       final bassLibPath = path.join(
         path.dirname(Platform.resolvedExecutable),
@@ -510,8 +581,13 @@ class BassPlayer {
   }
 
   /// true: 切换成功；false: 切换失败（已回退/恢复原模式）
-  bool useExclusiveMode(bool exclusive) {
-    // 独占模式仅支持 Windows（WASAPI 独占）；安卓端不提供独占输出
+  ///
+  /// [usbFd] 仅安卓 USB 独占使用：由 `PlaybackService` 通过 Kotlin 桥取得后传入。
+  bool useExclusiveMode(bool exclusive, {int? usbFd}) {
+    if (Platform.isAndroid) {
+      return _useAndroidUsbExclusiveMode(exclusive, usbFd: usbFd);
+    }
+    // 独占模式仅支持 Windows（WASAPI 独占）与 Android（USB 独占）
     if (!Platform.isWindows) return false;
     final prevState = exclusiveMode;
     if (prevState == exclusive) return true;
@@ -548,6 +624,84 @@ class BassPlayer {
       showTextOnSnackBar("无法切换独占模式：${_friendlyWasapiError(err)}");
     }
     return false;
+  }
+
+  /// 安卓 USB 独占模式切换（与 Windows WASAPI 切换逻辑同构）。
+  ///
+  /// 开启时要求已持有 Kotlin 桥打开的 USB 设备 fd（[usbFd] 或上次缓存的 `_usbFd`）；
+  /// 切换过程中只关闭 native 引擎（`usb_close`），**不**释放 Kotlin 设备连接。
+  bool _useAndroidUsbExclusiveMode(bool exclusive, {int? usbFd}) {
+    final prevExclusive = exclusiveMode;
+    if (prevExclusive == exclusive) {
+      if (exclusive && usbFd != null) _usbFd = usbFd;
+      return true;
+    }
+    if (exclusive) {
+      if (_usbExclusive == null) {
+        showTextOnSnackBar(usbExclusiveErrorText(kUsbErrLibUnavailable));
+        return false;
+      }
+      final fd = usbFd ?? _usbFd;
+      if (fd == null || fd < 0) {
+        showTextOnSnackBar(usbExclusiveErrorText(kUsbErrNoFd));
+        return false;
+      }
+      _usbFd = fd;
+    }
+
+    final lastPath = _fPath;
+    final lastUrl = _fIsUrl;
+    final lastPos = position;
+    final prevState = playerState;
+    final wasPlaying = prevState == PlayerState.playing ||
+        prevState == PlayerState.stalled ||
+        prevState == PlayerState.pausedDevice;
+
+    void restoreSource() {
+      if (lastPath == null) return;
+      setSource(lastPath, isUrl: lastUrl);
+      setVolumeDsp(AppPreference.instance.playbackPref.volumeDsp);
+      if (lastPos > 0) seek(lastPos);
+      if (wasPlaying) start();
+    }
+
+    try {
+      _positionUpdater?.cancel();
+      _positionUpdater = null;
+      _closeUsbOutput();
+      if (_fstream != null) {
+        freeFStream();
+        _fstream = null;
+      }
+      if (_bass.BASS_Free() == 0) {
+        LOGGER.w(
+          "[usb exclusive] BASS_Free failed: ${_bass.BASS_ErrorGetCode()}",
+        );
+      }
+      exclusiveMode = exclusive;
+      _bassInit();
+      restoreSource();
+      if (!exclusive) _usbFd = null;
+      // 独占启动失败时 start() 会自动回退到共享输出
+      return exclusiveMode == exclusive;
+    } catch (err, trace) {
+      LOGGER.e("[usb exclusive] switch failed: $err", stackTrace: trace);
+      exclusiveMode = prevExclusive;
+      _closeUsbOutput();
+      try {
+        try {
+          _bass.BASS_Free();
+        } catch (_) {}
+        _bassInit();
+        restoreSource();
+      } catch (e, t) {
+        LOGGER.e("[usb exclusive] restore failed: $e", stackTrace: t);
+      }
+      showTextOnSnackBar(
+        "无法切换 USB 独占模式：${err.toString().replaceFirst('FormatException: ', '')}",
+      );
+      return false;
+    }
   }
 
   /// if setSource has been called once,
@@ -604,7 +758,9 @@ class BassPlayer {
       _fstream = handle;
       _fPath = path;
       _fIsUrl = isUrl;
+      _applyLoopFlag();
       _applyVolume();
+      _attachUsbChannel(handle);
     } else {
       _fstream = null;
       _fPath = null;
@@ -712,7 +868,9 @@ class BassPlayer {
       _fstream = handle;
       _fPath = path;
       _fIsUrl = true;
+      _applyLoopFlag();
       _applyVolume();
+      _attachUsbChannel(handle);
     } else {
       _fstream = null;
       _fPath = null;
@@ -735,12 +893,48 @@ class BassPlayer {
     );
   }
 
+  /// 单曲循环开关：直接给当前解码流设置/清除 [BASS.BASS_SAMPLE_LOOP]。
+  ///
+  /// 由 BASS 在曲末无缝回绕，不再走 EOF→completed→重建解码通道；
+  /// 重建会清空 USB 独占的环形缓冲并产生 100~200ms 静音断流（96k 实测约 182ms）。
+  void setLoopCurrent(bool loop) {
+    if (_loopCurrent == loop) return;
+    _loopCurrent = loop;
+    _applyLoopFlag();
+  }
+
+  void _applyLoopFlag() {
+    final ch = _fstream;
+    if (ch == null) return;
+    _bass.BASS_ChannelFlags(
+      ch,
+      _loopCurrent ? BASS.BASS_SAMPLE_LOOP : 0,
+      BASS.BASS_SAMPLE_LOOP,
+    );
+  }
+
   /// [BASS_ATTRIB_VOLDSP] attribute does have direct effect on decoding/recording channels.
   /// 实际写入的是「用户音量 × 音量平衡增益」，支持大于 1 的放大（峰值已由调用方限制）。
+  ///
+  /// 安卓 USB 独占：用户选择数字音量或 DAC 不支持硬件音量时写软件增益；
+  /// 否则强制 1.0 保持位完美，音量改由 DAC 硬件 Feature Unit 控制。
   void _applyVolume() {
     if (_fstream == null) return;
 
-    final effective = (_volumeDsp * _balanceGain).clamp(0.0, 16.0).toDouble();
+    final usbExclusive = Platform.isAndroid && exclusiveMode;
+    final double effective;
+    if (usbExclusive) {
+      // 独占模式：BASS 解码保持 1.0；数字音量由 native 生产者按 10ms 线性平滑
+      // 施加到采样上（音量键/滑块连续调节无爆音、无电流音）；硬件音量模式下
+      // 软件增益同样为 1.0（位完美）。
+      effective = 1.0;
+      final gain = usbUsesDigitalVolume
+          ? (_volumeDsp * _balanceGain).clamp(0.0, 1.0).toDouble()
+          : 1.0;
+      _usbExclusive?.setGain(gain);
+    } else {
+      effective = (_volumeDsp * _balanceGain).clamp(0.0, 16.0).toDouble();
+    }
     if (_bass.BASS_ChannelSetAttribute(
           _fstream!,
           BASS.BASS_ATTRIB_VOLDSP,
@@ -769,19 +963,250 @@ class BassPlayer {
     _applyVolume();
   }
 
-  /// 读取通道的采样率与声道数。
-  ({int freq, int chans}) _channelFormat(int handle) {
+  /// 读取通道的采样率、声道数与原始位深。
+  ///
+  /// `origres` 为源文件原始位深（如 16/24/32）；无法获取时按 24 处理并夹紧到
+  /// 16/24/32（USB 独占位完美匹配用）。
+  ({int freq, int chans, int bits}) _channelFormat(int handle) {
     final info = ffi.calloc<BASS.BASS_CHANNELINFO>();
     try {
       if (_bass.BASS_ChannelGetInfo(handle, info) != 0) {
-        return (freq: info.ref.freq, chans: info.ref.chans);
+        var bits = info.ref.origres;
+        if (bits != 16 && bits != 24 && bits != 32) bits = 24;
+        return (freq: info.ref.freq, chans: info.ref.chans, bits: bits);
       }
     } catch (err) {
       LOGGER.w("[bass channel info] $err");
     } finally {
       ffi.calloc.free(info);
     }
-    return (freq: 0, chans: 0);
+    return (freq: 0, chans: 0, bits: 24);
+  }
+
+  // ---------------------------------------------------------------------
+  // 安卓 USB 独占输出（位完美）
+  // ---------------------------------------------------------------------
+
+  /// 最近一次 USB 独占协商出的输出采样率（未打开时为 0）。
+  int get usbRate => _usbRate;
+
+  /// 最近一次 USB 独占协商出的输出声道数（未打开时为 0）。
+  int get usbChannels => _usbChannels;
+
+  /// 最近一次 USB 独占协商出的输出位深（未打开时为 0）。
+  int get usbBitDepth => _usbBitDepth;
+
+  /// USB 独占是否已打开且 DAC 支持硬件音量（Feature Unit）。
+  bool get usbHwVolumeSupported =>
+      Platform.isAndroid &&
+      exclusiveMode &&
+      _usbExclusiveOpened &&
+      (_usbExclusive?.hasHwVolume ?? false);
+
+  /// USB 独占当前是否实际使用数字（软件）音量：
+  /// 用户显式选择数字音量，或已打开的 DAC 不支持硬件音量（自动回退）。
+  bool get usbUsesDigitalVolume =>
+      Platform.isAndroid &&
+      exclusiveMode &&
+      (_usbDigitalVolume ||
+          (_usbExclusiveOpened && !(_usbExclusive?.hasHwVolume ?? false)));
+
+  /// 设置 USB 独占是否使用数字音量（用户偏好）。
+  void setUsbDigitalVolume(bool digital) {
+    if (_usbDigitalVolume == digital) return;
+    _usbDigitalVolume = digital;
+    _applyVolume();
+    if (Platform.isAndroid && exclusiveMode && _usbExclusiveOpened) {
+      final usb = _usbExclusive;
+      if (usb != null && usb.hasHwVolume) {
+        if (usbUsesDigitalVolume) {
+          // 数字音量：DAC 硬件音量放到最大（0 dB），避免与软件增益双重衰减
+          usb.setHwVolume(usb.hwVolumeMax);
+        } else {
+          // 硬件音量：软件增益已在 _applyVolume 复位为 1.0（位完美）
+          setUsbHwVolume(_volumeDsp);
+        }
+      }
+    }
+  }
+
+  /// 把应用音量（0.0–1.0）映射到 DAC 硬件音量。
+  void setUsbHwVolume(double volume) {
+    if (!Platform.isAndroid || !exclusiveMode || !_usbExclusiveOpened) return;
+    final usb = _usbExclusive;
+    if (usb == null || !usb.hasHwVolume) return;
+    final target = usbVolumeFromAppVolume(
+      volume,
+      usb.hwVolumeMin,
+      usb.hwVolumeMax,
+    );
+    if (target == null) return;
+    final r = usb.setHwVolume(target);
+    if (r != 0) {
+      LOGGER.w("[usb exclusive] set hardware volume failed: $r");
+    }
+  }
+
+  /// 新解码通道创建后与 USB 引擎握手：
+  /// - 引擎已打开且格式相同 → `setChannel` 切换（同步握手，生产者线程立即改读新句柄）；
+  /// - 格式不同 → 关闭引擎（保留 Kotlin 设备占用），由随后的 `start()` 重新 `usb_open`。
+  void _attachUsbChannel(int handle) {
+    if (!Platform.isAndroid || !exclusiveMode || !_usbExclusiveOpened) return;
+    final usb = _usbExclusive;
+    if (usb == null) return;
+    final fmt = _channelFormat(handle);
+    if (fmt.freq == _usbRate &&
+        fmt.chans == _usbChannels &&
+        fmt.bits == _usbBitDepth) {
+      final r = usb.setChannel(handle);
+      if (r != 0) {
+        LOGGER.w("[usb exclusive] setChannel failed: $r");
+        _closeUsbOutput();
+      }
+      return;
+    }
+    LOGGER.i(
+      "[usb exclusive] source format changed "
+      "(${fmt.freq}Hz/${fmt.chans}ch/${fmt.bits}bit vs "
+      "${_usbRate}Hz/${_usbChannels}ch/${_usbBitDepth}bit), reopening engine",
+    );
+    _closeUsbOutput();
+  }
+
+  /// 关闭 USB 独占引擎（join native 线程、切 alt 0），但**不**释放 Kotlin 设备连接。
+  void _closeUsbOutput() {
+    if (_usbExclusiveOpened) {
+      final usb = _usbExclusive;
+      if (usb != null) {
+        try {
+          usb.setChannel(0);
+        } catch (err) {
+          LOGGER.w("[usb exclusive] detach channel failed: $err");
+        }
+        try {
+          usb.close();
+        } catch (err) {
+          LOGGER.w("[usb exclusive] close failed: $err");
+        }
+      }
+    }
+    _usbExclusiveOpened = false;
+    _usbRate = 0;
+    _usbChannels = 0;
+    _usbBitDepth = 0;
+  }
+
+  /// 首次打开 / 从暂停恢复 USB 独占输出；失败抛出 [FormatException]。
+  void _startAndroidUsbExclusive() {
+    final usb = _usbExclusive;
+    if (usb == null) {
+      throw FormatException(usbExclusiveErrorText(kUsbErrLibUnavailable));
+    }
+    if (!_usbExclusiveOpened) {
+      final fd = _usbFd;
+      if (fd == null || fd < 0) {
+        throw FormatException(usbExclusiveErrorText(kUsbErrNoFd));
+      }
+      final fmt = _channelFormat(_fstream!);
+      final freq = fmt.freq > 0 ? fmt.freq : 48000;
+      final chans = fmt.chans > 0 ? fmt.chans : 2;
+      final code = usb.open(
+        fd: fd,
+        sourceRate: freq,
+        sourceChannels: chans,
+        sourceBits: fmt.bits,
+        bassChannel: _fstream!,
+      );
+      if (code != 0) {
+        throw FormatException(usbExclusiveErrorText(code));
+      }
+      _usbExclusiveOpened = true;
+      _usbRate = usb.rate;
+      _usbChannels = usb.channels;
+      _usbBitDepth = usb.bitDepth;
+      LOGGER.i(
+        "[usb exclusive] opened ${usb.name} (${usb.vid.toRadixString(16)}:"
+        "${usb.pid.toRadixString(16)}) ${_usbRate}Hz/${_usbChannels}ch/"
+        "${_usbBitDepth}bit hwVol=${usb.hasHwVolume}",
+      );
+      // 打开后按实际 DAC 能力确定音量路径：
+      // - 数字音量：软件增益作用于解码通道，DAC 硬件音量放到最大（0 dB）；
+      // - 硬件音量：软件增益复位 1.0（位完美），把应用音量映射到 Feature Unit。
+      // 若用户选择硬件音量但 DAC 不支持而回退数字音量，usb_open 预填充的
+      // 缓冲仍是按 1.0 写入的，需清空让生产者按新增益重填，避免开头一小段全音量。
+      final fallbackDigital = !_usbDigitalVolume && !usb.hasHwVolume;
+      _applyVolume();
+      if (usbUsesDigitalVolume) {
+        if (usb.hasHwVolume) usb.setHwVolume(usb.hwVolumeMax);
+      } else {
+        setUsbHwVolume(_volumeDsp);
+      }
+      if (fallbackDigital && _volumeDsp < 0.999) {
+        usb.flush();
+      }
+      LOGGER.i(
+        "[usb exclusive] volume: ${usbUsesDigitalVolume ? "digital" : "hardware"}",
+      );
+    }
+    final r = usb.start();
+    if (r != 0) {
+      throw FormatException(usbExclusiveErrorText(r));
+    }
+    _playerStateStreamController.add(playerState);
+    _positionUpdater?.cancel();
+    _positionUpdater = _getPositionUpdater();
+  }
+
+  /// 暂停 USB 独占：URB 继续发静音保持 DAC 时钟锁定，恢复无 click。
+  void _pauseAndroidUsbExclusive() {
+    if (_usbExclusiveOpened) {
+      final r = _usbExclusive?.pause() ?? 0;
+      if (r != 0) {
+        LOGGER.w("[usb exclusive] pause failed: $r");
+      }
+    }
+    _positionUpdater?.cancel();
+    _positionUpdater = null;
+    _playerStateStreamController.add(playerState);
+    _emitPosition();
+  }
+
+  /// USB DAC 被拔出：关闭引擎、释放 fd 引用并回退共享输出续播。
+  void onUsbDeviceDetached() {
+    if (!Platform.isAndroid) return;
+    _usbFd = null;
+    if (!exclusiveMode) return;
+    final lastPath = _fPath;
+    final lastUrl = _fIsUrl;
+    final lastPos = position;
+    final prevState = playerState;
+    final wasPlaying = prevState == PlayerState.playing ||
+        prevState == PlayerState.stalled ||
+        prevState == PlayerState.pausedDevice;
+    LOGGER.w("[usb exclusive] device detached, falling back to shared output");
+    _positionUpdater?.cancel();
+    _positionUpdater = null;
+    _closeUsbOutput();
+    if (_fstream != null) {
+      freeFStream();
+      _fstream = null;
+    }
+    exclusiveMode = false;
+    try {
+      try {
+        _bass.BASS_Free();
+      } catch (_) {}
+      _bassInit();
+      if (lastPath != null) {
+        setSource(lastPath, isUrl: lastUrl);
+        setVolumeDsp(AppPreference.instance.playbackPref.volumeDsp);
+        if (lastPos > 0) seek(lastPos);
+        if (wasPlaying) start();
+      }
+    } catch (err, trace) {
+      LOGGER.e("[usb exclusive] detach fallback failed: $err",
+          stackTrace: trace);
+    }
   }
 
   /// 用解码通道创建独占模式下的混音流（按 [format] 重采样/下混）。
@@ -956,10 +1381,15 @@ class BassPlayer {
   }
 
   /// 独占模式启动失败时自动回退到共享模式继续播放，并提示用户。
-  void _fallbackToSharedMode() {
+  void _fallbackToSharedMode({Object? reason}) {
     final lastPath = _fPath;
     final lastUrl = _fIsUrl;
     final lastPos = position;
+    final isAndroid = Platform.isAndroid;
+    if (isAndroid) {
+      _closeUsbOutput();
+      _usbFd = null;
+    }
     if (Platform.isWindows) {
       try {
         _bassWasapi!.BASS_WASAPI_Stop(BASS.TRUE);
@@ -970,6 +1400,12 @@ class BassPlayer {
     }
     _freeExclusiveMixer(stopWasapi: false);
     exclusiveMode = false;
+    if (isAndroid) {
+      // 安卓独占时 BASS 初始化的是无声设备，需先释放再按共享模式重新初始化
+      try {
+        _bass.BASS_Free();
+      } catch (_) {}
+    }
     try {
       _bassInit();
     } catch (err, trace) {
@@ -980,13 +1416,21 @@ class BassPlayer {
       if (lastPath != null) {
         setSource(lastPath, isUrl: lastUrl);
         setVolumeDsp(AppPreference.instance.playbackPref.volumeDsp);
-        seek(lastPos);
+        if (lastPos > 0) seek(lastPos);
         start();
       }
     } catch (err, trace) {
       LOGGER.e("[exclusive fallback] restore failed: $err", stackTrace: trace);
     }
-    showTextOnSnackBar("独占模式不可用（设备不支持当前音频格式或设备被占用），已切换为共享模式播放");
+    if (isAndroid) {
+      final detail = reason == null
+          ? ""
+          : "：${reason.toString().replaceFirst('FormatException: ', '')}";
+      showTextOnSnackBar("USB 独占输出不可用$detail，已切换为共享输出播放");
+    } else {
+      showTextOnSnackBar(
+          "独占模式不可用（设备不支持当前音频格式或设备被占用），已切换为共享模式播放");
+    }
   }
 
   void _start_wasapiExclusive() {
@@ -1018,6 +1462,15 @@ class BassPlayer {
     if (_fstream == null) return;
 
     if (exclusiveMode) {
+      if (Platform.isAndroid) {
+        try {
+          return _startAndroidUsbExclusive();
+        } catch (err, trace) {
+          LOGGER.e("[usb exclusive] start failed: $err", stackTrace: trace);
+          _fallbackToSharedMode(reason: err);
+          return;
+        }
+      }
       try {
         return _start_wasapiExclusive();
       } catch (err, trace) {
@@ -1069,6 +1522,7 @@ class BassPlayer {
     if (_fstream == null) return;
 
     if (exclusiveMode) {
+      if (Platform.isAndroid) return _pauseAndroidUsbExclusive();
       return _pause_wasapiExclusive();
     }
 
@@ -1111,6 +1565,17 @@ class BassPlayer {
       target = 0.0;
     }
 
+    // USB 独占：BASS_ChannelSetPosition 由 native 生产者线程代执行（同步握手）
+    if (Platform.isAndroid && exclusiveMode && _usbExclusiveOpened) {
+      final r = _usbExclusive!.seek(target);
+      if (r != 0) {
+        LOGGER.w("[usb exclusive] seek to ${target.toStringAsFixed(3)}s failed: $r");
+        return false;
+      }
+      _emitPosition();
+      return true;
+    }
+
     var ok = _bass.BASS_ChannelSetPosition(
       _fstream!,
       _bass.BASS_ChannelSeconds2Bytes(_fstream!, target),
@@ -1149,6 +1614,16 @@ class BassPlayer {
   void freeFStream() {
     if (_fstream == null) return;
 
+    // USB 独占：先同步摘除解码通道（阻塞至生产者线程不再触碰旧句柄），
+    // 之后才能安全 BASS_StreamFree。
+    if (_usbExclusiveOpened) {
+      try {
+        _usbExclusive?.setChannel(0);
+      } catch (err) {
+        LOGGER.w("[usb exclusive] detach channel failed: $err");
+      }
+    }
+
     if (_exclusiveMixer != null) {
       // 先停止并释放独占输出，避免 WASAPI 回调继续读取即将释放的混音流
       try {
@@ -1178,6 +1653,11 @@ class BassPlayer {
   ///
   /// Also free the bass.dll.
   void free() {
+    if (Platform.isAndroid) {
+      // 先停 USB 引擎线程（join），确保 BASS_Free 前没有 native 线程在读 BASS 句柄
+      _closeUsbOutput();
+      _usbFd = null;
+    }
     if (Platform.isWindows && exclusiveMode) {
       _bassWasapi!.BASS_WASAPI_Stop(BASS.TRUE);
       _bassWasapi!.BASS_WASAPI_Free();

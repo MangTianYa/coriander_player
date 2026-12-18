@@ -12,6 +12,9 @@ const int BASS_ERROR_START = 9;
 
 const int BASS_SAMPLE_FLOAT = 256;
 
+/// 循环标志：对流设置后，解码到曲末会自动回到开头（无缝循环）。
+const int BASS_SAMPLE_LOOP = 4;
+
 const int BASS_ERROR_POSITION = 7;
 
 const int BASS_ERROR_NOPLAY = 24;
@@ -442,6 +445,26 @@ class Bass {
       'BASS_ChannelGetAttribute');
   late final _BASS_ChannelGetAttribute = _BASS_ChannelGetAttributePtr
       .asFunction<int Function(int, int, ffi.Pointer<ffi.Float>)>();
+
+  /// 获取/修改通道标志（[mask] 指定要修改的位，[flags] 为新值）。
+  /// 用于给解码流设置/清除 [BASS_SAMPLE_LOOP] 实现无缝单曲循环。
+  int BASS_ChannelFlags(
+    int handle,
+    int flags,
+    int mask,
+  ) {
+    return _BASS_ChannelFlags(
+      handle,
+      flags,
+      mask,
+    );
+  }
+
+  late final _BASS_ChannelFlagsPtr = _lookup<
+      ffi.NativeFunction<DWORD Function(DWORD, DWORD, DWORD)>>(
+      'BASS_ChannelFlags');
+  late final _BASS_ChannelFlags =
+      _BASS_ChannelFlagsPtr.asFunction<int Function(int, int, int)>();
 
   int BASS_ChannelIsActive(
     int handle,

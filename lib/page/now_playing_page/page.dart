@@ -278,20 +278,23 @@ class _NowPlayingBlurBackground extends StatelessWidget {
   }
 }
 
-/// 切换独占模式：仅 Windows 支持 WASAPI 独占。
+/// 切换独占模式：Windows 为 WASAPI 独占，Android 为 USB 独占（位完美）。
 /// 设备不支持独占输出时会自动回退到共享模式并提示。
 class _ExclusiveModeSwitch extends StatelessWidget {
   const _ExclusiveModeSwitch();
 
   @override
   Widget build(BuildContext context) {
-    // 独占模式仅 Windows 支持，安卓端不显示独占切换按钮
-    if (!Platform.isWindows) return const SizedBox.shrink();
+    if (!Platform.isWindows && !Platform.isAndroid) {
+      return const SizedBox.shrink();
+    }
     final scheme = Theme.of(context).colorScheme;
     return ValueListenableBuilder(
       valueListenable: PlayService.instance.playbackService.exclusiveMode,
       builder: (context, exclusive, _) => IconButton(
-        tooltip: "独占模式（WASAPI 独占输出）；现在：${exclusive ? "启用" : "禁用"}",
+        tooltip: Platform.isAndroid
+            ? "独占模式（USB 独占 · 位完美）；现在：${exclusive ? "启用" : "禁用"}"
+            : "独占模式（WASAPI 独占输出）；现在：${exclusive ? "启用" : "禁用"}",
         onPressed: () {
           PlayService.instance.playbackService.useExclusiveMode(!exclusive);
         },
@@ -1157,8 +1160,18 @@ String _nowPlayingMetaText(Audio? nowPlaying) {
   final playbackService = PlayService.instance.playbackService;
   final parts = <String>[];
   if (Platform.isAndroid) {
-    // 显示当前安卓音频输出后端（共享模式）
-    parts.add(playbackService.androidOutput.value.label);
+    if (playbackService.exclusiveMode.value) {
+      // USB 独占（位完美）：显示实际直通格式
+      parts.add("USB 独占");
+      final st = playbackService.usbStatus.value;
+      if (st != null && st.rate > 0) {
+        parts.add(st.rateLabel);
+        parts.add("${st.bitDepth} bit");
+      }
+    } else {
+      // 显示当前安卓音频输出后端（共享模式）
+      parts.add(playbackService.androidOutput.value.label);
+    }
   }
   if (!nowPlaying.isRemote) {
     final dot = nowPlaying.path.lastIndexOf('.');
@@ -1285,7 +1298,12 @@ class _NowPlayingMetaText extends StatelessWidget {
     final playbackService = PlayService.instance.playbackService;
 
     return ListenableBuilder(
-      listenable: playbackService,
+      listenable: Listenable.merge([
+        playbackService,
+        playbackService.exclusiveMode,
+        playbackService.usbStatus,
+        playbackService.androidOutput,
+      ]),
       builder: (context, _) {
         final meta = _nowPlayingMetaText(playbackService.nowPlaying);
         if (meta.isEmpty) return const SizedBox.shrink();

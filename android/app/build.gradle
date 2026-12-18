@@ -40,6 +40,13 @@ android {
         }
     }
 
+    sourceSets {
+        main {
+            // buildUsbExclusiveNativeLib 产出的 libcoriander_usb.so 随 APK 打包
+            jniLibs.srcDirs += ["${buildDir}/generated/usbExclusiveLibs"]
+        }
+    }
+
     signingConfigs {
         if (hasReleaseKeystore) {
             release {
@@ -73,4 +80,46 @@ android {
 
 flutter {
     source = "../.."
+}
+
+// USB 独占输出（位完美）原生库：项目路径含空格无法使用 ndk-build，
+// 这里直接用 NDK clang 编译 src/main/cpp/usb/*.c 为 arm64-v8a 的 libcoriander_usb.so。
+def usbExclusiveSrcDir = file("src/main/cpp/usb")
+def usbExclusiveOutDir = file("${buildDir}/generated/usbExclusiveLibs/arm64-v8a")
+
+tasks.register("buildUsbExclusiveNativeLib", Exec) {
+    group = "build"
+    description = "Compile libcoriander_usb.so (USB Audio Class exclusive output) for arm64-v8a"
+    inputs.files(fileTree(usbExclusiveSrcDir) { include "*.c", "*.h" })
+    outputs.dir(usbExclusiveOutDir)
+    doFirst {
+        usbExclusiveOutDir.mkdirs()
+        def ndkDir = android.ndkDirectory
+        def hostTag = "windows-x86_64"
+        def clang = new File(ndkDir, "toolchains/llvm/prebuilt/${hostTag}/bin/aarch64-linux-android21-clang.cmd")
+        if (!clang.exists()) {
+            clang = new File(ndkDir, "toolchains/llvm/prebuilt/${hostTag}/bin/aarch64-linux-android21-clang")
+        }
+        if (!clang.exists()) {
+            throw new GradleException("NDK clang not found under ${ndkDir}")
+        }
+        def srcs = fileTree(usbExclusiveSrcDir) { include "*.c" }.files.sort().collect { it.absolutePath }
+        def outFile = new File(usbExclusiveOutDir, "libcoriander_usb.so").absolutePath
+        commandLine([
+                clang.absolutePath,
+                "--target=aarch64-linux-android21",
+                "-O2",
+                "-fPIC",
+                "-shared",
+                "-Wall",
+                "-Wextra",
+                "-Wno-unused-parameter",
+                "-Wl,-soname,libcoriander_usb.so",
+                "-o", outFile
+        ] + srcs + ["-llog", "-ldl", "-lm"])
+    }
+}
+
+tasks.named("preBuild").configure {
+    dependsOn("buildUsbExclusiveNativeLib")
 }

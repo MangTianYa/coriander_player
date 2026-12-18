@@ -1,0 +1,734 @@
+/*
+ * USB exclusive (bit-perfect) output engine.
+ *
+ * Ownership:
+ *  - fd is borrowed from Kotlin's UsbDeviceConnection; never closed here.
+ *  - BASS decoding channel is owned by Dart; BASS_ChannelGetData /
+ *    BASS_ChannelSetPosition are only ever called from the producer thread.
+ *  - usb_set_channel / usb_seek block until the producer thread acknowledges,
+ *    so Dart may free the old BASS channel after usb_set_channel(0) returns.
+ */
+#include "usb_internal.h"
+
+#include <dlfcn.h>
+#include <errno.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/resource.h>
+#include <time.h>
+
+#ifdef __ANDROID__
+#include <android/log.h>
+#include <jni.h>
+#define USB_LOG_TAG "CorianderUsb"
+#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, USB_LOG_TAG, __VA_ARGS__)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, USB_LOG_TAG, __VA_ARGS__)
+#else
+#define LOGW(...) ((void)0)
+#define LOGE(...) ((void)0)
+#endif
+
+usb_ctx_t g_usb = {
+    .fd = -1,
+    .cmd_lock = PTHREAD_MUTEX_INITIALIZER,
+    .cmd_call_lock = PTHREAD_MUTEX_INITIALIZER,
+    .prod_cond = PTHREAD_COND_INITIALIZER,
+    .ack_cond = PTHREAD_COND_INITIALIZER,
+    .gain_milli = 1000,
+    .cur_gain = 1.0,
+    .out_gain = 0.0,
+};
+
+void usb_set_gain(double gain) {
+  if (!(gain >= 0.0)) gain = 0.0;
+  if (gain > 1.0) gain = 1.0;
+  atomic_store(&g_usb.gain_milli, (int)llrint(gain * 1000.0));
+}
+
+int64_t usb_now_ms(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (int64_t)ts.tv_sec * 1000 + (int64_t)ts.tv_nsec / 1000000;
+}
+
+void usb_sleep_ms(int ms) {
+  struct timespec ts;
+  ts.tv_sec = ms / 1000;
+  ts.tv_nsec = (long)(ms % 1000) * 1000000L;
+  nanosleep(&ts, NULL);
+}
+
+void usb_set_error(usb_ctx_t *c, int code) {
+  if (code == 0) code = USB_ERR_DISCONNECTED;
+  atomic_store(&c->error_code, code);
+  atomic_store(&c->state, USB_STATE_ERROR);
+  atomic_store(&c->running, 0);
+  pthread_mutex_lock(&c->cmd_lock);
+  pthread_cond_broadcast(&c->prod_cond);
+  pthread_cond_broadcast(&c->ack_cond);
+  pthread_mutex_unlock(&c->cmd_lock);
+}
+
+int usb_bass_resolve(usb_ctx_t *c) {
+  if (c->bass_get_data && c->bass_set_position && c->bass_seconds2bytes) {
+    return 0;
+  }
+  void *h = dlopen("libbass.so", RTLD_NOW | RTLD_NOLOAD);
+  if (!h) h = dlopen("libbass.so", RTLD_NOW);
+  if (!h) {
+    LOGE("dlopen libbass.so failed: %s", dlerror());
+    return -1;
+  }
+  c->bass_handle = h;
+  c->bass_get_data = (uint32_t (*)(uint32_t, void *, uint32_t))dlsym(
+      h, "BASS_ChannelGetData");
+  c->bass_set_position =
+      (int (*)(uint32_t, uint64_t, uint32_t))dlsym(h, "BASS_ChannelSetPosition");
+  c->bass_seconds2bytes =
+      (uint64_t (*)(uint32_t, double))dlsym(h, "BASS_ChannelSeconds2Bytes");
+  c->bass_is_active = (int (*)(uint32_t))dlsym(h, "BASS_ChannelIsActive");
+  if (!c->bass_get_data || !c->bass_set_position || !c->bass_seconds2bytes) {
+    LOGE("dlsym BASS functions failed");
+    return -1;
+  }
+  return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Producer thread                                                     */
+/* ------------------------------------------------------------------ */
+
+static inline void write_sample(uint8_t *dst, float f, int sub) {
+  if (f > 1.0f) f = 1.0f;
+  else if (f < -1.0f) f = -1.0f;
+  int64_t v = llrintf(f * 2147483648.0f);
+  if (v > 2147483647LL) v = 2147483647LL;
+  if (v < -2147483648LL) v = -2147483648LL;
+  uint32_t u = (uint32_t)(int32_t)v;
+  /* sub=2 -> >>16 (16-bit), sub=3 -> >>8 (24-bit), sub=4 -> >>0 (32-bit).
+   * A 24-bit source in a 4-byte slot is left-aligned with a zero low byte. */
+  uint32_t s = u >> (32 - 8 * sub);
+  for (int k = 0; k < sub; k++) {
+    dst[k] = (uint8_t)((s >> (8 * k)) & 0xFFu);
+  }
+}
+
+static size_t convert_frames(usb_ctx_t *c, size_t src_frames) {
+  const float *in = (const float *)c->float_buf;
+  uint8_t *out = c->pcm_buf;
+  int sch = c->src_chans;
+  int och = c->out_chans;
+  int sub = c->subslot;
+  size_t frames = src_frames;
+  if (frames > c->pcm_buf_frames) frames = c->pcm_buf_frames;
+  if (frames == 0) return 0;
+
+  /* Digital volume: ramp linearly from the previous gain to the target over
+   * this chunk (~10 ms) so rapid volume-key / slider changes don't click or
+   * produce zipper noise.  At unity gain the multiply is skipped (bit-perfect). */
+  double target = (double)atomic_load(&c->gain_milli) / 1000.0;
+  double g = c->cur_gain;
+  double step = (target - g) / (double)frames;
+  const int unity = (target == 1.0 && g == 1.0);
+  for (size_t i = 0; i < frames; i++) {
+    if (!unity) g += step;
+    float gain = unity ? 1.0f : (float)g;
+    if (sch == 1 && och == 2) {
+      float f = in[i] * gain;
+      write_sample(out, f, sub);
+      out += sub;
+      write_sample(out, f, sub);
+      out += sub;
+    } else {
+      for (int ch = 0; ch < och; ch++) {
+        float f = ((ch < sch) ? in[i * (size_t)sch + (size_t)ch] : 0.0f) * gain;
+        write_sample(out, f, sub);
+        out += sub;
+      }
+    }
+  }
+  c->cur_gain = target;
+  return frames;
+}
+
+static void producer_pull(usb_ctx_t *c) {
+  if (!c->opened) return;
+  if (atomic_load(&c->paused)) return;
+  uint32_t ch = atomic_load(&c->channel);
+  if (ch == 0) return;
+  if (atomic_load(&c->eof)) return;
+  if (!c->bass_get_data) return;
+
+  size_t want_frames =
+      (size_t)((uint64_t)c->rate * (uint64_t)USB_PRODUCER_CHUNK_MS / 1000u);
+  if (want_frames < 64) want_frames = 64;
+  if (want_frames > c->pcm_buf_frames) want_frames = c->pcm_buf_frames;
+
+  size_t free_frames = ring_frames_free(&c->ring);
+  if (free_frames < want_frames) {
+    if (free_frames < want_frames / 2) return;
+    want_frames = free_frames;
+  }
+  if (want_frames == 0) return;
+
+  uint32_t want_bytes = (uint32_t)(want_frames * (size_t)c->src_chans * 4u);
+  uint32_t got =
+      c->bass_get_data(ch, c->float_buf, want_bytes | USB_BASS_DATA_FLOAT);
+  if (got == 0 || got == 0xFFFFFFFFu) {
+    /* 0 is a normal EOF only when the decoding channel really stopped;
+     * network streams may briefly return 0 while stalled. */
+    int stopped = (got == 0xFFFFFFFFu);
+    if (!stopped && c->bass_is_active) {
+      stopped = (c->bass_is_active(ch) == 0);
+    } else if (!stopped) {
+      stopped = 1;
+    }
+    if (stopped) {
+      atomic_store(&c->eof, 1);
+      atomic_store(&c->drain_deadline_ms, 0);
+    }
+    return;
+  }
+  size_t src_frames = (size_t)got / (4u * (size_t)c->src_chans);
+  if (src_frames == 0) return;
+  size_t produced = convert_frames(c, src_frames);
+  size_t written = ring_write(&c->ring, c->pcm_buf, produced);
+  if (written < produced) {
+    atomic_fetch_add(&c->overruns, 1);
+    atomic_fetch_add(&c->drop_frames, (uint64_t)(produced - written));
+  }
+  if (written > 0) {
+    if (atomic_load(&c->drain_deadline_ms) != 0) {
+      atomic_store(&c->drain_deadline_ms, 0);
+    }
+  }
+}
+
+static void producer_handle_cmd(usb_ctx_t *c, usb_cmd_t *cmd) {
+  cmd->result = 0;
+  switch (cmd->type) {
+    case USB_CMD_SET_CHANNEL: {
+      atomic_store(&c->channel, cmd->channel);
+      atomic_store(&c->eof, 0);
+      atomic_store(&c->drain_deadline_ms, 0);
+      atomic_store(&c->flush, 1);
+      c->bres_acc = 0.0;
+      break;
+    }
+    case USB_CMD_SEEK: {
+      uint32_t ch = atomic_load(&c->channel);
+      int ok = 0;
+      if (ch != 0 && c->bass_set_position && c->bass_seconds2bytes) {
+        uint64_t pos = c->bass_seconds2bytes(ch, cmd->seconds);
+        ok = c->bass_set_position(ch, pos, USB_BASS_POS_BYTE) != 0;
+      }
+      atomic_store(&c->eof, 0);
+      atomic_store(&c->drain_deadline_ms, 0);
+      atomic_store(&c->flush, 1);
+      c->bres_acc = 0.0;
+      c->crc = 0;
+      c->crc_bytes = 0;
+      cmd->result = ok ? 0 : -1;
+      break;
+    }
+    case USB_CMD_FLUSH: {
+      /* Drop the buffered PCM without touching the decode position.  Used
+       * when the volume path changes (e.g. falling back from hardware to
+       * digital volume right after usb_open prefilled the ring). */
+      atomic_store(&c->flush, 1);
+      c->bres_acc = 0.0;
+      break;
+    }
+    case USB_CMD_STOP:
+    default:
+      break;
+  }
+}
+
+static void *prod_thread_main(void *arg) {
+  usb_ctx_t *c = (usb_ctx_t *)arg;
+  /* Refill the ring promptly even when background apps are competing. */
+  setpriority(PRIO_PROCESS, 0, -16);
+  for (;;) {
+    if (!atomic_load(&c->running)) break;
+    int handled = 0;
+    pthread_mutex_lock(&c->cmd_lock);
+    if (c->cmd_pending) {
+      usb_cmd_t cmd = c->cmd;
+      c->cmd_pending = 0;
+      pthread_mutex_unlock(&c->cmd_lock);
+      producer_handle_cmd(c, &cmd);
+      pthread_mutex_lock(&c->cmd_lock);
+      c->cmd.result = cmd.result;
+      c->cmd_done = 1;
+      pthread_cond_broadcast(&c->ack_cond);
+      pthread_mutex_unlock(&c->cmd_lock);
+      handled = 1;
+    } else {
+      pthread_mutex_unlock(&c->cmd_lock);
+    }
+    if (handled) continue;
+    producer_pull(c);
+    usb_sleep_ms(USB_PRODUCER_CHUNK_MS / 2);
+  }
+  return NULL;
+}
+
+int usb_producer_start(usb_ctx_t *c) {
+  if (c->prod_thread_started) return 0;
+  int r = pthread_create(&c->prod_thread, NULL, prod_thread_main, c);
+  if (r != 0) return -r;
+  c->prod_thread_started = 1;
+  return 0;
+}
+
+void usb_producer_stop(usb_ctx_t *c) {
+  if (!c->prod_thread_started) return;
+  pthread_join(c->prod_thread, NULL);
+  c->prod_thread_started = 0;
+}
+
+int usb_producer_cmd(usb_ctx_t *c, usb_cmd_type_t type, uint32_t channel,
+                     double seconds) {
+  if (!c->opened || !c->prod_thread_started) return USB_ERR_NO_FD;
+  pthread_mutex_lock(&c->cmd_call_lock);
+  pthread_mutex_lock(&c->cmd_lock);
+  while (c->cmd_pending && atomic_load(&c->running)) {
+    pthread_cond_wait(&c->ack_cond, &c->cmd_lock);
+  }
+  c->cmd.type = type;
+  c->cmd.channel = channel;
+  c->cmd.seconds = seconds;
+  c->cmd.result = 0;
+  c->cmd_pending = 1;
+  c->cmd_done = 0;
+  pthread_cond_broadcast(&c->prod_cond);
+  while (!c->cmd_done && atomic_load(&c->running)) {
+    pthread_cond_wait(&c->ack_cond, &c->cmd_lock);
+  }
+  int r = c->cmd_done ? c->cmd.result : USB_ERR_NO_FD;
+  pthread_mutex_unlock(&c->cmd_lock);
+  pthread_mutex_unlock(&c->cmd_call_lock);
+  return r;
+}
+
+/* ------------------------------------------------------------------ */
+/* Public API                                                          */
+/* ------------------------------------------------------------------ */
+
+void usb_close(void) {
+  usb_ctx_t *c = &g_usb;
+  if (!c->opened) return;
+
+  atomic_store(&c->running, 0);
+  atomic_store(&c->started, 0);
+  pthread_mutex_lock(&c->cmd_lock);
+  c->cmd_pending = 0;
+  pthread_cond_broadcast(&c->prod_cond);
+  pthread_cond_broadcast(&c->ack_cond);
+  pthread_mutex_unlock(&c->cmd_lock);
+
+  iso_stop_thread(c);
+  usb_producer_stop(c);
+
+  if (c->fd >= 0 && c->alt.iface_num) {
+    uac_set_interface_ioctl(c->fd, c->alt.iface_num, 0);
+  }
+
+  iso_free(c);
+  ring_free(&c->ring);
+  free(c->float_buf);
+  free(c->pcm_buf);
+  c->float_buf = NULL;
+  c->pcm_buf = NULL;
+  c->float_buf_cap = 0;
+  c->pcm_buf_cap = 0;
+  c->pcm_buf_frames = 0;
+
+  c->opened = 0;
+  c->fd = -1;
+  atomic_store(&c->channel, 0);
+  atomic_store(&c->paused, 0);
+  atomic_store(&c->eof, 0);
+  atomic_store(&c->flush, 0);
+  atomic_store(&c->state, USB_STATE_CLOSED);
+}
+
+int usb_open(int fd, int32_t src_rate, int32_t src_chans, int32_t src_bits,
+             uint32_t bass_channel) {
+  usb_ctx_t *c = &g_usb;
+  if (fd < 0) return USB_ERR_NO_FD;
+  if (c->opened) usb_close();
+  if (src_rate <= 0 || src_chans <= 0 || src_chans > 2) {
+    return USB_ERR_UNSUPPORTED_FORMAT;
+  }
+  if (src_bits <= 16) src_bits = 16;
+  else if (src_bits <= 24) src_bits = 24;
+  else src_bits = 32;
+
+  if (usb_bass_resolve(c) != 0) return USB_ERR_LIB_UNAVAILABLE;
+
+  uint8_t desc[4096];
+  size_t desc_len = 0;
+  uint16_t vid = 0, pid = 0;
+  int r = uac_read_descriptors(fd, &vid, &pid, desc, sizeof(desc), &desc_len);
+  if (r != 0) {
+    LOGW("read descriptors failed: %d", r);
+    return USB_ERR_UNSUPPORTED_DEVICE;
+  }
+
+  uint8_t hs = 0;
+  int speed_ok = (uac_get_speed(fd, &hs) == 0);
+  if (!speed_ok) hs = 0;
+  memset(&c->profile, 0, sizeof(c->profile));
+  r = uac_parse_config(desc, desc_len, hs, &c->profile);
+  if (r == USB_OK && !speed_ok && c->profile.uac_version >= 2) {
+    hs = 1;
+    r = uac_parse_config(desc, desc_len, hs, &c->profile);
+  }
+  if (r != USB_OK) {
+    LOGW("parse config failed: %d (len=%zu cfg0=%u cfg1=0x%02x total=%u "
+         "speed_ok=%d hs=%u)",
+         r, desc_len, desc_len > 0 ? desc[0] : 0, desc_len > 1 ? desc[1] : 0,
+         desc_len >= 4 ? (unsigned)(desc[2] | (desc[3] << 8)) : 0, speed_ok,
+         hs);
+    return r;
+  }
+  c->profile.vid = vid;
+  c->profile.pid = pid;
+  snprintf(c->profile.name, sizeof(c->profile.name), "USB DAC %04X:%04X", vid,
+           pid);
+  c->speed_hs = hs;
+
+  if (c->profile.uac_version >= 2 && c->profile.clock_can_set_rate &&
+      c->profile.clock_id) {
+    if (uac_query_rates(fd, &c->profile) != 0) {
+      LOGW("clock rate range query failed; will try SET_CUR directly");
+    }
+  }
+
+  int alt_index = -1;
+  uint8_t subslot = 0;
+  r = uac_match_format(&c->profile, (uint32_t)src_rate, (uint8_t)src_chans,
+                       (uint8_t)src_bits, &alt_index, &subslot);
+  if (r != USB_OK) {
+    LOGW("no matching alt for %dHz/%dch/%dbit", src_rate, src_chans, src_bits);
+    return r;
+  }
+  c->alt_index = alt_index;
+  c->alt = c->profile.alts[alt_index];
+
+  int rate_known = 0;
+  for (int i = 0; i < c->profile.clock_rate_count; i++) {
+    if (c->profile.clock_rates[i] == (uint32_t)src_rate) rate_known = 1;
+  }
+
+  /* Switch order: alt 0 -> sample rate -> target alt. */
+  uac_set_interface_ioctl(fd, c->alt.iface_num, 0);
+  int can_set_rate = (c->profile.uac_version >= 2)
+                         ? c->profile.clock_can_set_rate
+                         : 1;
+  if (can_set_rate) {
+    int sr = uac_set_rate(fd, &c->profile, &c->alt, (uint32_t)src_rate);
+    if (sr != 0) {
+      LOGW("set rate %d failed: %d", src_rate, sr);
+      if (!rate_known) {
+        return USB_ERR_SET_RATE_FAILED;
+      }
+    }
+  }
+  if (uac_set_interface_ioctl(fd, c->alt.iface_num, c->alt.alt_setting) != 0) {
+    LOGW("set alt %u/%u failed", c->alt.iface_num, c->alt.alt_setting);
+    return USB_ERR_ALT_SETTING_FAILED;
+  }
+
+  /* Feature Unit hardware volume. */
+  c->hw_volume_256db = 0;
+  if (c->profile.fu_id && c->profile.has_volume) {
+    if (uac_query_volume_range(fd, &c->profile) == 0) {
+      int16_t v = 0;
+      if (uac_get_volume(fd, &c->profile, &v) == 0) c->hw_volume_256db = v;
+      else c->hw_volume_256db = c->profile.vol_max_256db;
+    } else {
+      c->profile.has_volume = 0;
+    }
+  }
+
+  c->profile.cur_alt = c->alt.alt_setting;
+  c->profile.cur_rate = (uint32_t)src_rate;
+  c->profile.cur_subslot = subslot;
+  c->profile.cur_bits = c->alt.bit_resolution;
+  c->profile.cur_channels = c->alt.channels;
+
+  c->fd = fd;
+  c->rate = (uint32_t)src_rate;
+  c->src_chans = (uint8_t)src_chans;
+  c->out_chans = c->alt.channels;
+  c->src_bits = (uint8_t)src_bits;
+  c->subslot = subslot;
+  c->frame_bytes = (int64_t)c->out_chans * subslot;
+  c->uframes_per_sec = hs ? 8000 : 1000;
+  c->frames_per_uframe = (double)src_rate / (double)c->uframes_per_sec;
+  c->has_feedback = (c->alt.ep_feedback != 0);
+  c->feedback_valid = 0;
+  c->feedback_value = c->frames_per_uframe;
+  c->feedback_bad_count = 0;
+  c->bres_acc = 0.0;
+
+  int max_frame_bytes =
+      (int)(c->alt.max_packet_size * (uint32_t)c->alt.txn_per_uframe);
+  if (max_frame_bytes < (int)c->frame_bytes * 2) {
+    max_frame_bytes = (int)c->frame_bytes * 2;
+  }
+  c->max_frame_bytes = max_frame_bytes;
+  c->max_frames_per_uframe = (int)((size_t)max_frame_bytes / (size_t)c->frame_bytes);
+  if (c->max_frames_per_uframe < 1) c->max_frames_per_uframe = 1;
+
+  /* Keep the ring short (~200 ms) so reported position stays close to what
+   * the DAC is actually playing; producer runs at 2x realtime and refills it
+   * every ~5 ms, so this is still plenty of scheduling headroom. */
+  size_t ring_frames = (size_t)src_rate / 8;
+  if (ring_frames < 4096) ring_frames = 4096;
+  if (ring_init(&c->ring, ring_frames * (size_t)c->frame_bytes,
+                (size_t)c->frame_bytes) != 0) {
+    return USB_ERR_NO_MEMORY;
+  }
+  c->opened = 1;
+  c->prefill_frames = (size_t)((uint64_t)src_rate * USB_PREFILL_MS / 1000);
+  if (c->prefill_frames > ring_frames) c->prefill_frames = ring_frames;
+
+  c->pcm_buf_frames = (size_t)((uint64_t)src_rate * (uint64_t)USB_PRODUCER_CHUNK_MS / 1000u) + 64;
+  c->float_buf_cap = c->pcm_buf_frames * (size_t)src_chans * 4u;
+  c->pcm_buf_cap = c->pcm_buf_frames * (size_t)c->frame_bytes;
+  c->float_buf = (uint8_t *)malloc(c->float_buf_cap);
+  c->pcm_buf = (uint8_t *)malloc(c->pcm_buf_cap);
+  if (!c->float_buf || !c->pcm_buf || iso_alloc(c) != USB_OK) {
+    usb_close();
+    return USB_ERR_NO_MEMORY;
+  }
+
+  c->crc = 0;
+  c->crc_bytes = 0;
+  atomic_store(&c->crc_enabled, 0);
+  atomic_store(&c->underruns, 0);
+  atomic_store(&c->overruns, 0);
+  atomic_store(&c->drop_frames, 0);
+  atomic_store(&c->dup_frames, 0);
+  atomic_store(&c->frames_consumed, 0);
+  /* Start from the current digital-volume target so the prefill is already
+   * at the right level (no fade-in at track start). */
+  c->cur_gain = (double)atomic_load(&c->gain_milli) / 1000.0;
+  /* Output fade always starts silent and fades in on usb_start(). */
+  c->out_gain = 0.0;
+  atomic_store(&c->eof, 0);
+  atomic_store(&c->paused, 0);
+  atomic_store(&c->started, 0);
+  atomic_store(&c->flush, 0);
+  atomic_store(&c->drain_deadline_ms, 0);
+  atomic_store(&c->error_code, 0);
+  atomic_store(&c->channel, bass_channel);
+  c->cmd_pending = 0;
+  c->cmd_done = 0;
+  c->opened = 1;
+  atomic_store(&c->state, USB_STATE_READY);
+  atomic_store(&c->running, 1);
+
+  if (usb_producer_start(c) != 0) {
+    usb_close();
+    return USB_ERR_NO_MEMORY;
+  }
+  if (iso_start_thread(c) != 0) {
+    usb_close();
+    return USB_ERR_NO_MEMORY;
+  }
+
+  /* Wait for the initial prefill (120 ms) so the first URBs carry audio. */
+  int64_t deadline = usb_now_ms() + 300;
+  while (usb_now_ms() < deadline) {
+    if (ring_frames_avail(&c->ring) >= c->prefill_frames) break;
+    if (atomic_load(&c->eof)) break;
+    if (!atomic_load(&c->running)) break;
+    usb_sleep_ms(1);
+  }
+
+  return USB_OK;
+}
+
+int usb_start(void) {
+  usb_ctx_t *c = &g_usb;
+  if (!c->opened) return USB_ERR_NO_FD;
+  int err = atomic_load(&c->error_code);
+  if (err != 0) return err;
+  atomic_store(&c->paused, 0);
+  atomic_store(&c->started, 1);
+  if (atomic_load(&c->state) != USB_STATE_ERROR) {
+    atomic_store(&c->state, USB_STATE_RUNNING);
+  }
+  pthread_mutex_lock(&c->cmd_lock);
+  pthread_cond_broadcast(&c->prod_cond);
+  pthread_mutex_unlock(&c->cmd_lock);
+  return 0;
+}
+
+int usb_pause(void) {
+  usb_ctx_t *c = &g_usb;
+  if (!c->opened) return USB_ERR_NO_FD;
+  atomic_store(&c->paused, 1);
+  if (atomic_load(&c->state) != USB_STATE_ERROR) {
+    atomic_store(&c->state, USB_STATE_PAUSED);
+  }
+  pthread_mutex_lock(&c->cmd_lock);
+  pthread_cond_broadcast(&c->prod_cond);
+  pthread_mutex_unlock(&c->cmd_lock);
+  return 0;
+}
+
+int usb_seek(double seconds) {
+  usb_ctx_t *c = &g_usb;
+  if (!c->opened) return USB_ERR_NO_FD;
+  if (!(seconds >= 0.0) || !isfinite(seconds)) return -1;
+  return usb_producer_cmd(c, USB_CMD_SEEK, 0, seconds);
+}
+
+int usb_flush(void) {
+  usb_ctx_t *c = &g_usb;
+  if (!c->opened) return USB_ERR_NO_FD;
+  return usb_producer_cmd(c, USB_CMD_FLUSH, 0, 0.0);
+}
+
+int usb_set_channel(uint32_t bass_channel) {
+  usb_ctx_t *c = &g_usb;
+  if (!c->opened) return USB_ERR_NO_FD;
+  return usb_producer_cmd(c, USB_CMD_SET_CHANNEL, bass_channel, 0.0);
+}
+
+int usb_is_started(void) {
+  usb_ctx_t *c = &g_usb;
+  if (!c->opened) return 0;
+  if (!atomic_load(&c->started)) return 0;
+  return atomic_load(&c->paused) ? 0 : 1;
+}
+
+int usb_is_drained(void) {
+  usb_ctx_t *c = &g_usb;
+  if (!c->opened) return 0;
+  if (!atomic_load(&c->eof)) return 0;
+  if (ring_frames_avail(&c->ring) > 0) return 0;
+  int64_t now = usb_now_ms();
+  int64_t dl = atomic_load(&c->drain_deadline_ms);
+  if (dl == 0) {
+    dl = now + USB_DRAIN_GUARD_MS;
+    atomic_store(&c->drain_deadline_ms, dl);
+  }
+  return now >= dl ? 1 : 0;
+}
+
+int usb_get_state(void) {
+  return atomic_load(&g_usb.state);
+}
+
+int usb_get_rate(void) {
+  return g_usb.opened ? (int)g_usb.rate : 0;
+}
+
+int usb_get_channels(void) {
+  return g_usb.opened ? (int)g_usb.out_chans : 0;
+}
+
+int usb_get_bit_depth(void) {
+  return g_usb.opened ? (int)g_usb.alt.bit_resolution : 0;
+}
+
+int usb_get_last_error(void) {
+  return atomic_load(&g_usb.error_code);
+}
+
+int usb_get_underruns(void) {
+  return (int)atomic_load(&g_usb.underruns);
+}
+
+int usb_get_overruns(void) {
+  return (int)atomic_load(&g_usb.overruns);
+}
+
+int usb_get_drop_frames(void) {
+  return (int)atomic_load(&g_usb.drop_frames);
+}
+
+int usb_get_dup_frames(void) {
+  return (int)atomic_load(&g_usb.dup_frames);
+}
+
+int usb_has_hw_volume(void) {
+  usb_ctx_t *c = &g_usb;
+  return (c->opened && c->profile.fu_id && c->profile.has_volume) ? 1 : 0;
+}
+
+int usb_get_volume(void) {
+  return g_usb.hw_volume_256db;
+}
+
+int usb_get_volume_min(void) {
+  return g_usb.profile.vol_min_256db;
+}
+
+int usb_get_volume_max(void) {
+  return g_usb.profile.vol_max_256db;
+}
+
+int usb_set_volume(int vol_256db) {
+  usb_ctx_t *c = &g_usb;
+  if (!c->opened || !c->profile.fu_id || !c->profile.has_volume) return -1;
+  if (vol_256db < c->profile.vol_min_256db) vol_256db = c->profile.vol_min_256db;
+  if (vol_256db > c->profile.vol_max_256db) vol_256db = c->profile.vol_max_256db;
+  int r = uac_set_volume(c->fd, &c->profile, (int16_t)vol_256db);
+  if (r == 0) c->hw_volume_256db = vol_256db;
+  return r;
+}
+
+int usb_set_mute(int mute) {
+  usb_ctx_t *c = &g_usb;
+  if (!c->opened || !c->profile.fu_id || !c->profile.has_mute) return -1;
+  return uac_set_mute(c->fd, &c->profile, mute);
+}
+
+void usb_enable_pcm_crc(int enable) {
+  usb_ctx_t *c = &g_usb;
+  if (enable) {
+    c->crc = 0;
+    c->crc_bytes = 0;
+  }
+  atomic_store(&c->crc_enabled, enable ? 1 : 0);
+}
+
+uint32_t usb_get_pcm_crc(void) {
+  return g_usb.crc;
+}
+
+uint64_t usb_get_pcm_bytes(void) {
+  return g_usb.crc_bytes;
+}
+
+uint16_t usb_get_vid(void) {
+  return g_usb.profile.vid;
+}
+
+uint16_t usb_get_pid(void) {
+  return g_usb.profile.pid;
+}
+
+const char *usb_get_name(void) {
+  return g_usb.profile.name;
+}
+
+#ifdef __ANDROID__
+JNIEXPORT void JNICALL
+Java_com_mangtianya_coriander_1player_UsbExclusiveBridge_nativeCloseUsb(
+    JNIEnv *env, jobject thiz) {
+  (void)env;
+  (void)thiz;
+  usb_close();
+}
+#endif

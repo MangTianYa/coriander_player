@@ -17,17 +17,26 @@
 - 按艺术家、专辑、文件夹、歌单等维度浏览；支持排序、列表 / 网格视图切换、多选批量操作
 - 基于 **BASS** 的音频引擎（通过 `dart:ffi` 直接调用 `bass.dll` / `libbass.so`），支持常见有损与无损格式（FLAC、APE、WAV、AIFF、WavPack、DSD 等）
 - 播放模式：顺序播放 / 列表循环 / 单曲循环 / 随机播放；支持「下一首播放」
-- 解码音量（`BASS_ATTRIB_VOLDSP`）独立调节，不影响系统音量
+- 解码音量（`BASS_ATTRIB_VOLDSP`）独立调节，不影响系统音量（Android USB 独占数字音量模式下与系统媒体音量双向同步）
 - 跟随系统主题色 / 亮暗模式，或根据专辑封面提取主题色；Android 端支持系统动态取色（Monet）并叠加莫奈强调色
 
-### 独占模式（Windows）
+### 独占模式（Windows / Android）
 
 - **Windows：WASAPI 独占**（BASSWASAPI + BASSMIX）
   - 正在播放页底部的 `Shrd / Excl` 按钮切换
   - 通过独占输出绕过系统混音器，支持 `BASS_WASAPI_AUTOFORMAT` 自动格式协商
   - 设备不支持歌曲原始采样率时，通过 BASSMIX 重采样到设备支持的采样率（如 44.1kHz → 48kHz，候选 48k / 44.1k / 96k / 88.2k / 192k / 176.4k / 32k）
   - 无法独占时自动回退共享模式并提示
-- **Android**：不提供独占输出，统一使用系统共享混音输出；设置页仍可切换 BASS 共享输出后端（AAudio / OpenSL ES / AudioTrack）
+- **Android：USB 独占 · 位完美**（自研 UAC Host，经 usbfs 等时 URB 直发）
+  - 设置页「USB 独占输出（位完美）」或正在播放页独占按钮开启；首次开启有确认提示，偏好自动记忆并在启动时静默恢复
+  - 接管 USB DAC 音频接口（`claimInterface(force = true)` 解绑内核 `snd-usb-audio`），绕过 AudioFlinger / USB Audio HAL，按源采样率 / 声道 / 位深直通（UAC 1.0 / 2.0，异步反馈端点同步，64 个等时 URB 抗后台抢占）
+  - 音量方式可切换（设置页「独占模式数字音量」）：
+    - **数字音量（默认）**：解码端 10 ms 线性增益平滑，兼容所有 DAC；手机音量键 / 系统媒体音量与应用音量双向同步
+    - **DAC 硬件音量**：映射到 Feature Unit，软件增益恒 1.0 保持位完美；DAC 无硬件音量时自动回退数字音量
+  - 暂停 / 恢复 / 开播采用 15 ms 线性淡出淡入消除爆音；暂停期间保持 DAC 占用并输出静音
+  - 单曲循环使用 BASS 原生 `BASS_SAMPLE_LOOP`，曲末无缝回绕不断流；切歌按新格式自动重新协商采样率 / alt setting
+  - 拔出 DAC 自动切回共享输出续播并提示；开启失败 / 格式不支持时自动回退共享输出
+  - 共享模式仍可切换 BASS 输出后端（AAudio / OpenSL ES / AudioTrack），独占期间该选项置灰
 
 ### 歌词与桌面歌词
 
@@ -64,8 +73,12 @@
   - 前台播放服务与 `MediaSession`：通知栏 / 锁屏 / 蓝牙耳机控制、音频焦点状态机、唤醒锁、电池优化引导、后台播放保活
   - 返回键切后台保持播放；划掉任务保持后台播放；Activity 销毁时释放 BASS 资源
   - 移除桌面端专属功能入口（自动响度标签、动态主题、自定义字体、桌面歌词、全局快捷键）
+- **Android USB 独占输出（位完美）**：
+  - 新增原生库 `libcoriander_usb.so`（`android/app/src/main/cpp/usb/`，构建时由 NDK clang 编译）：UAC 1.0 / 2.0 描述符解析、采样率 / alt setting 协商、usbfs 等时 URB 引擎（64 URB + 反馈端点）、环形缓冲、生产者线程命令队列
+  - 新增 Kotlin `UsbExclusiveBridge`（设备枚举、权限申请、强制 claim 接口、fd 交给 Dart/FFI、插拔事件）与 `coriander_player/volume` 系统媒体音量通道
+  - 新增 Dart `AndroidUsbExclusiveOutput` FFI 封装、`UsbExclusiveBridge` / `SystemVolumeBridge`、设置页 USB 独占与数字音量开关、播放页独占按钮与「USB 独占 · 采样率 · 位深」信息行
 - **安装包与自动发布**：提供 Windows Inno Setup 安装程序与便携版 zip；推送到 `main` 后 GitHub Actions 自动运行测试、递增版本号、构建并发布到 Releases（含详细更新日志与 SHA-256 校验值）；Android 任务同时构建 **release** 与 **debug** 两个 APK（分别使用正式签名与调试签名并校验），附加到同一个 Release
-- **测试**：`test/` 下 39 项单元 / 组件测试，覆盖偏好序列化、搜索交互、独占格式候选与错误文案、音量平衡、响度标签显示、歌词解析、自动打标签筛选、更新检查与版本号参数等
+- **测试**：`test/` 下 47 项单元 / 组件测试，覆盖偏好序列化、搜索交互、独占格式候选与错误文案、USB 独占错误码 / 音量映射 / 格式标签、音量平衡、响度标签显示、歌词解析、自动打标签筛选、更新检查与版本号参数等
 
 ## 安装
 
@@ -177,7 +190,7 @@
 - 64 位 **BASS** 运行库（从 [un4seen](https://www.un4seen.com/bass.html) 下载）：
   `bass.dll`、`bassape.dll`、`bassdsd.dll`、`bassflac.dll`、`bassmidi.dll`、`bassmix.dll`、`bassopus.dll`、`basswv.dll`、`basswasapi.dll`
 - **Android 构建**：JDK 17、Android SDK（platform 35 / build-tools）、NDK `26.1.10909125`、Rust 目标 `aarch64-linux-android`
-- 源码中 `android/app/src/main/jniLibs/arm64-v8a/` 已内置安卓版 BASS `libbass*.so`
+- 源码中 `android/app/src/main/jniLibs/arm64-v8a/` 已内置安卓版 BASS `libbass*.so`；`android/app/src/main/cpp/usb/` 下的 USB 独占原生代码会在 Gradle `preBuild` 阶段由 NDK clang 编译为 `libcoriander_usb.so`（arm64-v8a）并随 APK 打包
 
 ### Windows 构建步骤
 
@@ -278,11 +291,12 @@ adb install -r --user "$(adb shell am get-current-user | tr -d '\r')" build/app/
 flutter test
 ```
 
-`test/` 下共 39 项测试：
+`test/` 下共 47 项测试：
 
-- `playback_preference_test.dart`：上次播放记录 / 播放列表序列化、旧版配置兼容
+- `playback_preference_test.dart`：上次播放记录 / 播放列表序列化、旧版配置兼容、USB 独占偏好字段
 - `uni_page_search_test.dart`：搜索过滤与空状态、搜索框聚焦时暂停热键并在退出 / 销毁后恢复、搜索状态全选仅选中可见项
 - `exclusive_format_test.dart`：WASAPI 独占格式候选
+- `usb_exclusive_format_test.dart`：USB 独占错误码与中文文案、Kotlin 桥错误映射、应用音量到 DAC 硬件音量映射、采样率显示文案、状态模型
 - `volume_balance_test.dart`、`replaygain_display_test.dart`、`auto_tag_test.dart`：音量平衡增益与响度标签显示
 - `enhanced_lrc_test.dart`：增强 LRC（CRLF / BOM / offset / 译文 / 逐字）解析
 - `check_update_test.dart`：版本号比较与安装包参数
@@ -304,7 +318,8 @@ lib/
   src/rust/                       flutter_rust_bridge 生成代码
 rust/src/api/                     Rust 原生能力（标签读取与索引、SMTC、系统主题、字体、日志等）
 android/                          Android 工程
-  app/src/main/kotlin/...         MainActivity 平台桥、MediaPlaybackService 前台播放服务、InstallResultReceiver
+  app/src/main/kotlin/...         MainActivity 平台桥、UsbExclusiveBridge、MediaPlaybackService 前台播放服务、InstallResultReceiver
+  app/src/main/cpp/usb/           USB 独占原生引擎（UAC 描述符解析、usbfs 等时 URB、环形缓冲、生产者线程）
   app/src/main/jniLibs/arm64-v8a/ 安卓版 BASS 与解码插件 .so
 installer/                        Inno Setup 安装脚本
 scripts/                          安卓安装脚本（多用户系统仅安装到当前用户）
@@ -319,7 +334,7 @@ test/                             Dart 单元与组件测试
 - **UI**：Flutter（Material 3 / Material You）、SaltUI 风格设计令牌、`go_router`、`provider`
 - **音频播放**：Un4seen BASS（Windows `bass.dll` / Android `libbass.so` 及解码插件），Windows 独占使用 BASSWASAPI + BASSMIX
 - **原生能力**：Rust + `flutter_rust_bridge`，使用 `lofty` 读取音频标签、`windows-rs` 接入 SMTC / 系统主题
-- **Android 原生**：Kotlin（`MainActivity` 平台桥、`MediaPlaybackService` 前台播放服务与 MediaSession）、BASS `jniLibs`
+- **Android 原生**：Kotlin（`MainActivity` 平台桥、`UsbExclusiveBridge` USB 独占桥、`MediaPlaybackService` 前台播放服务与 MediaSession）、BASS `jniLibs`、自研 C 原生库 `libcoriander_usb.so`（usbfs 等时 URB）
 - **平台集成**：`window_manager`、`hotkey_manager`、`path_provider` 等
 
 ## 致谢

@@ -293,6 +293,7 @@ class _NowPlayingPage_SmallState extends State<_NowPlayingPage_Small> {
                   const _NowPlayingPlayModeSwitch(),
                   const _SleepTimerButton(),
                   const _SaltBalanceButton(),
+                  const _ExclusiveModeSwitch(),
                   _NowPlayingPlaylistSwitch(
                     active: _androidView == NowPlayingViewMode.withPlaylist,
                     onTap: () => changeView(

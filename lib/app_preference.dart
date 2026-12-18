@@ -92,6 +92,19 @@ class PlaybackPreference {
   /// 安卓音频输出后端（AAudio / OpenSL ES / AudioTrack，均为共享模式）。
   AndroidAudioOutput androidOutput;
 
+  /// 安卓是否启用 USB 独占输出（位完美）。
+  ///
+  /// 与旧键 `androidExclusive` 无关：旧键不再读取，避免历史实验版本残留的
+  /// 偏好在升级后意外抢占 USB DAC。
+  bool androidUsbExclusive;
+
+  /// 安卓 USB 独占模式下是否使用数字音量（解码端 BASS 软件增益）。
+  ///
+  /// true：音量滑块直接控制软件增益，兼容所有 DAC（音量 < 100% 时非位完美）；
+  /// false：优先使用 DAC Feature Unit 硬件音量（保持位完美），
+  /// 若 DAC 不支持硬件音量则自动回退数字音量。
+  bool androidUsbDigitalVolume;
+
   PlaybackPreference(
     this.playMode,
     this.volumeDsp, {
@@ -104,6 +117,8 @@ class PlaybackPreference {
     this.lastPlayedShuffle = false,
     this.lastPlayedPlaying = false,
     this.androidOutput = AndroidAudioOutput.aaudio,
+    this.androidUsbExclusive = false,
+    this.androidUsbDigitalVolume = true,
   });
 
   Map toMap() => {
@@ -118,6 +133,8 @@ class PlaybackPreference {
         "lastPlayedShuffle": lastPlayedShuffle,
         "lastPlayedPlaying": lastPlayedPlaying,
         "androidOutput": androidOutput.name,
+        "androidUsbExclusive": androidUsbExclusive,
+        "androidUsbDigitalVolume": androidUsbDigitalVolume,
       };
 
   factory PlaybackPreference.fromMap(Map map) => PlaybackPreference(
@@ -135,6 +152,9 @@ class PlaybackPreference {
         lastPlayedPlaying: map["lastPlayedPlaying"] as bool? ?? false,
         androidOutput:
             AndroidAudioOutput.fromString(map["androidOutput"] as String?),
+        androidUsbExclusive: map["androidUsbExclusive"] as bool? ?? false,
+        androidUsbDigitalVolume:
+            map["androidUsbDigitalVolume"] as bool? ?? true,
       );
 
   static List<String> _stringList(dynamic value) {

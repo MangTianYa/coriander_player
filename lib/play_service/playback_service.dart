@@ -1,11 +1,15 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/library/jellyfin/jellyfin_source.dart';
 import 'package:coriander_player/play_service/loudness_service.dart';
 import 'package:coriander_player/play_service/play_service.dart';
+import 'package:coriander_player/play_service/system_volume_bridge.dart';
+import 'package:coriander_player/play_service/usb_exclusive_bridge.dart';
 import 'package:coriander_player/src/bass/bass_player.dart';
+import 'package:coriander_player/src/bass/usb_exclusive_format.dart';
 import 'package:coriander_player/src/rust/api/smtc_flutter.dart';
 import 'package:coriander_player/theme_provider.dart';
 import 'package:coriander_player/utils.dart';
@@ -35,8 +39,21 @@ class PlaybackService extends ChangeNotifier {
 
   late StreamSubscription _playerStateStreamSub;
   late StreamSubscription _smtcEventStreamSub;
+  StreamSubscription<UsbDeviceEvent>? _usbEventSub;
+  StreamSubscription<double>? _systemVolumeSub;
+
+  /// 独占 + 数字音量下是否已把系统媒体音量对齐到应用音量。
+  bool _usbSystemVolumeSynced = false;
 
   PlaybackService(this.playService) {
+    if (Platform.isAndroid) {
+      _usbBridge.init();
+      _usbEventSub = _usbBridge.events.listen(_onUsbEvent);
+      SystemVolumeBridge.instance.init();
+      _systemVolumeSub =
+          SystemVolumeBridge.instance.changes.listen(_onSystemVolumeChanged);
+    }
+
     _playerStateStreamSub = playerStateStream.listen((event) {
       if (event == PlayerState.completed) {
         _autoNextAudio();
@@ -66,12 +83,24 @@ class PlaybackService extends ChangeNotifier {
     });
 
     _loudness.onEntryUpdated = _onLoudnessUpdated;
+
+    // 恢复上次的单曲循环设置：交给 BASS 原生循环标志，保证曲末无缝。
+    _player.setLoopCurrent(_pref.playMode == PlayMode.singleLoop);
+    // 恢复 USB 独占音量方式（数字音量 / DAC 硬件音量）。
+    _player.setUsbDigitalVolume(_pref.androidUsbDigitalVolume);
   }
 
   final _player = BassPlayer();
   final _smtc = SmtcFlutter();
   final _pref = AppPreference.instance.playbackPref;
   final _loudness = LoudnessService.instance;
+  final _usbBridge = UsbExclusiveBridge.instance;
+
+  /// 当前 USB 独占输出状态（DAC 名称 / 采样率 / 位深 / 硬件音量）；未启用为 null。
+  final ValueNotifier<UsbExclusiveStatus?> usbStatus = ValueNotifier(null);
+
+  /// USB 设备接入 / 拔出时自增，供设置页刷新设备列表与状态。
+  final ValueNotifier<int> usbDevicesRevision = ValueNotifier(0);
 
   /// 当前曲目实际应用的音量平衡增益（dB）；null 表示未应用（关闭/远程/分析中/无数据）。
   final ValueNotifier<double?> balanceGainDb = ValueNotifier(null);
@@ -119,6 +148,12 @@ class PlaybackService extends ChangeNotifier {
 
   /// 计算并应用当前曲目的音量平衡增益；若尚无数据则请求后台分析（当前曲目优先）。
   void _applyVolumeBalance() {
+    // USB 独占（位完美）期间旁路音量平衡：任何软件增益都会破坏位完美
+    if (Platform.isAndroid && _exclusiveMode.value) {
+      balanceAnalyzing.value = false;
+      _setBalanceGain(null);
+      return;
+    }
     final audio = nowPlaying;
     if (!_pref.volumeBalance || audio == null || audio.isRemote) {
       balanceAnalyzing.value = false;
@@ -164,11 +199,170 @@ class PlaybackService extends ChangeNotifier {
   late final _exclusiveMode = ValueNotifier(_player.exclusiveMode);
   ValueNotifier<bool> get exclusiveMode => _exclusiveMode;
 
-  /// 独占模式（仅 Windows：WASAPI 独占；安卓不提供独占输出）
-  void useExclusiveMode(bool exclusive) {
+  /// 独占模式（Windows：WASAPI 独占；Android：USB 独占 · 位完美）
+  Future<void> useExclusiveMode(bool exclusive) async {
+    if (Platform.isAndroid) {
+      await _useAndroidUsbExclusiveMode(exclusive);
+      return;
+    }
     _player.useExclusiveMode(exclusive);
     // 若独占启动失败自动回退到共享模式，同步真实状态
     _exclusiveMode.value = _player.exclusiveMode;
+  }
+
+  /// 安卓 USB 独占开关：先通过 Kotlin 桥打开设备拿 fd，再交给 [BassPlayer]。
+  Future<void> _useAndroidUsbExclusiveMode(bool exclusive) async {
+    if (exclusive) {
+      if (_player.exclusiveMode) {
+        _exclusiveMode.value = true;
+        return;
+      }
+      final r = await _usbBridge.ensureOpen();
+      if (!r.ok) {
+        showTextOnSnackBar(r.errorText);
+        _exclusiveMode.value = _player.exclusiveMode;
+        return;
+      }
+      final ok = _player.useExclusiveMode(true, usbFd: r.fd);
+      _exclusiveMode.value = _player.exclusiveMode;
+      if (!ok) {
+        // 启动失败（已回退共享输出）：释放设备并清除偏好
+        await _usbBridge.release();
+        _exclusiveMode.value = false;
+        _pref.androidUsbExclusive = false;
+        await AppPreference.instance.save();
+        _updateUsbStatus();
+        return;
+      }
+      _pref.androidUsbExclusive = true;
+      await AppPreference.instance.save();
+      _applyVolumeBalance();
+      if (_player.usbHwVolumeSupported) {
+        _player.setUsbHwVolume(_player.volumeDsp);
+      }
+      _updateUsbStatus();
+      return;
+    }
+
+    // 关闭 USB 独占：先切回共享输出，再释放 Kotlin 设备连接
+    _player.useExclusiveMode(false);
+    _exclusiveMode.value = _player.exclusiveMode;
+    if (_exclusiveMode.value) return; // 切换失败保持独占
+    await _usbBridge.release();
+    _pref.androidUsbExclusive = false;
+    await AppPreference.instance.save();
+    _applyVolumeBalance();
+    _updateUsbStatus();
+  }
+
+  /// 启动时恢复上次的 USB 独占偏好（静默：仅在已连接且已授权时打开，不弹权限框）。
+  ///
+  /// 必须在 `restoreLastPlayed()` 之前调用，使 `setSource` 以解码模式创建音源。
+  Future<void> restoreUsbExclusiveMode() async {
+    if (!Platform.isAndroid) return;
+    if (!_pref.androidUsbExclusive) return;
+    if (_player.exclusiveMode) return;
+    final r = await _usbBridge.tryOpenSilently();
+    if (!r.ok) {
+      // 保持偏好：设置页显示「待连接 USB DAC」，用户插上后可直接开启
+      LOGGER.i("[usb exclusive] startup restore skipped: ${r.error}");
+      _updateUsbStatus();
+      return;
+    }
+    final ok = _player.useExclusiveMode(true, usbFd: r.fd);
+    _exclusiveMode.value = _player.exclusiveMode;
+    if (!ok) {
+      await _usbBridge.release();
+      _exclusiveMode.value = false;
+      _pref.androidUsbExclusive = false;
+      await AppPreference.instance.save();
+    }
+    _updateUsbStatus();
+  }
+
+  /// 根据播放器当前状态刷新 [usbStatus]。
+  void _updateUsbStatus() {
+    if (!Platform.isAndroid) return;
+    if (!_player.exclusiveMode) {
+      usbStatus.value = null;
+      _usbSystemVolumeSynced = false;
+      return;
+    }
+    final name = _usbBridge.name;
+    final rate = _player.usbRate;
+    if (rate > 0) {
+      usbStatus.value = UsbExclusiveStatus(
+        rate: rate,
+        channels: _player.usbChannels,
+        bitDepth: _player.usbBitDepth,
+        dacName: name,
+        hasHwVolume: _player.usbHwVolumeSupported,
+      );
+    } else {
+      usbStatus.value = UsbExclusiveStatus(
+        rate: 0,
+        channels: 0,
+        bitDepth: 0,
+        dacName: name,
+        hasHwVolume: false,
+      );
+    }
+    _syncSystemVolumeFromApp();
+  }
+
+  /// 独占启动失败已回退共享时，释放设备并清除持久化偏好。
+  void _handleStartResult({required bool wantedExclusive}) {
+    if (!Platform.isAndroid) return;
+    if (wantedExclusive && !_player.exclusiveMode) {
+      _pref.androidUsbExclusive = false;
+      AppPreference.instance.save();
+    }
+    if (!_player.exclusiveMode && _usbBridge.isOpen) {
+      _usbBridge.release();
+    }
+    _updateUsbStatus();
+  }
+
+  /// 系统媒体音量变化（音量键 / 系统面板 / 其它应用）→ 独占数字音量。
+  void _onSystemVolumeChanged(double fraction) {
+    if (!Platform.isAndroid) return;
+    if (!(_exclusiveMode.value && _player.usbUsesDigitalVolume)) return;
+    if ((fraction - _player.volumeDsp).abs() < 0.005) return;
+    _player.setVolumeDsp(fraction);
+    _pref.volumeDsp = fraction;
+    notifyListeners();
+    AppPreference.instance.save();
+  }
+
+  /// 把应用音量写回系统媒体音量（不弹系统音量条），保持音量键与滑块同步。
+  void _pushSystemVolume(double fraction) {
+    if (!Platform.isAndroid) return;
+    SystemVolumeBridge.instance.setVolume(fraction);
+  }
+
+  /// 进入独占 + 数字音量时，把系统媒体音量对齐到当前应用音量，
+  /// 让手机音量键从当前音量起步，而不是跳到系统上次的旧值。
+  void _syncSystemVolumeFromApp() {
+    if (!Platform.isAndroid) return;
+    if (!(_exclusiveMode.value && _player.usbUsesDigitalVolume)) return;
+    if (_usbSystemVolumeSynced) return;
+    _usbSystemVolumeSynced = true;
+    _pushSystemVolume(_player.volumeDsp);
+  }
+
+  void _onUsbEvent(UsbDeviceEvent event) {
+    usbDevicesRevision.value++;
+    if (!event.isDetached) return;
+    final wasExclusive = _exclusiveMode.value || _player.exclusiveMode;
+    _player.onUsbDeviceDetached();
+    _exclusiveMode.value = _player.exclusiveMode;
+    usbStatus.value = null;
+    if (wasExclusive) {
+      _pref.androidUsbExclusive = false;
+      AppPreference.instance.save();
+      _usbBridge.release();
+      showTextOnSnackBar("USB DAC 已断开，已切换为共享输出播放");
+    }
   }
 
   late final _androidOutput = ValueNotifier(_player.androidOutput);
@@ -178,6 +372,10 @@ class PlaybackService extends ChangeNotifier {
   /// 切换成功会保存到偏好设置；失败时播放器已自动回滚到原后端。
   Future<void> setAndroidOutput(AndroidAudioOutput mode) async {
     if (_androidOutput.value == mode) return;
+    // USB 独占与共享输出后端互斥：先退出 USB 独占
+    if (Platform.isAndroid && (_exclusiveMode.value || _player.exclusiveMode)) {
+      await useExclusiveMode(false);
+    }
     final ok = _player.setAndroidOutput(mode);
     _androidOutput.value = _player.androidOutput;
     if (ok) {
@@ -200,6 +398,7 @@ class PlaybackService extends ChangeNotifier {
   void setPlayMode(PlayMode playMode) {
     this.playMode.value = playMode;
     _pref.playMode = playMode;
+    _player.setLoopCurrent(playMode == PlayMode.singleLoop);
   }
 
   late final _shuffle = ValueNotifier(false);
@@ -226,9 +425,39 @@ class PlaybackService extends ChangeNotifier {
   double get volumeDsp => _player.volumeDsp;
 
   /// 修改解码时的音量（不影响 Windows 系统音量）
+  ///
+  /// 安卓 USB 独占时：数字音量走 BASS 软件增益，并与系统媒体音量（音量键）
+  /// 双向同步；硬件音量映射到 DAC Feature Unit。
   void setVolumeDsp(double volume) {
     _player.setVolumeDsp(volume);
     _pref.volumeDsp = volume;
+    if (Platform.isAndroid && _exclusiveMode.value) {
+      if (_player.usbUsesDigitalVolume) {
+        _pushSystemVolume(_player.volumeDsp);
+      } else {
+        _player.setUsbHwVolume(volume);
+      }
+    }
+  }
+
+  /// 安卓 USB 独占模式是否启用数字音量（解码端软件增益）。
+  bool get usbDigitalVolumeEnabled => _pref.androidUsbDigitalVolume;
+
+  /// 切换 USB 独占音量方式：数字音量（兼容所有 DAC）或 DAC 硬件音量（位完美）。
+  void setUsbDigitalVolumeEnabled(bool enabled) {
+    if (_pref.androidUsbDigitalVolume == enabled) return;
+    _pref.androidUsbDigitalVolume = enabled;
+    _player.setUsbDigitalVolume(enabled);
+    _usbSystemVolumeSynced = false;
+    if (Platform.isAndroid && _exclusiveMode.value) {
+      if (_player.usbUsesDigitalVolume) {
+        _syncSystemVolumeFromApp();
+      } else {
+        _player.setUsbHwVolume(_player.volumeDsp);
+      }
+      _updateUsbStatus();
+    }
+    notifyListeners();
   }
 
   Stream<double> get positionStream => _player.positionStream;
@@ -301,18 +530,23 @@ class PlaybackService extends ChangeNotifier {
           _player.seek(pos);
         }
         if (resumePlay) {
+          final wantExclusive = _player.exclusiveMode;
           _player.start();
           _exclusiveMode.value = _player.exclusiveMode;
+          _handleStartResult(wantedExclusive: wantExclusive);
           _smtc.updateState(state: SMTCState.playing);
         } else {
           _smtc.updateState(state: SMTCState.paused);
         }
         _smtc.updateTimeProperties(progress: (pos * 1000).floor());
       } else {
+        final wantExclusive = _player.exclusiveMode;
         _player.start();
         _exclusiveMode.value = _player.exclusiveMode;
+        _handleStartResult(wantedExclusive: wantExclusive);
         _smtc.updateState(state: SMTCState.playing);
       }
+      if (Platform.isAndroid) _updateUsbStatus();
 
       _smtc.updateDisplay(
         title: audio.title,
@@ -643,8 +877,10 @@ class PlaybackService extends ChangeNotifier {
   /// 恢复播放
   void start() {
     try {
+      final wantExclusive = _player.exclusiveMode;
       _player.start();
       _exclusiveMode.value = _player.exclusiveMode;
+      _handleStartResult(wantedExclusive: wantExclusive);
       _smtc.updateState(state: SMTCState.playing);
       playService.desktopLyricService.canSendMessage.then((canSend) {
         if (!canSend) return;
@@ -690,7 +926,12 @@ class PlaybackService extends ChangeNotifier {
     _loudness.saveSync();
     _playerStateStreamSub.cancel();
     _smtcEventStreamSub.cancel();
+    _usbEventSub?.cancel();
+    _systemVolumeSub?.cancel();
     _player.free();
+    if (Platform.isAndroid) {
+      _usbBridge.release();
+    }
     _smtc.close();
   }
 }

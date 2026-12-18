@@ -1,0 +1,529 @@
+#include "uac.h"
+#include "usb_exclusive.h"
+
+#include <errno.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <linux/usbdevice_fs.h>
+
+#define USB_DT_DEVICE 0x01
+#define USB_DT_CONFIG 0x02
+#define USB_DT_INTERFACE 0x04
+#define USB_DT_ENDPOINT 0x05
+#define USB_DT_CS_INTERFACE 0x24
+
+#define USB_CLASS_AUDIO 0x01
+#define USB_SUBCLASS_AUDIOCONTROL 0x01
+#define USB_SUBCLASS_AUDIOSTREAMING 0x02
+
+#define UAC_AC_HEADER 0x01
+#define UAC_AC_FEATURE_UNIT 0x06
+#define UAC_AC_CLOCK_SOURCE 0x0A
+#define UAC_AC_CLOCK_SELECTOR 0x0B
+
+#define UAC_AS_GENERAL 0x01
+#define UAC_AS_FORMAT_TYPE 0x02
+
+/* ------------------------------------------------------------------ */
+/* helpers                                                             */
+/* ------------------------------------------------------------------ */
+
+static int usb_ctrl(int fd, uint8_t req_type, uint8_t req, uint16_t value,
+                    uint16_t index, void *data, uint16_t len,
+                    uint32_t timeout_ms) {
+  struct usbdevfs_ctrltransfer ctrl;
+  memset(&ctrl, 0, sizeof(ctrl));
+  ctrl.bRequestType = req_type;
+  ctrl.bRequest = req;
+  ctrl.wValue = value;
+  ctrl.wIndex = index;
+  ctrl.wLength = len;
+  ctrl.timeout = timeout_ms;
+  ctrl.data = data;
+  int r = ioctl(fd, USBDEVFS_CONTROL, &ctrl);
+  if (r < 0) return -errno;
+  return r;
+}
+
+static void add_rate(uac_alt_t *alt, uint32_t rate) {
+  if (rate < 1000 || rate > 1536000) return;
+  for (int i = 0; i < alt->rate_count; i++) {
+    if (alt->rates[i] == rate) return;
+  }
+  if (alt->rate_count < UAC_MAX_RATES) {
+    alt->rates[alt->rate_count++] = rate;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* descriptor parsing                                                  */
+/* ------------------------------------------------------------------ */
+
+int uac_parse_config(const uint8_t *cfg, size_t len, uint8_t speed,
+                     uac_profile_t *out) {
+  if (!cfg || !out || len < 9) return USB_ERR_UNSUPPORTED_DEVICE;
+  if (cfg[0] < 9 || cfg[1] != USB_DT_CONFIG) return USB_ERR_UNSUPPORTED_DEVICE;
+
+  memset(out, 0, sizeof(*out));
+  out->speed = speed;
+  out->uac_version = 1;
+  out->vol_res_256db = 1;
+
+  size_t total = uac_rd16(cfg + 2);
+  if (total < 9 || total > len) total = len;
+
+  uint8_t cur_iface = 0xFF;
+  uint8_t cur_alt = 0;
+  uint8_t cur_class = 0;
+  uint8_t cur_subclass = 0;
+
+  uac_alt_t pending;
+  int pending_active = 0;
+  int pending_pcm = 0;
+  int in_ac = 0;
+  int in_as = 0;
+
+  /* Clock topology (UAC2): a clock selector may point at a clock source. */
+  struct {
+    uint8_t id;
+    uint8_t can_set_rate;
+  } clocks[4];
+  int clock_count = 0;
+  uint8_t selector_id = 0;
+  uint8_t selector_first_source = 0;
+  int have_selector = 0;
+
+  memset(&pending, 0, sizeof(pending));
+
+#define COMMIT_PENDING()                                                       \
+  do {                                                                         \
+    if (pending_active && pending.ep_out != 0 && pending.channels > 0 &&       \
+        pending.subslot_bytes > 0 && pending.bit_resolution > 0 &&             \
+        pending_pcm && out->alt_count < UAC_MAX_ALTS) {                        \
+      out->alts[out->alt_count++] = pending;                                   \
+    }                                                                          \
+    memset(&pending, 0, sizeof(pending));                                      \
+    pending_active = 0;                                                        \
+    pending_pcm = 0;                                                           \
+  } while (0)
+
+  size_t pos = 0;
+  while (pos + 2 <= total) {
+    uint8_t blen = cfg[pos];
+    uint8_t btype = cfg[pos + 1];
+    if (blen < 2 || pos + blen > total) break;
+
+    if (btype == USB_DT_INTERFACE && blen >= 9) {
+      COMMIT_PENDING();
+      cur_iface = cfg[pos + 2];
+      cur_alt = cfg[pos + 3];
+      cur_class = cfg[pos + 5];
+      cur_subclass = cfg[pos + 6];
+      in_ac = (cur_class == USB_CLASS_AUDIO &&
+               cur_subclass == USB_SUBCLASS_AUDIOCONTROL);
+      in_as = (cur_class == USB_CLASS_AUDIO &&
+               cur_subclass == USB_SUBCLASS_AUDIOSTREAMING);
+      if (in_ac && out->ac_iface == 0) out->ac_iface = cur_iface;
+      if (in_as) {
+        pending_active = 1;
+        pending.iface_num = cur_iface;
+        pending.alt_setting = cur_alt;
+        pending.txn_per_uframe = 1;
+      }
+    } else if (btype == USB_DT_CS_INTERFACE && blen >= 3) {
+      uint8_t subtype = cfg[pos + 2];
+      if (in_ac) {
+        if (subtype == UAC_AC_HEADER && blen >= 5) {
+          uint16_t bcd = uac_rd16(cfg + pos + 3);
+          if (bcd == 0x0200) out->uac_version = 2;
+          else if (bcd == 0x0100) out->uac_version = 1;
+        } else if (subtype == UAC_AC_CLOCK_SOURCE && blen >= 8) {
+          if (out->uac_version >= 2 && clock_count < 4) {
+            clocks[clock_count].id = cfg[pos + 3];
+            clocks[clock_count].can_set_rate = (cfg[pos + 5] & 0x01) ? 1 : 0;
+            clock_count++;
+          }
+        } else if (subtype == UAC_AC_CLOCK_SELECTOR && blen >= 5) {
+          if (out->uac_version >= 2 && !have_selector) {
+            selector_id = cfg[pos + 3];
+            uint8_t n = cfg[pos + 4];
+            if (n >= 1 && blen >= (uint8_t)(5 + n)) {
+              selector_first_source = cfg[pos + 5];
+              have_selector = 1;
+            }
+          }
+        } else if (subtype == UAC_AC_FEATURE_UNIT && blen >= 6) {
+          uint8_t unit_id = cfg[pos + 3];
+          uint8_t has_mute = 0, has_volume = 0;
+          if (out->uac_version >= 2) {
+            if (blen >= 9) {
+              uint32_t master = uac_rd32(cfg + pos + 5);
+              has_mute = (master & 0x01) ? 1 : 0;
+              has_volume = (master & 0x02) ? 1 : 0;
+            }
+          } else {
+            uint8_t csize = cfg[pos + 5];
+            if (csize >= 1 && blen >= (uint8_t)(6 + csize)) {
+              uint8_t master = cfg[pos + 6];
+              has_mute = (master & 0x01) ? 1 : 0;
+              has_volume = (master & 0x02) ? 1 : 0;
+            }
+          }
+          /* Prefer the first feature unit that exposes volume control. */
+          if (has_volume && !out->has_volume) {
+            out->fu_id = unit_id;
+            out->has_volume = 1;
+            out->has_mute = has_mute;
+          } else if (out->fu_id == 0) {
+            out->fu_id = unit_id;
+            out->has_mute = has_mute;
+          }
+        }
+      } else if (in_as) {
+        if (subtype == UAC_AS_GENERAL && blen >= 7) {
+          if (out->uac_version >= 2) {
+            /* bTerminalLink, bmControls, bFormatType, bmFormats(4),
+             * bNrChannels, bmChannelConfig(4) */
+            uint8_t format_type = cfg[pos + 5];
+            uint32_t formats = blen >= 10 ? uac_rd32(cfg + pos + 6) : 0x01;
+            if (format_type == 1 && (formats & 0x01)) pending_pcm = 1;
+            if (blen >= 11) pending.channels = cfg[pos + 10];
+          } else {
+            /* bTerminalLink, bDelay, wFormatTag */
+            uint16_t tag = blen >= 7 ? uac_rd16(cfg + pos + 5) : 0;
+            if (tag == 1) pending_pcm = 1;
+          }
+        } else if (subtype == UAC_AS_FORMAT_TYPE && blen >= 6) {
+          /* UAC2 Type I format descriptor is only 6 bytes
+           * (bLength, type, subtype, bFormatType, bSubslotSize, bBitResolution);
+           * UAC1 version additionally carries channels + sample rates (>= 8). */
+          if (out->uac_version >= 2) {
+            /* bFormatType, bSubslotSize, bBitResolution */
+            if (cfg[pos + 3] == 1 && blen >= 6) {
+              pending.subslot_bytes = cfg[pos + 4];
+              pending.bit_resolution = cfg[pos + 5];
+            }
+          } else {
+            /* bFormatType, bNrChannels, bSubframeSize, bBitResolution,
+             * bSamFreqType, tSamFreq[] */
+            if (cfg[pos + 3] == 1 && blen >= 8) {
+              pending.channels = cfg[pos + 4];
+              pending.subslot_bytes = cfg[pos + 5];
+              pending.bit_resolution = cfg[pos + 6];
+              uint8_t n = cfg[pos + 7];
+              if (n == 0 && blen >= 14) {
+                uint32_t lo = uac_rd24(cfg + pos + 8);
+                uint32_t hi = uac_rd24(cfg + pos + 11);
+                add_rate(&pending, lo);
+                add_rate(&pending, hi);
+                static const uint32_t common[] = {32000, 44100, 48000, 88200,
+                                                  96000, 176400, 192000};
+                for (size_t k = 0; k < sizeof(common) / sizeof(common[0]);
+                     k++) {
+                  if (common[k] >= lo && common[k] <= hi) {
+                    add_rate(&pending, common[k]);
+                  }
+                }
+              } else if (n > 0 && blen >= (uint8_t)(8 + 3 * n)) {
+                for (int i = 0; i < n && i < UAC_MAX_RATES; i++) {
+                  add_rate(&pending, uac_rd24(cfg + pos + 8 + 3 * i));
+                }
+              }
+            }
+          }
+        }
+      }
+    } else if (btype == USB_DT_ENDPOINT && blen >= 7) {
+      uint8_t addr = cfg[pos + 2];
+      uint8_t attrs = cfg[pos + 3];
+      uint16_t maxp = uac_rd16(cfg + pos + 4);
+      if (in_as && pending_active && ((attrs & 0x03) == 0x01)) {
+        uint8_t sync = (attrs >> 2) & 0x03;
+        uint8_t usage = (attrs >> 4) & 0x03;
+        int dir_in = (addr & 0x80) != 0;
+        if (usage == 0 && !dir_in) {
+          pending.ep_out = addr;
+          /* UAC sync type: 1=async 2=adaptive 3=synchronous -> 0/1/2 */
+          pending.sync_type = (sync == 1) ? 0 : (sync == 2 ? 1 : 2);
+          pending.max_packet_size = (uint32_t)(maxp & 0x07FF);
+          pending.txn_per_uframe = 1;
+          pending.out_interval = cfg[pos + 6];
+          if (out->speed && maxp > 0) {
+            uint8_t txn = (uint8_t)(((maxp >> 11) & 0x03) + 1);
+            if (txn >= 1 && txn <= 3) pending.txn_per_uframe = txn;
+          }
+        } else if (usage == 1 && dir_in) {
+          pending.ep_feedback = addr;
+          pending.fb_interval = cfg[pos + 6];
+        }
+      }
+    }
+
+    pos += blen;
+  }
+  COMMIT_PENDING();
+#undef COMMIT_PENDING
+
+  /* Resolve the clock source that actually accepts SET_CUR frequency. */
+  if (out->uac_version >= 2) {
+    int resolved = -1;
+    if (have_selector) {
+      for (int i = 0; i < clock_count; i++) {
+        if (clocks[i].id == selector_first_source) {
+          resolved = i;
+          break;
+        }
+      }
+    }
+    if (resolved < 0 && clock_count > 0) resolved = 0;
+    if (resolved >= 0) {
+      out->clock_id = clocks[resolved].id;
+      out->clock_can_set_rate = clocks[resolved].can_set_rate;
+    } else if (have_selector) {
+      out->clock_id = selector_id;
+      out->clock_can_set_rate = 0;
+    }
+  }
+
+  if (out->alt_count == 0) return USB_ERR_UNSUPPORTED_DEVICE;
+  return USB_OK;
+}
+
+int uac_match_format(const uac_profile_t *p, uint32_t rate, uint8_t channels,
+                     uint8_t bits, int *alt_index, uint8_t *subslot) {
+  if (!p || !alt_index || !subslot) return USB_ERR_UNSUPPORTED_FORMAT;
+  if (rate == 0 || channels == 0 || channels > 2) {
+    return USB_ERR_UNSUPPORTED_FORMAT;
+  }
+  if (bits <= 16) bits = 16;
+  else if (bits <= 24) bits = 24;
+  else bits = 32;
+
+  int best = -1;
+  int best_score = 0x7fffffff;
+  uint8_t best_subslot = 0;
+
+  for (int i = 0; i < p->alt_count; i++) {
+    const uac_alt_t *a = &p->alts[i];
+    if (a->ep_out == 0 || a->channels == 0) continue;
+    int ch_ok = (a->channels == channels) ||
+                (channels == 1 && a->channels == 2);
+    if (!ch_ok) continue;
+    if (a->bit_resolution < bits) continue;
+    if (a->subslot_bytes != 2 && a->subslot_bytes != 3 &&
+        a->subslot_bytes != 4) {
+      continue;
+    }
+    int rate_ok = (a->rate_count == 0);
+    for (int j = 0; j < a->rate_count; j++) {
+      if (a->rates[j] == rate) {
+        rate_ok = 1;
+        break;
+      }
+    }
+    if (!rate_ok) continue;
+
+    int score = (int)a->bit_resolution * 100 + (int)a->subslot_bytes * 10 +
+                (a->channels != channels ? 1 : 0);
+    if (score < best_score) {
+      best_score = score;
+      best = i;
+      best_subslot = a->subslot_bytes;
+    }
+  }
+  if (best < 0) return USB_ERR_UNSUPPORTED_FORMAT;
+  *alt_index = best;
+  *subslot = best_subslot;
+  return USB_OK;
+}
+
+/* ------------------------------------------------------------------ */
+/* device I/O                                                          */
+/* ------------------------------------------------------------------ */
+
+int uac_read_descriptors(int fd, uint16_t *vid, uint16_t *pid, uint8_t *buf,
+                         size_t buf_cap, size_t *out_len) {
+  if (fd < 0 || !buf || !out_len || buf_cap < 9) return -1;
+
+  uint8_t dev[18];
+  memset(dev, 0, sizeof(dev));
+  int r = usb_ctrl(fd, 0x80, 0x06, 0x0100, 0, dev, sizeof(dev), 1000);
+  if (r < 0) return r;
+  if (vid) *vid = uac_rd16(dev + 8);
+  if (pid) *pid = uac_rd16(dev + 10);
+
+  uint8_t hdr[9];
+  memset(hdr, 0, sizeof(hdr));
+  r = usb_ctrl(fd, 0x80, 0x06, 0x0200, 0, hdr, sizeof(hdr), 1000);
+  if (r < 9) return r < 0 ? r : -1;
+  if (hdr[1] != USB_DT_CONFIG) return -1;
+  size_t total = uac_rd16(hdr + 2);
+  if (total < 9) return -1;
+  if (total > buf_cap) total = buf_cap;
+
+  memset(buf, 0, total);
+  r = usb_ctrl(fd, 0x80, 0x06, 0x0200, 0, buf, (uint16_t)total, 2000);
+  if (r < 9) return r < 0 ? r : -1;
+  *out_len = (size_t)r;
+  return 0;
+}
+
+int uac_get_speed(int fd, uint8_t *speed_hs) {
+  if (!speed_hs) return -1;
+  *speed_hs = 0;
+  int r = ioctl(fd, USBDEVFS_GET_SPEED, 0);
+  if (r < 0) return -1;
+  /* enum usb_device_speed: 2=FULL, 3=HIGH, 5=SUPER, 6=SUPER_PLUS */
+  if (r == 3 || r >= 5) {
+    *speed_hs = 1;
+  } else {
+    *speed_hs = 0;
+  }
+  return 0;
+}
+
+int uac_set_interface_ioctl(int fd, uint8_t iface, uint8_t alt) {
+  struct usbdevfs_setinterface si;
+  si.interface = iface;
+  si.altsetting = alt;
+  int r = ioctl(fd, USBDEVFS_SETINTERFACE, &si);
+  if (r < 0) return -errno;
+  return 0;
+}
+
+int uac_set_rate(int fd, const uac_profile_t *p, const uac_alt_t *alt,
+                 uint32_t rate) {
+  if (!p || !alt) return -1;
+  if (p->uac_version >= 2) {
+    uint8_t data[4];
+    data[0] = (uint8_t)(rate & 0xFF);
+    data[1] = (uint8_t)((rate >> 8) & 0xFF);
+    data[2] = (uint8_t)((rate >> 16) & 0xFF);
+    data[3] = (uint8_t)((rate >> 24) & 0xFF);
+    uint16_t index = (uint16_t)(((uint16_t)p->clock_id << 8) | p->ac_iface);
+    int r = usb_ctrl(fd, 0x21, 0x01, 0x0100, index, data, sizeof(data), 1000);
+    if (r < 0) return r;
+    return 0;
+  }
+  uint8_t data[3];
+  data[0] = (uint8_t)(rate & 0xFF);
+  data[1] = (uint8_t)((rate >> 8) & 0xFF);
+  data[2] = (uint8_t)((rate >> 16) & 0xFF);
+  uint16_t index =
+      (uint16_t)(((uint16_t)alt->ep_out << 8) | alt->iface_num);
+  int r = usb_ctrl(fd, 0x22, 0x01, 0x0100, index, data, sizeof(data), 1000);
+  if (r < 0) return r;
+  return 0;
+}
+
+int uac_query_rates(int fd, uac_profile_t *p) {
+  if (!p || p->uac_version < 2 || p->clock_id == 0) return -1;
+  uint8_t buf[2 + UAC_MAX_RATES * 12];
+  memset(buf, 0, sizeof(buf));
+  uint16_t index = (uint16_t)(((uint16_t)p->clock_id << 8) | p->ac_iface);
+  int r = usb_ctrl(fd, 0xA1, 0x02, 0x0100, index, buf, sizeof(buf), 1000);
+  if (r < 2) return -1;
+  int n = uac_rd16(buf);
+  if (n <= 0) return -1;
+  if (n > UAC_MAX_RATES) n = UAC_MAX_RATES;
+  int count = 0;
+  for (int i = 0; i < n; i++) {
+    const uint8_t *q = buf + 2 + i * 12;
+    if ((size_t)(q - buf + 12) > (size_t)r) break;
+    uint32_t lo = uac_rd32(q);
+    uint32_t hi = uac_rd32(q + 4);
+    uint32_t res = uac_rd32(q + 8);
+    if (res == 0) res = 1;
+    if (hi < lo) continue;
+    if (lo < 1000) lo = 1000;
+    if (hi > 1536000) hi = 1536000;
+    if ((uint64_t)(hi - lo) / res > 64) {
+      /* Wide continuous range: expand to common audio sample rates. */
+      static const uint32_t common[] = {8000,   11025,  16000,  22050,
+                                        32000,  44100,  48000,  88200,
+                                        96000,  176400, 192000, 352800,
+                                        384000, 705600, 768000};
+      for (size_t k = 0; k < sizeof(common) / sizeof(common[0]); k++) {
+        if (common[k] >= lo && common[k] <= hi && count < UAC_MAX_RATES) {
+          p->clock_rates[count++] = common[k];
+        }
+      }
+    } else {
+      for (uint64_t v = lo; v <= hi && count < UAC_MAX_RATES; v += res) {
+        p->clock_rates[count++] = (uint32_t)v;
+      }
+    }
+  }
+  p->clock_rate_count = count;
+  if (count == 0) return -1;
+  for (int i = 0; i < p->alt_count; i++) {
+    p->alts[i].rate_count = count;
+    for (int j = 0; j < count; j++) {
+      p->alts[i].rates[j] = p->clock_rates[j];
+    }
+  }
+  return 0;
+}
+
+int uac_query_volume_range(int fd, uac_profile_t *p) {
+  if (!p || p->fu_id == 0) return -1;
+  p->vol_min_256db = 0;
+  p->vol_max_256db = 0;
+  p->vol_res_256db = 1;
+  uint16_t index = (uint16_t)(((uint16_t)p->fu_id << 8) | p->ac_iface);
+  if (p->uac_version >= 2) {
+    uint8_t buf[2 + 16 * 6];
+    memset(buf, 0, sizeof(buf));
+    int r = usb_ctrl(fd, 0xA1, 0x02, 0x0200, index, buf, sizeof(buf), 1000);
+    if (r < 8) return -1;
+    int n = uac_rd16(buf);
+    if (n <= 0) return -1;
+    p->vol_min_256db = (int16_t)uac_rd16(buf + 2);
+    p->vol_max_256db = (int16_t)uac_rd16(buf + 4);
+    int16_t res = (int16_t)uac_rd16(buf + 6);
+    p->vol_res_256db = res > 0 ? res : 1;
+    return 0;
+  }
+  uint8_t v[2];
+  memset(v, 0, sizeof(v));
+  int r = usb_ctrl(fd, 0xA1, 0x82, 0x0200, index, v, 2, 1000);
+  if (r < 2) return -1;
+  p->vol_min_256db = (int16_t)uac_rd16(v);
+  r = usb_ctrl(fd, 0xA1, 0x83, 0x0200, index, v, 2, 1000);
+  if (r >= 2) p->vol_max_256db = (int16_t)uac_rd16(v);
+  r = usb_ctrl(fd, 0xA1, 0x84, 0x0200, index, v, 2, 1000);
+  if (r >= 2) {
+    int16_t res = (int16_t)uac_rd16(v);
+    p->vol_res_256db = res > 0 ? res : 1;
+  }
+  return 0;
+}
+
+int uac_get_volume(int fd, const uac_profile_t *p, int16_t *vol_256db) {
+  if (!p || !vol_256db || p->fu_id == 0) return -1;
+  uint16_t index = (uint16_t)(((uint16_t)p->fu_id << 8) | p->ac_iface);
+  uint8_t v[2];
+  memset(v, 0, sizeof(v));
+  int r = usb_ctrl(fd, 0xA1, 0x01, 0x0200, index, v, 2, 1000);
+  if (r < 2) return -1;
+  *vol_256db = (int16_t)uac_rd16(v);
+  return 0;
+}
+
+int uac_set_volume(int fd, const uac_profile_t *p, int16_t vol_256db) {
+  if (!p || p->fu_id == 0) return -1;
+  uint16_t index = (uint16_t)(((uint16_t)p->fu_id << 8) | p->ac_iface);
+  uint8_t v[2];
+  v[0] = (uint8_t)((uint16_t)vol_256db & 0xFF);
+  v[1] = (uint8_t)(((uint16_t)vol_256db >> 8) & 0xFF);
+  int r = usb_ctrl(fd, 0x21, 0x01, 0x0200, index, v, 2, 1000);
+  return r < 0 ? r : 0;
+}
+
+int uac_set_mute(int fd, const uac_profile_t *p, int mute) {
+  if (!p || p->fu_id == 0) return -1;
+  uint16_t index = (uint16_t)(((uint16_t)p->fu_id << 8) | p->ac_iface);
+  uint8_t v = mute ? 1 : 0;
+  int r = usb_ctrl(fd, 0x21, 0x01, 0x0100, index, &v, 1, 1000);
+  return r < 0 ? r : 0;
+}

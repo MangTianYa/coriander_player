@@ -44,5 +44,24 @@ void main() {
     expect(restored.lastPlayedPlaylistPaths, isEmpty);
     expect(restored.lastPlayedPlaylistBackupPaths, isEmpty);
     expect(restored.lastPlayedShuffle, isFalse);
+    expect(restored.androidUsbExclusive, isFalse);
+  });
+
+  test('androidUsbExclusive 序列化往返', () {
+    final pref = PlaybackPreference(PlayMode.forward, 1.0,
+        androidUsbExclusive: true);
+    final map = pref.toMap();
+    expect(map['androidUsbExclusive'], isTrue);
+    final restored = PlaybackPreference.fromMap(map);
+    expect(restored.androidUsbExclusive, isTrue);
+  });
+
+  test('旧键 androidExclusive 不再读取', () {
+    final restored = PlaybackPreference.fromMap({
+      'playMode': 'forward',
+      'volumeDsp': 1,
+      'androidExclusive': true,
+    });
+    expect(restored.androidUsbExclusive, isFalse);
   });
 }

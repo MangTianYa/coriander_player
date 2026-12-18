@@ -3,14 +3,19 @@ package com.mangtianya.coriander_player
 import android.Manifest
 import android.app.Activity
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.graphics.Color
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.view.Surface
@@ -29,9 +34,21 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.IOException
 import java.util.WeakHashMap
+import kotlin.math.roundToInt
 
 class MainActivity : FlutterFragmentActivity() {
     private val channelName = "coriander_player/platform"
+    private val volumeChannelName = "coriander_player/volume"
+    private var volumeChannel: MethodChannel? = null
+    private var volumeObserver: ContentObserver? = null
+
+    /// 最近一次上报给 Dart 的系统媒体音量（0–1），用于去重：
+    /// 只有 STREAM_MUSIC 实际变化才推送，忽略其它系统设置变更引起的回调。
+    private var lastEmittedVolumeFraction: Double = -1.0
+
+    /// 最近一次由本应用写入的系统媒体音量（0–1）；监听回调遇到同值视为回声忽略，
+    /// 避免「应用滑块 → 系统音量 → 回调 → 应用音量」来回抖动。
+    private var programmaticVolumeFraction: Double = -1.0
     private val pendingPermissionResults = mutableListOf<MethodChannel.Result>()
     private var pendingPickResult: MethodChannel.Result? = null
     private var pendingPickImageResult: MethodChannel.Result? = null
@@ -166,6 +183,13 @@ class MainActivity : FlutterFragmentActivity() {
         val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
         // 供媒体会话 / 前台服务回调 Dart 侧（播放、暂停、切歌等）
         MediaPlaybackService.attach(applicationContext, ch)
+        // USB 独占输出（位完美）：枚举 / 权限 / claim 接口 / fd / 设备事件
+        UsbExclusiveBridge.attach(
+            applicationContext,
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "coriander_player/usb")
+        )
+        // 系统媒体音量（STREAM_MUSIC）：供独占模式数字音量与手机音量键双向同步
+        setupSystemVolumeChannel(flutterEngine)
         ch.setMethodCallHandler { call, result ->
             when (call.method) {
                 "requestAudioPermission" -> requestAudioPermission(result)
@@ -221,12 +245,98 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+    /// 系统媒体音量桥：读取 / 设置 STREAM_MUSIC 音量并监听音量键变化。
+    ///
+    /// 独占模式下 USB DAC 绕过系统音频栈，手机音量键只改系统媒体音量；
+    /// Dart 侧在「独占 + 数字音量」时把两者双向同步，使音量键直接调节数字音量。
+    private fun musicVolumeSnapshot(am: AudioManager): Map<String, Any> {
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, max)
+        return mapOf(
+            "index" to cur,
+            "max" to max,
+            "fraction" to cur.toDouble() / max,
+        )
+    }
+
+    private fun setupSystemVolumeChannel(flutterEngine: FlutterEngine) {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, volumeChannelName)
+        volumeChannel = ch
+        ch.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getVolume" -> result.success(musicVolumeSnapshot(am))
+                "setVolume" -> {
+                    val fraction = (call.argument<Number>("fraction") ?: 0.0).toDouble()
+                    val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                    val target = (fraction.coerceIn(0.0, 1.0) * max)
+                        .roundToInt().coerceIn(0, max)
+                    try {
+                        if (am.getStreamVolume(AudioManager.STREAM_MUSIC) != target) {
+                            am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                        }
+                        val snap = musicVolumeSnapshot(am)
+                        val actual = (snap["fraction"] as Number).toDouble()
+                        programmaticVolumeFraction = actual
+                        lastEmittedVolumeFraction = actual
+                        result.success(snap)
+                    } catch (e: Throwable) {
+                        result.error("set_volume_failed", e.message, null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                val snap = musicVolumeSnapshot(am)
+                val frac = (snap["fraction"] as Number).toDouble()
+                // 本应用写入引起的回声：忽略
+                if (programmaticVolumeFraction >= 0.0 &&
+                    kotlin.math.abs(frac - programmaticVolumeFraction) < 1e-6
+                ) {
+                    return
+                }
+                programmaticVolumeFraction = -1.0
+                // 非 STREAM_MUSIC 的系统设置变更：忽略
+                if (kotlin.math.abs(frac - lastEmittedVolumeFraction) < 1e-6) return
+                lastEmittedVolumeFraction = frac
+                volumeChannel?.invokeMethod("volumeChanged", snap)
+            }
+        }
+        try {
+            applicationContext.contentResolver.registerContentObserver(
+                Settings.System.CONTENT_URI, true, observer
+            )
+            volumeObserver = observer
+        } catch (e: Throwable) {
+            android.util.Log.w(
+                "CorianderPlayer", "register volume observer failed: ${e.message}"
+            )
+        }
+    }
+
     override fun onDestroy() {
         MediaPlaybackService.clear(applicationContext)
         MediaPlaybackService.attach(applicationContext, null)
+        volumeChannel?.setMethodCallHandler(null)
+        volumeChannel = null
+        volumeObserver?.let {
+            try {
+                applicationContext.contentResolver.unregisterContentObserver(it)
+            } catch (_: Throwable) {
+            }
+        }
+        volumeObserver = null
         // 先销毁 FlutterEngine（终止 Dart isolate），再释放进程级全局的 BASS 资源，
         // 避免 Dart 侧在 BASS 释放期间并发调用原生接口。
         super.onDestroy()
+        // USB 独占：先停 native 等时引擎线程并释放接口，再释放进程级全局 BASS 资源
+        try {
+            UsbExclusiveBridge.shutdown()
+        } catch (e: Throwable) {
+            android.util.Log.w("CorianderPlayer", "usb shutdown failed: ${e.message}")
+        }
         // Flutter 引擎销毁不会释放 BASS 的输出设备与解码流。若只暂停不释放，
         // 旧流会残留在同一进程的 libbass 中：重新打开应用时新引擎的 BASS_Init
         // 会返回 BASS_ERROR_ALREADY 并复用旧输出设备，新旧流同时混音，表现为
