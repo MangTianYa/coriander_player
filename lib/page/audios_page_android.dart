@@ -256,6 +256,8 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
+      // 不压暗弹层上方的页面：去掉模态遮罩的黑色半透明
+      barrierColor: Colors.transparent,
       builder: (sheetContext) {
         Widget item(IconData icon, String text, VoidCallback onTap) => ListTile(
               leading: Icon(icon, color: scheme.onSurfaceVariant),
@@ -346,6 +348,8 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
+      // 不压暗弹层上方的页面：去掉模态遮罩的黑色半透明
+      barrierColor: Colors.transparent,
       builder: (sheetContext) {
         return SafeArea(
           top: false,
