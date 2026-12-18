@@ -6,6 +6,7 @@ import 'package:coriander_player/library/playlist.dart';
 import 'package:coriander_player/app_paths.dart' as app_paths;
 import 'package:coriander_player/component/animated_playing_indicator.dart';
 import 'package:coriander_player/component/pixel_ui.dart';
+import 'package:coriander_player/page/salt_audio_actions_page.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/play_service/playback_service.dart';
 import 'package:coriander_player/salt_ui.dart';
@@ -35,191 +36,6 @@ class AudioTile extends StatelessWidget {
   final Widget? action;
   final MultiSelectController? multiSelectController;
 
-  /// 安卓端：长按弹出操作底部表单（替代桌面端右键菜单）
-  void _showActionsSheet(BuildContext context, Audio audio) {
-    final scheme = Theme.of(context).colorScheme;
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      // 不压暗弹层上方的页面：去掉模态遮罩的黑色半透明
-      barrierColor: Colors.transparent,
-      builder: (sheetContext) {
-        return SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.only(bottom: 12.0),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24.0, 0.0, 24.0, 8.0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        audio.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: scheme.onSurface,
-                          fontSize: 18.0,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 2.0),
-                      Text(
-                        audio.artist,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: scheme.onSurfaceVariant,
-                          fontSize: 13.0,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                for (final artistName in audio.splitedArtists)
-                  ListTile(
-                    leading: const Icon(Symbols.artist),
-                    title: Text(artistName),
-                    subtitle: const Text("查看艺术家"),
-                    onTap: () {
-                      Navigator.pop(sheetContext);
-                      final artist =
-                          AudioLibrary.instance.artistCollection[artistName];
-                      if (artist == null) {
-                        showTextOnSnackBar("本地音乐库中没有该艺术家");
-                        return;
-                      }
-                      context.push(
-                        app_paths.ARTIST_DETAIL_PAGE,
-                        extra: artist,
-                      );
-                    },
-                  ),
-                ListTile(
-                  leading: const Icon(Symbols.album),
-                  title: Text(
-                    audio.album,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: const Text("查看专辑"),
-                  onTap: () {
-                    Navigator.pop(sheetContext);
-                    final album =
-                        AudioLibrary.instance.albumCollection[audio.album];
-                    if (album == null) {
-                      showTextOnSnackBar("本地音乐库中没有该专辑");
-                      return;
-                    }
-                    context.push(app_paths.ALBUM_DETAIL_PAGE, extra: album);
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Symbols.plus_one),
-                  title: const Text("下一首播放"),
-                  onTap: () {
-                    Navigator.pop(sheetContext);
-                    PlayService.instance.playbackService.addToNext(audio);
-                  },
-                ),
-                if (multiSelectController != null)
-                  ListTile(
-                    leading: const Icon(Symbols.select),
-                    title: const Text("多选"),
-                    onTap: () {
-                      Navigator.pop(sheetContext);
-                      multiSelectController!.useMultiSelectView(true);
-                      multiSelectController!.select(audio);
-                    },
-                  ),
-                ListTile(
-                  leading: const Icon(Symbols.queue_music),
-                  title: const Text("添加到歌单"),
-                  onTap: () {
-                    Navigator.pop(sheetContext);
-                    _showAddToPlaylistSheet(context, audio);
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Symbols.info),
-                  title: const Text("详细信息"),
-                  onTap: () {
-                    Navigator.pop(sheetContext);
-                    context.push(app_paths.AUDIO_DETAIL_PAGE, extra: audio);
-                  },
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  void _showAddToPlaylistSheet(BuildContext context, Audio audio) {
-    final scheme = Theme.of(context).colorScheme;
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      // 不压暗弹层上方的页面：去掉模态遮罩的黑色半透明
-      barrierColor: Colors.transparent,
-      builder: (sheetContext) {
-        return SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.only(bottom: 12.0),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24.0, 0.0, 24.0, 8.0),
-                  child: Text(
-                    "添加到歌单",
-                    style: TextStyle(
-                      color: scheme.onSurface,
-                      fontSize: 18.0,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                if (PLAYLISTS.isEmpty)
-                  const ListTile(title: Text("还没有歌单，请先在歌单页创建"))
-                else
-                  for (final playlist in PLAYLISTS)
-                    ListTile(
-                      leading: const Icon(Symbols.queue_music),
-                      title: Text(
-                        playlist.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      onTap: () {
-                        Navigator.pop(sheetContext);
-                        if (playlist.audios.containsKey(audio.path)) {
-                          showTextOnSnackBar("歌曲“${audio.title}”已存在");
-                          return;
-                        }
-                        playlist.audios[audio.path] = audio;
-                        showTextOnSnackBar(
-                          "成功将“${audio.title}”添加到歌单“${playlist.name}”",
-                        );
-                      },
-                    ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final audio = playlist[audioIndex];
@@ -233,7 +49,11 @@ class AudioTile extends StatelessWidget {
           audio,
           playbackService,
           pixel: true,
-          onLongPress: () => _showActionsSheet(context, audio),
+          onLongPress: () => showSaltAudioActions(
+            context,
+            audio,
+            multiSelectController: multiSelectController,
+          ),
         ),
       );
     }

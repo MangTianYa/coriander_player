@@ -1,15 +1,13 @@
-import 'package:coriander_player/app_paths.dart' as app_paths;
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/component/android_drawer.dart';
 import 'package:coriander_player/component/predictive_back_transition.dart';
 import 'package:coriander_player/library/audio_library.dart';
-import 'package:coriander_player/library/playlist.dart';
+import 'package:coriander_player/page/salt_audio_actions_page.dart';
 import 'package:coriander_player/page/uni_page.dart' show SortOrder;
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/salt_ui.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 /// Salt Player 风格的安卓歌曲列表页：
@@ -33,15 +31,12 @@ class SaltAudiosPage extends StatefulWidget {
 
 class _SaltAudiosPageState extends State<SaltAudiosPage> {
   static const double _rowHeight = 68.0;
-  static const double _railItemHeight = 14.0;
 
   final _scrollController = ScrollController();
   final _searchController = TextEditingController();
   final _searchFocus = FocusNode();
 
   List<Audio> _list = [];
-  Map<String, int> _letterStarts = {};
-  List<String> _railLetters = [];
   bool _searching = false;
   String _query = '';
 
@@ -124,26 +119,6 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
                 .toLowerCase()
                 .contains(query))
             .toList();
-
-    // 字母索引：按标题首字符分组（非 A-Z 归入 #）
-    _letterStarts = {};
-    _railLetters = [];
-    for (var i = 0; i < _list.length; i++) {
-      final title = _list[i].title.trim();
-      String letter = '#';
-      if (title.isNotEmpty) {
-        final c = title.substring(0, 1).toUpperCase();
-        if (c.codeUnitAt(0) >= 65 && c.codeUnitAt(0) <= 90) letter = c;
-      }
-      _letterStarts.putIfAbsent(letter, () => i);
-    }
-    final letters = _letterStarts.keys.toList();
-    letters.sort((a, b) {
-      if (a == '#') return 1;
-      if (b == '#') return -1;
-      return a.compareTo(b);
-    });
-    _railLetters = letters;
   }
 
   void _setSort(int method) {
@@ -222,15 +197,6 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
     if (idx >= 0) _scrollToIndex(idx);
   }
 
-  void _jumpToLetter(String letter) {
-    final index = _letterStarts[letter];
-    if (index == null || !_scrollController.hasClients) return;
-    final target = (index * _rowHeight)
-        .clamp(0.0, _scrollController.position.maxScrollExtent)
-        .toDouble();
-    _scrollController.jumpTo(target);
-  }
-
   void _openSearch() {
     setState(() {
       _searching = true;
@@ -248,157 +214,6 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
       _query = '';
       _rebuild();
     });
-  }
-
-  void _showActions(BuildContext context, Audio audio) {
-    final scheme = Theme.of(context).colorScheme;
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      // 不压暗弹层上方的页面：去掉模态遮罩的黑色半透明
-      barrierColor: Colors.transparent,
-      builder: (sheetContext) {
-        Widget item(IconData icon, String text, VoidCallback onTap) => ListTile(
-              leading: Icon(icon, color: scheme.onSurfaceVariant),
-              title: Text(text),
-              onTap: onTap,
-            );
-        return SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.only(bottom: 12.0),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24.0, 0.0, 24.0, 8.0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        audio.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: scheme.onSurface,
-                          fontSize: 18.0,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 2.0),
-                      Text(
-                        audio.artist,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: scheme.onSurfaceVariant,
-                          fontSize: 13.0,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                item(Symbols.plus_one, "下一首播放", () {
-                  Navigator.pop(sheetContext);
-                  PlayService.instance.playbackService.addToNext(audio);
-                  showTextOnSnackBar("已添加为下一首播放");
-                }),
-                item(Symbols.queue_music, "添加到歌单", () {
-                  Navigator.pop(sheetContext);
-                  _showAddToPlaylist(context, audio);
-                }),
-                item(Symbols.album, "查看专辑", () {
-                  Navigator.pop(sheetContext);
-                  final album =
-                      AudioLibrary.instance.albumCollection[audio.album];
-                  if (album == null) {
-                    showTextOnSnackBar("本地音乐库中没有该专辑");
-                    return;
-                  }
-                  context.push(app_paths.ALBUM_DETAIL_PAGE, extra: album);
-                }),
-                item(Symbols.artist, "查看艺术家", () {
-                  Navigator.pop(sheetContext);
-                  final names = audio.splitedArtists;
-                  final artist = names.isEmpty
-                      ? null
-                      : AudioLibrary.instance.artistCollection[names.first];
-                  if (artist == null) {
-                    showTextOnSnackBar("本地音乐库中没有该艺术家");
-                    return;
-                  }
-                  context.push(app_paths.ARTIST_DETAIL_PAGE, extra: artist);
-                }),
-                item(Symbols.info, "详细信息", () {
-                  Navigator.pop(sheetContext);
-                  context.push(app_paths.AUDIO_DETAIL_PAGE, extra: audio);
-                }),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  void _showAddToPlaylist(BuildContext context, Audio audio) {
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      // 不压暗弹层上方的页面：去掉模态遮罩的黑色半透明
-      barrierColor: Colors.transparent,
-      builder: (sheetContext) {
-        return SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.only(bottom: 12.0),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24.0, 0.0, 24.0, 8.0),
-                  child: Text(
-                    "添加到歌单",
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.onSurface,
-                      fontSize: 18.0,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                if (PLAYLISTS.isEmpty)
-                  const ListTile(title: Text("还没有歌单，请先在歌单页创建"))
-                else
-                  for (final playlist in PLAYLISTS)
-                    ListTile(
-                      leading: const Icon(Symbols.queue_music),
-                      title: Text(
-                        playlist.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      onTap: () {
-                        Navigator.pop(sheetContext);
-                        if (playlist.audios.containsKey(audio.path)) {
-                          showTextOnSnackBar("歌曲“${audio.title}”已存在");
-                          return;
-                        }
-                        playlist.audios[audio.path] = audio;
-                        showTextOnSnackBar(
-                          "成功将“${audio.title}”添加到歌单“${playlist.name}”",
-                        );
-                      },
-                    ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
   }
 
   @override
@@ -447,24 +262,15 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
                             audio: audio,
                             playing: audio.path == nowPath,
                             onTap: () => playbackService.play(i, _list),
-                            onLongPress: () => _showActions(context, audio),
-                            onMore: () => _showActions(context, audio),
+                            onLongPress: () =>
+                                showSaltAudioActions(context, audio),
+                            onMore: () => showSaltAudioActions(context, audio),
                             onAddNext: () {
                               playbackService.addToNext(audio);
                               showTextOnSnackBar("已添加为下一首播放");
                             },
                           );
                         },
-                      ),
-                    // 右侧字母索引条
-                    if (_railLetters.length > 1)
-                      Positioned(
-                        right: 2.0,
-                        top: 0.0,
-                        bottom: 0.0,
-                        child: Center(
-                          child: _buildIndexRail(scheme),
-                        ),
                       ),
                     // 右下角定位当前播放歌曲
                     Positioned(
@@ -651,45 +457,6 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
           onPressed: () => _openMenu(context),
         ),
       ],
-    );
-  }
-
-  Widget _buildIndexRail(ColorScheme scheme) {
-    final totalHeight = _railLetters.length * _railItemHeight;
-    void handle(Offset local) {
-      final idx = (local.dy / _railItemHeight).floor();
-      if (idx < 0 || idx >= _railLetters.length) return;
-      _jumpToLetter(_railLetters[idx]);
-    }
-
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: (d) => handle(d.localPosition),
-      onVerticalDragUpdate: (d) => handle(d.localPosition),
-      child: SizedBox(
-        width: 20.0,
-        height: totalHeight,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final letter in _railLetters)
-              SizedBox(
-                height: _railItemHeight,
-                width: 20.0,
-                child: Center(
-                  child: Text(
-                    letter,
-                    style: TextStyle(
-                      fontSize: 9.0,
-                      fontWeight: FontWeight.w600,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
     );
   }
 }
