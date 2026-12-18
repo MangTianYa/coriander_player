@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:coriander_player/app_settings.dart';
+import 'package:coriander_player/background_provider.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/salt_ui.dart';
@@ -17,7 +18,14 @@ class ThemeProvider extends ChangeNotifier {
   String? fontFamily = AppSettings.instance.fontFamily;
 
   ThemeProvider._() {
+    // 自定义背景开关切换时刷新配色：未使用自定义背景时启用完整莫奈取色，
+    // 使用自定义背景时回到 SaltUI 半透明毛玻璃配色。
+    BackgroundProvider.instance.addListener(_onBackgroundChanged);
     refreshSchemes(notify: false);
+  }
+
+  void _onBackgroundChanged() {
+    refreshSchemes();
   }
 
   /// 当前自定义强调色；未开启自定义时返回 null（使用 SaltUI 默认高亮蓝）。
@@ -30,13 +38,32 @@ class ThemeProvider extends ChangeNotifier {
   Color? monetHighlight;
 
   /// 按当前设置重建 SaltUI 浅色 / 深色配色。
-  /// 高亮色优先级：主题选择器自定义色 > 系统莫奈取色 > SaltUI 默认高亮蓝。
+  /// 安卓端启用「跟随系统莫奈取色」且未使用自定义图片背景时，整套配色
+  /// （强调色、背景、卡片、弹窗、文字等）全部由莫奈取色生成；
+  /// 使用自定义背景或关闭莫奈取色时，高亮色优先级：
+  /// 主题选择器自定义色 > 系统莫奈取色 > SaltUI 默认高亮蓝。
   void refreshSchemes({bool notify = true}) {
     final settings = AppSettings.instance;
-    final highlight = _customHighlight ??
-        (Platform.isAndroid && settings.useSystemTheme ? monetHighlight : null);
-    lightScheme = saltColorScheme(Brightness.light, highlight: highlight);
-    darkScheme = saltColorScheme(Brightness.dark, highlight: highlight);
+    final useMonet = Platform.isAndroid &&
+        settings.useSystemTheme &&
+        monetHighlight != null &&
+        !BackgroundProvider.instance.isActive;
+    final highlight = useMonet
+        ? monetHighlight
+        : _customHighlight ??
+            (Platform.isAndroid && settings.useSystemTheme
+                ? monetHighlight
+                : null);
+    lightScheme = saltColorScheme(
+      Brightness.light,
+      highlight: highlight,
+      monetSurface: useMonet,
+    );
+    darkScheme = saltColorScheme(
+      Brightness.dark,
+      highlight: highlight,
+      monetSurface: useMonet,
+    );
     if (notify) notifyListeners();
   }
 
@@ -105,7 +132,6 @@ class ThemeProvider extends ChangeNotifier {
   }
 
   static ThemeProvider? _instance;
-
 
   static ThemeProvider get instance {
     _instance ??= ThemeProvider._();

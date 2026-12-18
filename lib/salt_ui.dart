@@ -131,7 +131,14 @@ class SaltTokens {
 /// 根据 SaltUI 色板构建 Flutter 的 [ColorScheme]。
 ///
 /// [highlight] 可覆盖默认高亮蓝（用于主题选择器自定义强调色）。
-ColorScheme saltColorScheme(Brightness brightness, {Color? highlight}) {
+/// [monetSurface] 为 true 时（安卓未使用自定义背景且启用系统莫奈取色），
+/// 返回由莫奈主色生成的完整 Material You 配色：背景、卡片、弹窗、文字等
+/// 所有颜色角色都跟随系统壁纸取色，而不是 SaltUI 固定的黑白底色。
+ColorScheme saltColorScheme(
+  Brightness brightness, {
+  Color? highlight,
+  bool monetSurface = false,
+}) {
   final c = SaltColors.of(brightness);
   final accent = highlight ?? c.highlight;
   final bg = c.background;
@@ -142,6 +149,14 @@ ColorScheme saltColorScheme(Brightness brightness, {Color? highlight}) {
   final isDark = brightness == Brightness.dark;
 
   final base = ColorScheme.fromSeed(seedColor: accent, brightness: brightness);
+  if (monetSurface && highlight != null) {
+    // 完整莫奈取色：Material 3 由种子色生成的 tonal palette 覆盖全部角色
+    return base.copyWith(
+      surfaceTint: Colors.transparent,
+      shadow: Colors.black,
+      scrim: Colors.black,
+    );
+  }
   return base.copyWith(
     primary: accent,
     onPrimary: c.onHighlight,
