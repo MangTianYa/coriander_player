@@ -194,6 +194,35 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
               label: const Text("新建歌单"),
             )
           : null,
+      emptyState: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Symbols.playlist_add,
+              size: 48.0,
+              color: scheme.onSurfaceVariant,
+            ),
+            const SizedBox(height: 8.0),
+            Text(
+              "还没有歌单",
+              style: TextStyle(
+                color: scheme.onSurfaceVariant,
+                fontSize: 15.0,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            const SizedBox(height: 4.0),
+            Text(
+              "点击「新建歌单」创建第一个歌单",
+              style: TextStyle(
+                color: scheme.onSurfaceVariant.withValues(alpha: 0.8),
+                fontSize: 12.5,
+              ),
+            ),
+          ],
+        ),
+      ),
       enableShufflePlay: false,
       enableSortMethod: true,
       enableSortOrder: true,

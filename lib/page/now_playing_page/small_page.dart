@@ -106,7 +106,7 @@ class _NowPlayingPage_SmallState extends State<_NowPlayingPage_Small> {
     }
   }
 
-  Widget _buildAndroidView() {
+  Widget _buildAndroidView({bool coverOnly = false}) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onHorizontalDragEnd: _onHorizontalDragEnd,
@@ -133,6 +133,7 @@ class _NowPlayingPage_SmallState extends State<_NowPlayingPage_Small> {
                 NowPlayingViewMode.onlyMain => _NowPlayingInfo(
                     key: const ValueKey("cover"),
                     onLyricsTap: () => changeView(NowPlayingViewMode.withLyric),
+                    coverOnly: coverOnly,
                   ),
                 NowPlayingViewMode.withLyric =>
                   const VerticalLyricView(key: ValueKey("lyric")),
@@ -164,9 +165,69 @@ class _NowPlayingPage_SmallState extends State<_NowPlayingPage_Small> {
     );
   }
 
+  /// 安卓横屏：手机横屏可用高度很小（约 300dp），竖屏的「封面+进度条+控制」纵向排布
+  /// 会把封面压没并让进度条压住标题。改为左右分栏：
+  /// 左侧为当前视图（封面/歌词/播放列表）并占满高度，右侧为标题、进度与播放控制。
+  Widget _buildAndroidLandscape() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16.0, 4.0, 16.0, 4.0),
+      child: Row(
+        children: [
+          Expanded(child: _buildAndroidView(coverOnly: true)),
+          const SizedBox(width: 16.0),
+          SizedBox(
+            width: 340.0,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _NowPlayingTitleBar(
+                  onLyricsTap: () => changeView(
+                    _androidView == NowPlayingViewMode.withLyric
+                        ? NowPlayingViewMode.onlyMain
+                        : NowPlayingViewMode.withLyric,
+                  ),
+                ),
+                const SizedBox(height: 2.0),
+                const _NowPlayingMetaText(horizontalPadding: 0.0),
+                const SizedBox(height: 4.0),
+                const _NowPlayingSlider(),
+                const SizedBox(height: 2.0),
+                const _NowPlayingMainControls(),
+                const SizedBox(height: 2.0),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  children: [
+                    const _NowPlayingShuffleSwitch(),
+                    const _NowPlayingPlayModeSwitch(),
+                    const _NowPlayingVolDspSlider(),
+                    const _VolumeBalanceSwitch(),
+                    _NowPlayingPlaylistSwitch(
+                      active: _androidView == NowPlayingViewMode.withPlaylist,
+                      onTap: () => changeView(
+                        _androidView == NowPlayingViewMode.withPlaylist
+                            ? NowPlayingViewMode.onlyMain
+                            : NowPlayingViewMode.withPlaylist,
+                      ),
+                    ),
+                    const _NowPlayingMoreAction(),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isAndroid = Platform.isAndroid;
+    final screenSize = MediaQuery.sizeOf(context);
+    if (isAndroid && screenSize.width > screenSize.height) {
+      return _buildAndroidLandscape();
+    }
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 16),

@@ -899,10 +899,17 @@ class _NowPlayingSliderState extends State<_NowPlayingSlider> {
 
 /// 正在播放页主视图：顶部歌名与艺术家、大圆角封面、底部音频信息。
 class _NowPlayingInfo extends StatefulWidget {
-  const _NowPlayingInfo({super.key, this.onLyricsTap});
+  const _NowPlayingInfo({
+    super.key,
+    this.onLyricsTap,
+    this.coverOnly = false,
+  });
 
   /// 点击右上角歌词按钮时切换歌词页（仅小屏封面页传入）
   final VoidCallback? onLyricsTap;
+
+  /// 仅显示封面：安卓横屏左栏使用，标题与音频信息改由右侧控制面板显示
+  final bool coverOnly;
 
   @override
   State<_NowPlayingInfo> createState() => __NowPlayingInfoState();
@@ -925,34 +932,10 @@ class __NowPlayingInfoState extends State<_NowPlayingInfo> {
     nowPlayingCover = playbackService.nowPlaying?.largeCover;
   }
 
-  /// 封面下方展示的音频信息，如「AAudio  FLAC  44.1 kHz  830 kbps」
-  String _metaText(Audio? nowPlaying) {
-    if (nowPlaying == null) return "";
-    final parts = <String>[];
-    if (Platform.isAndroid) {
-      parts.add(playbackService.androidOutput.value.label);
-    }
-    if (!nowPlaying.isRemote) {
-      final dot = nowPlaying.path.lastIndexOf('.');
-      if (dot >= 0 && dot < nowPlaying.path.length - 1) {
-        final ext = nowPlaying.path.substring(dot + 1).toUpperCase();
-        if (ext.length <= 5) parts.add(ext);
-      }
-    }
-    if (nowPlaying.sampleRate != null) {
-      parts.add("${(nowPlaying.sampleRate! / 1000).toStringAsFixed(1)} kHz");
-    }
-    if (nowPlaying.bitrate != null) {
-      parts.add("${nowPlaying.bitrate} kbps");
-    }
-    return parts.join("  ");
-  }
-
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final nowPlaying = playbackService.nowPlaying;
-    final meta = _metaText(nowPlaying);
 
     final placeholder = Center(
       child: Icon(
@@ -1000,12 +983,101 @@ class __NowPlayingInfoState extends State<_NowPlayingInfo> {
             },
           );
 
+    final Widget coverBox = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 24.0),
+      child: Center(
+        child: AspectRatio(
+          aspectRatio: 1.0,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(24.0),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.22),
+                  blurRadius: 24.0,
+                  offset: const Offset(0.0, 10.0),
+                ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(24.0),
+              child: RepaintBoundary(child: cover),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (widget.coverOnly) {
+      // 安卓横屏左栏：只显示封面，标题与音频信息由右侧控制面板显示
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4.0),
+        child: coverBox,
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20.0, 4.0, 8.0, 0.0),
-          child: Row(
+        _NowPlayingTitleBar(onLyricsTap: widget.onLyricsTap),
+        const SizedBox(height: 8.0),
+        Expanded(child: coverBox),
+        const SizedBox(height: 10.0),
+        const _NowPlayingMetaText(),
+        const SizedBox(height: 2.0),
+      ],
+    );
+  }
+
+  @override
+  void dispose() {
+    playbackService.removeListener(updateCover);
+    super.dispose();
+  }
+}
+
+/// 封面下方展示的音频信息，如「AAudio  FLAC  44.1 kHz  830 kbps」
+String _nowPlayingMetaText(Audio? nowPlaying) {
+  if (nowPlaying == null) return "";
+  final playbackService = PlayService.instance.playbackService;
+  final parts = <String>[];
+  if (Platform.isAndroid) {
+    parts.add(playbackService.androidOutput.value.label);
+  }
+  if (!nowPlaying.isRemote) {
+    final dot = nowPlaying.path.lastIndexOf('.');
+    if (dot >= 0 && dot < nowPlaying.path.length - 1) {
+      final ext = nowPlaying.path.substring(dot + 1).toUpperCase();
+      if (ext.length <= 5) parts.add(ext);
+    }
+  }
+  if (nowPlaying.sampleRate != null) {
+    parts.add("${(nowPlaying.sampleRate! / 1000).toStringAsFixed(1)} kHz");
+  }
+  if (nowPlaying.bitrate != null) {
+    parts.add("${nowPlaying.bitrate} kbps");
+  }
+  return parts.join("  ");
+}
+
+/// 正在播放页标题行：歌名、艺术家与可选的右上角歌词按钮。
+class _NowPlayingTitleBar extends StatelessWidget {
+  const _NowPlayingTitleBar({this.onLyricsTap});
+
+  final VoidCallback? onLyricsTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final playbackService = PlayService.instance.playbackService;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20.0, 4.0, 8.0, 0.0),
+      child: ListenableBuilder(
+        listenable: playbackService,
+        builder: (context, _) {
+          final nowPlaying = playbackService.nowPlaying;
+          return Row(
             children: [
               Expanded(
                 child: AnimatedSwitcher(
@@ -1044,68 +1116,53 @@ class __NowPlayingInfoState extends State<_NowPlayingInfo> {
                   ),
                 ),
               ),
-              if (widget.onLyricsTap != null)
+              if (onLyricsTap != null)
                 IconButton(
                   tooltip: "歌词",
-                  onPressed: widget.onLyricsTap,
+                  onPressed: onLyricsTap,
                   icon: const Icon(Symbols.lyrics),
                   color: scheme.onSurface.withValues(alpha: 0.85),
                 ),
             ],
-          ),
-        ),
-        const SizedBox(height: 8.0),
-        Expanded(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24.0),
-            child: Center(
-              child: AspectRatio(
-                aspectRatio: 1.0,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(24.0),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.22),
-                        blurRadius: 24.0,
-                        offset: const Offset(0.0, 10.0),
-                      ),
-                    ],
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(24.0),
-                    child: RepaintBoundary(child: cover),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 10.0),
-        if (meta.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24.0),
-            child: Text(
-              meta,
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: scheme.onSurface.withValues(alpha: 0.86),
-                fontSize: 12.5,
-                fontWeight: FontWeight.w500,
-                letterSpacing: 0.2,
-              ),
-            ),
-          ),
-        const SizedBox(height: 2.0),
-      ],
+          );
+        },
+      ),
     );
   }
+}
+
+/// 正在播放页的音频信息行（「AAudio  FLAC  44.1 kHz  830 kbps」），无信息时不占位。
+class _NowPlayingMetaText extends StatelessWidget {
+  const _NowPlayingMetaText({this.horizontalPadding = 24.0});
+
+  final double horizontalPadding;
 
   @override
-  void dispose() {
-    playbackService.removeListener(updateCover);
-    super.dispose();
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final playbackService = PlayService.instance.playbackService;
+
+    return ListenableBuilder(
+      listenable: playbackService,
+      builder: (context, _) {
+        final meta = _nowPlayingMetaText(playbackService.nowPlaying);
+        if (meta.isEmpty) return const SizedBox.shrink();
+        return Padding(
+          padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+          child: Text(
+            meta,
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: scheme.onSurface.withValues(alpha: 0.86),
+              fontSize: 12.5,
+              fontWeight: FontWeight.w500,
+              letterSpacing: 0.2,
+            ),
+          ),
+        );
+      },
+    );
   }
 }

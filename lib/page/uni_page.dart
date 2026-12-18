@@ -128,6 +128,7 @@ class UniPage<T> extends StatefulWidget {
     this.multiSelectViewActions,
     this.header,
     this.floatingActionButton,
+    this.emptyState,
   });
 
   final PagePreference pref;
@@ -176,6 +177,9 @@ class UniPage<T> extends StatefulWidget {
 
   /// Pixel 风格下的悬浮操作按钮（FAB）。仅 Android 端显示。
   final Widget? floatingActionButton;
+
+  /// 列表本身为空（未进行搜索过滤）时显示的空状态组件；为空时保持空白。
+  final Widget? emptyState;
 
   @override
   State<UniPage<T>> createState() => _UniPageState<T>();
@@ -391,7 +395,10 @@ class _UniPageState<T> extends State<UniPage<T>> {
     String? subtitle,
   ) {
     final scheme = Theme.of(context).colorScheme;
-    final showEmptyState = indices != null && indices.isEmpty;
+    final searchEmpty = indices != null && indices.isEmpty;
+    final listEmpty =
+        indices == null && widget.contentList.isEmpty && widget.emptyState != null;
+    final showEmptyState = searchEmpty || listEmpty;
     final itemCount = indices?.length ?? widget.contentList.length;
     final pixel = isPixelUi;
     final multiSelecting =
@@ -405,23 +412,25 @@ class _UniPageState<T> extends State<UniPage<T>> {
         pixel && widget.floatingActionButton != null && !multiSelecting;
 
     final Widget listBody = showEmptyState
-        ? Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Symbols.search,
-                  size: 48.0,
-                  color: scheme.onSurfaceVariant,
+        ? (searchEmpty
+            ? Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Symbols.search,
+                      size: 48.0,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(height: 8.0),
+                    Text(
+                      "没有找到匹配的内容",
+                      style: TextStyle(color: scheme.onSurfaceVariant),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 8.0),
-                Text(
-                  "没有找到匹配的内容",
-                  style: TextStyle(color: scheme.onSurfaceVariant),
-                ),
-              ],
-            ),
-          )
+              )
+            : widget.emptyState!)
         : switch (currContentView) {
             ContentView.list => ListView.builder(
                 controller: scrollController,
