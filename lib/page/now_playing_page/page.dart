@@ -96,10 +96,20 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
         // - 配色沿用当前主题，不再强制浅色 / 白色遮罩。
         final ThemeData pageTheme;
         if (Platform.isAndroid) {
+          // 播放页字体按模式取色：浅色模式黑色字体、深色模式白色字体；
+          // 当前歌词 / 当前播放项 / 播放键 / 进度条等强调色同样跟随模式取色。
+          final isDark = brightness == Brightness.dark;
+          final textColor = isDark ? Colors.white : Colors.black;
           pageTheme = theme.copyWith(
             colorScheme: theme.colorScheme.copyWith(
               secondaryContainer: Colors.transparent,
-              onSecondaryContainer: theme.colorScheme.onSurface,
+              onSecondaryContainer: textColor,
+              onSurface: textColor,
+              onSurfaceVariant:
+                  textColor.withValues(alpha: isDark ? 0.76 : 0.70),
+              primary: textColor,
+              onPrimary: isDark ? Colors.black : Colors.white,
+              outline: textColor.withValues(alpha: isDark ? 0.45 : 0.40),
             ),
           );
         } else if (bgActive) {

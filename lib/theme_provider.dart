@@ -6,6 +6,22 @@ import 'package:coriander_player/play_service/play_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+/// 安卓端文字配色：浅色模式使用黑色字体，深色模式使用白色字体。
+///
+/// 只调整文字类角色（onSurface / onSurfaceVariant / on*Container），
+/// 容器色与主色保持 Material You 动态取色，保证对比度与主题一致性。
+ColorScheme androidReadableTextScheme(ColorScheme base) {
+  final isDark = base.brightness == Brightness.dark;
+  final text = isDark ? Colors.white : Colors.black;
+  return base.copyWith(
+    onSurface: text,
+    onBackground: text,
+    onSurfaceVariant: text.withValues(alpha: isDark ? 0.76 : 0.70),
+    onSecondaryContainer: text,
+    onPrimaryContainer: text,
+  );
+}
+
 class ThemeProvider extends ChangeNotifier {
   ColorScheme lightScheme = ColorScheme.fromSeed(
     seedColor: Color(AppSettings.instance.defaultTheme),

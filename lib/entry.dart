@@ -457,16 +457,22 @@ class Entry extends StatelessWidget {
       value: ThemeProvider.instance,
       builder: (context, _) {
         final theme = Provider.of<ThemeProvider>(context);
+        // 安卓端：浅色模式黑色字体、深色模式白色字体
+        final isAndroid = Platform.isAndroid;
         return MaterialApp.router(
           scaffoldMessengerKey: SCAFFOLD_MESSAGER,
           debugShowCheckedModeBanner: false,
           theme: fromSchemeAndFontFamily(
             fontFamily: theme.fontFamily,
-            colorScheme: theme.lightScheme,
+            colorScheme: isAndroid
+                ? androidReadableTextScheme(theme.lightScheme)
+                : theme.lightScheme,
           ),
           darkTheme: fromSchemeAndFontFamily(
             fontFamily: theme.fontFamily,
-            colorScheme: theme.darkScheme,
+            colorScheme: isAndroid
+                ? androidReadableTextScheme(theme.darkScheme)
+                : theme.darkScheme,
           ),
           themeMode:
               theme.useSystemThemeMode ? ThemeMode.system : theme.themeMode,

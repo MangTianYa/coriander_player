@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:flutter/material.dart';
 
@@ -98,15 +100,18 @@ class _PlaylistViewItem extends StatelessWidget {
       listenable: playbackService,
       builder: (context, _) {
         final isCurrent = playbackService.playlistIndex == index;
-        final primaryColor =
-            isCurrent ? scheme.primary : scheme.onSecondaryContainer;
+        final primaryColor = isCurrent
+            ? scheme.primary
+            : scheme.onSecondaryContainer
+                .withValues(alpha: Platform.isAndroid ? 0.78 : 1.0);
         return InkWell(
           borderRadius: BorderRadius.circular(8.0),
           onTap: () {
             playbackService.playIndexOfPlaylist(index);
           },
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 6.0),
+            padding:
+                const EdgeInsets.symmetric(horizontal: 16.0, vertical: 6.0),
             child: DefaultTextStyle(
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
