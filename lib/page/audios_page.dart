@@ -80,7 +80,6 @@ class _AudiosPageState extends State<AudiosPage> {
       onRefresh: _refreshLibrary,
       refreshing: _refreshing,
       locateTo: widget.locateTo,
-      header: isPixelUi ? const PixelAtAGlanceCard() : null,
       floatingActionButton: isPixelUi
           ? FloatingActionButton.extended(
               tooltip: "随机播放",

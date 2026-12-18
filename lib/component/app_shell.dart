@@ -59,43 +59,49 @@ class _AppShell_Small extends StatelessWidget {
       builder: (context, _) {
         final bgActive = BackgroundProvider.instance.isActive;
         final surfaceColor = backgroundAwareColor(scheme.surface);
-        return Scaffold(
-          backgroundColor: bgActive ? Colors.transparent : scheme.surface,
-          appBar: PreferredSize(
-            preferredSize: Size.fromHeight(48.0 + topPadding),
-            child: ColoredBox(
-              color: bgActive ? surfaceColor : Colors.transparent,
-              child: SafeArea(
-                bottom: false,
-                child: SizedBox(
-                  height: 48.0,
-                  child: const TitleBar(),
-                ),
-              ),
-            ),
-          ),
-          drawer: const SideNav(),
-          body: Column(
-            children: [
-              Expanded(child: page),
-              if (isPixelUi) ...[
-                // Pixel 风格：圆角悬浮迷你播放栏 + 底部胶囊导航栏，
-                // 底部安全区由导航栏统一处理，避免出现双重底部留白。
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(8.0, 0.0, 8.0, 4.0),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.all(Radius.circular(24.0)),
-                    child: MiniNowPlaying(),
-                  ),
-                ),
-                const PixelBottomNavBar(),
-              ] else
-                const SafeArea(
-                  top: false,
+        final isAndroid = Platform.isAndroid;
+        final body = Column(
+          children: [
+            Expanded(child: page),
+            if (isPixelUi) ...[
+              // Pixel 风格：圆角悬浮迷你播放栏 + 底部胶囊导航栏，
+              // 底部安全区由导航栏统一处理，避免出现双重底部留白。
+              const Padding(
+                padding: EdgeInsets.fromLTRB(8.0, 0.0, 8.0, 4.0),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.all(Radius.circular(24.0)),
                   child: MiniNowPlaying(),
                 ),
-            ],
-          ),
+              ),
+              const PixelBottomNavBar(),
+            ] else
+              const SafeArea(
+                top: false,
+                child: MiniNowPlaying(),
+              ),
+          ],
+        );
+        return Scaffold(
+          backgroundColor: bgActive ? Colors.transparent : scheme.surface,
+          // 安卓端移除桌面风格标题栏（抽屉按钮 / 返回按钮 / 应用名），
+          // 页面自身标题上移到状态栏下方，界面更简洁。
+          appBar: isAndroid
+              ? null
+              : PreferredSize(
+                  preferredSize: Size.fromHeight(48.0 + topPadding),
+                  child: ColoredBox(
+                    color: bgActive ? surfaceColor : Colors.transparent,
+                    child: SafeArea(
+                      bottom: false,
+                      child: const SizedBox(
+                        height: 48.0,
+                        child: TitleBar(),
+                      ),
+                    ),
+                  ),
+                ),
+          drawer: const SideNav(),
+          body: isAndroid ? SafeArea(bottom: false, child: body) : body,
         );
       },
     );
@@ -116,49 +122,53 @@ class _AppShell_Large extends StatelessWidget {
       builder: (context, _) {
         final bgActive = BackgroundProvider.instance.isActive;
         final surfaceColor = backgroundAwareColor(scheme.surface);
-        return Scaffold(
-          backgroundColor: bgActive ? Colors.transparent : scheme.surface,
-          appBar: PreferredSize(
-            preferredSize: Size.fromHeight(48.0 + topPadding),
-            child: ColoredBox(
-              color: bgActive ? surfaceColor : Colors.transparent,
-              child: SafeArea(
-                bottom: false,
-                child: SizedBox(
-                  height: 48.0,
-                  child: const TitleBar(),
-                ),
+        final isAndroid = Platform.isAndroid;
+        final body = Column(
+          children: [
+            Expanded(
+              child: Row(
+                children: [
+                  const SideNav(),
+                  Expanded(child: ClipRect(child: page)),
+                ],
               ),
             ),
-          ),
-          body: Column(
-            children: [
-              Expanded(
-                child: Row(
-                  children: [
-                    const SideNav(),
-                    Expanded(child: ClipRect(child: page)),
-                  ],
+            if (isPixelUi)
+              const SafeArea(
+                top: false,
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(8.0, 0.0, 8.0, 8.0),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.all(Radius.circular(24.0)),
+                    child: MiniNowPlaying(),
+                  ),
                 ),
+              )
+            else
+              const SafeArea(
+                top: false,
+                child: MiniNowPlaying(),
               ),
-              if (isPixelUi)
-                const SafeArea(
-                  top: false,
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(8.0, 0.0, 8.0, 8.0),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.all(Radius.circular(24.0)),
-                      child: MiniNowPlaying(),
+          ],
+        );
+        return Scaffold(
+          backgroundColor: bgActive ? Colors.transparent : scheme.surface,
+          appBar: isAndroid
+              ? null
+              : PreferredSize(
+                  preferredSize: Size.fromHeight(48.0 + topPadding),
+                  child: ColoredBox(
+                    color: bgActive ? surfaceColor : Colors.transparent,
+                    child: SafeArea(
+                      bottom: false,
+                      child: const SizedBox(
+                        height: 48.0,
+                        child: TitleBar(),
+                      ),
                     ),
                   ),
-                )
-              else
-                const SafeArea(
-                  top: false,
-                  child: MiniNowPlaying(),
                 ),
-            ],
-          ),
+          body: isAndroid ? SafeArea(bottom: false, child: body) : body,
         );
       },
     );
