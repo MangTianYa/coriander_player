@@ -6,6 +6,9 @@
 
 > 本仓库是 [Ferry-200/coriander_player](https://github.com/Ferry-200/coriander_player) 的 Fork 版本。在原版基础上加入了 Jellyfin 媒体服务器、歌曲搜索、记忆上次播放、正在播放高亮、安卓端完整适配、SaltUI 界面改版以及安装包打包与 GitHub Actions 自动发布等改进。
 
+> [!IMPORTANT]
+> **声明**：本 Fork 之后的所有修改**完全由 AI 开发完成**；作者本人不懂代码，是个废物，只负责提需求、点按钮和反馈问题。代码质量、设计取舍与任何 Bug 均由 AI 背锅，与原项目作者无关。
+
 ## 功能特性
 
 ### 音乐库与播放
