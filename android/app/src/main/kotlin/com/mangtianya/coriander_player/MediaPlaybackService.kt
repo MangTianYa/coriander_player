@@ -56,6 +56,10 @@ class MediaPlaybackService : Service() {
         private var audioFocusRequest: AudioFocusRequest? = null
         private var hasAudioFocus = false
         private var pausedByFocusLoss = false
+
+        // 本次暂停是否由焦点丢失（LOSS_TRANSIENT）触发、且 Dart 侧尚未回传暂停状态。
+        // 用于区分「焦点丢失被动暂停」与「用户主动暂停」：后者不应在 GAIN 时自动恢复播放。
+        private var focusPausePending = false
         private var wakeLock: PowerManager.WakeLock? = null
         private var focusListener: AudioManager.OnAudioFocusChangeListener? = null
 
@@ -144,13 +148,21 @@ class MediaPlaybackService : Service() {
             }
             if (playing) {
                 pausedByFocusLoss = false
+                focusPausePending = false
                 acquireWakeLock(app)
                 requestAudioFocus(app)
                 maybeRequestIgnoreBatteryOptimizations(app)
             } else {
                 releaseWakeLock()
-                // 因焦点暂时丢失而暂停时保留焦点请求，等待 GAIN 后自动恢复
-                if (!pausedByFocusLoss) abandonAudioFocus(app)
+                // 只有「因焦点暂时丢失而被动暂停」才保留焦点请求，等待 GAIN 后自动恢复；
+                // 用户主动暂停（或其它原因暂停）则彻底清除标记并放弃焦点，
+                // 否则稍后收到 AUDIOFOCUS_GAIN 会自动重新播放，表现为「UI 暂停但仍有声音」。
+                val pausedForFocusLoss = pausedByFocusLoss && focusPausePending
+                focusPausePending = false
+                if (!pausedForFocusLoss) {
+                    pausedByFocusLoss = false
+                    abandonAudioFocus(app)
+                }
             }
             if (running) {
                 if (notificationNeedsUpdate()) scheduleNotify(app)
@@ -171,6 +183,7 @@ class MediaPlaybackService : Service() {
             durationMs = 0L
             artwork = null
             pausedByFocusLoss = false
+            focusPausePending = false
             mainHandler.removeCallbacks(notifyRunnable)
             pendingNotifyContext = null
             releaseWakeLock()
@@ -248,12 +261,14 @@ class MediaPlaybackService : Service() {
                             hasAudioFocus = true
                             if (pausedByFocusLoss) {
                                 pausedByFocusLoss = false
+                                focusPausePending = false
                                 sendAction("play")
                             }
                         }
                         AudioManager.AUDIOFOCUS_LOSS -> {
                             hasAudioFocus = false
                             pausedByFocusLoss = false
+                            focusPausePending = false
                             sendAction("pause")
                         }
                         AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
@@ -261,6 +276,7 @@ class MediaPlaybackService : Service() {
                             hasAudioFocus = false
                             if (isPlaying) {
                                 pausedByFocusLoss = true
+                                focusPausePending = true
                                 sendAction("pause")
                             }
                         }
@@ -633,6 +649,7 @@ class MediaPlaybackService : Service() {
     override fun onDestroy() {
         running = false
         pausedByFocusLoss = false
+        focusPausePending = false
         mainHandler.removeCallbacks(notifyRunnable)
         pendingNotifyContext = null
         releaseWakeLock()

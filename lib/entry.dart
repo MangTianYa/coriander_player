@@ -27,6 +27,7 @@ import 'package:coriander_player/library/playlist.dart';
 import 'package:coriander_player/theme_provider.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
@@ -475,50 +476,66 @@ class Entry extends StatelessWidget {
           builder: (context, child) {
             final baseTheme = Theme.of(context);
             final baseScheme = baseTheme.colorScheme;
-            return ListenableBuilder(
-              listenable: BackgroundProvider.instance,
-              builder: (context, _) {
-                final bg = BackgroundProvider.instance;
-                final image = bg.image;
-                if (!bg.isActive || image == null) {
-                  return child ?? const SizedBox.shrink();
-                }
-                // 启用自定义背景：界面主题切换为半透明毛玻璃配色，
-                // 卡片 / 面板 / 导航栏 / 弹窗等自动透出背景图片。
-                final bgTheme = bg.buildTheme(baseTheme);
-                return Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    ColoredBox(color: baseScheme.surface),
-                    // 背景图（不透明度 + 高斯模糊）与表面遮罩全部合并进同一个
-                    // RepaintBoundary 缓存层：内容滚动 / 重绘时只需合成一张
-                    // 已缓存的静态纹理，不再逐帧叠加多层全屏半透明图层，
-                    // 也避免模糊结果被反复重新合成。
-                    RepaintBoundary(
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          Opacity(
-                            opacity: bg.opacity,
-                            child: CustomBackgroundImage(
-                              image: image,
-                              blur: bg.glassBlur,
+            // 状态栏 / 导航栏图标随深浅色自动反色（透明底，内容延伸到系统栏下方）
+            final isDark = baseTheme.brightness == Brightness.dark;
+            final overlayStyle = SystemUiOverlayStyle(
+              statusBarColor: Colors.transparent,
+              statusBarIconBrightness:
+                  isDark ? Brightness.light : Brightness.dark,
+              statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
+              systemNavigationBarColor: Colors.transparent,
+              systemNavigationBarIconBrightness:
+                  isDark ? Brightness.light : Brightness.dark,
+              systemNavigationBarDividerColor: Colors.transparent,
+              systemNavigationBarContrastEnforced: false,
+            );
+            return AnnotatedRegion<SystemUiOverlayStyle>(
+              value: overlayStyle,
+              child: ListenableBuilder(
+                listenable: BackgroundProvider.instance,
+                builder: (context, _) {
+                  final bg = BackgroundProvider.instance;
+                  final image = bg.image;
+                  if (!bg.isActive || image == null) {
+                    return child ?? const SizedBox.shrink();
+                  }
+                  // 启用自定义背景：界面主题切换为半透明毛玻璃配色，
+                  // 卡片 / 面板 / 导航栏 / 弹窗等自动透出背景图片。
+                  final bgTheme = bg.buildTheme(baseTheme);
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ColoredBox(color: baseScheme.surface),
+                      // 背景图（不透明度 + 高斯模糊）与表面遮罩全部合并进同一个
+                      // RepaintBoundary 缓存层：内容滚动 / 重绘时只需合成一张
+                      // 已缓存的静态纹理，不再逐帧叠加多层全屏半透明图层，
+                      // 也避免模糊结果被反复重新合成。
+                      RepaintBoundary(
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Opacity(
+                              opacity: bg.opacity,
+                              child: CustomBackgroundImage(
+                                image: image,
+                                blur: bg.glassBlur,
+                              ),
                             ),
-                          ),
-                          // 统一叠加半透明表面色（随界面不透明度变化）：页面自身
-                          // 不再绘制底色，切换页面时底色保持稳定，不会因半透明页面
-                          // 叠加变暗。
-                          ColoredBox(
-                            color: baseScheme.surface
-                                .withValues(alpha: bg.scrimOpacity),
-                          ),
-                        ],
+                            // 统一叠加半透明表面色（随界面不透明度变化）：页面自身
+                            // 不再绘制底色，切换页面时底色保持稳定，不会因半透明页面
+                            // 叠加变暗。
+                            ColoredBox(
+                              color: baseScheme.surface
+                                  .withValues(alpha: bg.scrimOpacity),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    if (child != null) Theme(data: bgTheme, child: child),
-                  ],
-                );
-              },
+                      if (child != null) Theme(data: bgTheme, child: child),
+                    ],
+                  );
+                },
+              ),
             );
           },
         );

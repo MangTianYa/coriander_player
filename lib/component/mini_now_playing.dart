@@ -468,6 +468,7 @@ class _BottomBarProgressState extends State<_BottomBarProgress> {
     super.initState();
     final playbackService = PlayService.instance.playbackService;
     displayPosition.value = playbackService.position;
+    _lastPos = displayPosition.value;
     // 进度条只需约 4Hz 刷新（时间显示精确到秒、滑块视觉平滑）；
     // 避免按播放器 20Hz 的进度流重建界面，持续以 20fps 调度整机渲染帧。
     _positionSub = playbackService.positionStream.listen((pos) {
@@ -503,13 +504,15 @@ class _BottomBarProgressState extends State<_BottomBarProgress> {
             builder: (context, rawPos, _) {
               // 每次重建时重新读取时长，避免切歌后进度条 max 停留在旧值。
               final length = playbackService.length;
-              final hasTrack = playbackService.nowPlaying != null && length > 0;
-              final pos = hasTrack ? rawPos.clamp(0.0, length) : 0.0;
+              final hasTrack = playbackService.nowPlaying != null &&
+                  length.isFinite &&
+                  length > 0;
+              final pos = hasTrack ? rawPos.clamp(0.0, length).toDouble() : 0.0;
               return ValueListenableBuilder<double>(
                 valueListenable: dragPosition,
                 builder: (context, drag, _) {
-                  final value =
-                      isDragging && hasTrack ? drag.clamp(0.0, length) : pos;
+                  final dragClamped = drag.clamp(0.0, length).toDouble();
+                  final value = isDragging && hasTrack ? dragClamped : pos;
                   final shown = isDragging && hasTrack ? value : pos;
                   final timeStyle = TextStyle(
                     color: scheme.onSecondaryContainer.withValues(alpha: 0.75),
@@ -562,10 +565,17 @@ class _BottomBarProgressState extends State<_BottomBarProgress> {
                                   : null,
                               onChangeEnd: hasTrack
                                   ? (v) {
+                                      final target =
+                                          v.clamp(0.0, length).toDouble();
+                                      // 立即用目标位置刷新显示，避免松手后
+                                      // 等待下一帧进度事件期间滑块回弹到旧位置
+                                      displayPosition.value = target;
+                                      _lastPos = target;
+                                      _lastUpdate = DateTime.now();
                                       setState(() {
                                         isDragging = false;
                                       });
-                                      playbackService.seek(v);
+                                      playbackService.seek(target);
                                     }
                                   : null,
                             ),

@@ -342,6 +342,9 @@ class PlaybackService extends ChangeNotifier {
   /// 同时恢复当时的播放列表（顺序、当前曲目位置、随机播放状态），
   /// 这样重启后「上一曲 / 下一曲」以及播放列表视图都能正常工作。
   /// 乐曲按 [Audio.path] 在本地音乐库与 Jellyfin 歌曲缓存中查找；找不到时清除记录。
+  ///
+  /// 注意：启动恢复后保持**暂停**状态（仅恢复曲目与进度），不会自动播放，
+  /// 避免打开应用就突然出声。
   void restoreLastPlayed() {
     final path = _pref.lastPlayedPath;
     if (path == null || path.isEmpty) return;
@@ -408,7 +411,6 @@ class PlaybackService extends ChangeNotifier {
       index,
       restoredBackup,
       _pref.lastPlayedShuffle,
-      _pref.lastPlayedPlaying,
     );
   }
 
@@ -419,7 +421,6 @@ class PlaybackService extends ChangeNotifier {
     int restoredIndex,
     List<Audio> restoredBackup,
     bool restoredShuffle,
-    bool restoredPlaying,
   ) {
     _playlistIndex = restoredIndex;
     playlist.value = restoredPlaylist;
@@ -441,7 +442,8 @@ class PlaybackService extends ChangeNotifier {
           _afterSourceLoaded(
             audio,
             resumePosition: savedPosition,
-            resumePlay: restoredPlaying,
+            // 启动时只恢复曲目与进度，保持暂停，不自动播放
+            resumePlay: false,
           );
           playService.lyricService.findCurrLyricLine();
         }).catchError((err) {
@@ -452,7 +454,8 @@ class PlaybackService extends ChangeNotifier {
         _afterSourceLoaded(
           audio,
           resumePosition: savedPosition,
-          resumePlay: restoredPlaying,
+          // 启动时只恢复曲目与进度，保持暂停，不自动播放
+          resumePlay: false,
         );
         playService.lyricService.findCurrLyricLine();
       }
@@ -582,7 +585,17 @@ class PlaybackService extends ChangeNotifier {
     _loadAndPlay(_playlistIndex!, playlist.value);
   }
 
+  DateTime _lastAutoNextAt = DateTime.fromMillisecondsSinceEpoch(0);
+
   void _autoNextAudio() {
+    // 去抖：防止重复的 completed 事件（例如异常残留的轮询定时器）
+    // 导致「下一首刚响一下又切到再下一首」。
+    final now = DateTime.now();
+    if (now.difference(_lastAutoNextAt) < const Duration(milliseconds: 300)) {
+      return;
+    }
+    _lastAutoNextAt = now;
+
     switch (playMode.value) {
       case PlayMode.forward:
         _nextAudio_forward();
@@ -649,8 +662,23 @@ class PlaybackService extends ChangeNotifier {
   void playAgain() => _nextAudio_singleLoop();
 
   void seek(double position) {
-    _player.seek(position);
-    playService.lyricService.findCurrLyricLine();
+    try {
+      if (!position.isFinite) return;
+      final total = length;
+      var target = position;
+      if (total.isFinite && total > 0) {
+        target = target.clamp(0.0, total).toDouble();
+      } else if (target < 0) {
+        target = 0.0;
+      }
+      final ok = _player.seek(target);
+      if (ok) {
+        playService.lyricService.findCurrLyricLine();
+      }
+    } catch (err) {
+      // 定位失败不能把异常抛给界面（会破坏 Slider 的内部状态）
+      LOGGER.e("[seek] $err");
+    }
   }
 
   bool _closed = false;

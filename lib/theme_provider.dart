@@ -48,8 +48,18 @@ class ThemeProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  Brightness get _platformBrightness =>
+      WidgetsBinding.instance.platformDispatcher.platformBrightness;
+
+  /// 当前实际生效的深浅色（跟随系统时取系统当前亮度）。
+  ThemeMode get effectiveThemeMode => useSystemThemeMode
+      ? (_platformBrightness == Brightness.dark
+          ? ThemeMode.dark
+          : ThemeMode.light)
+      : themeMode;
+
   ColorScheme get currScheme =>
-      themeMode == ThemeMode.dark ? darkScheme : lightScheme;
+      effectiveThemeMode == ThemeMode.dark ? darkScheme : lightScheme;
 
   ThemeMode themeMode = AppSettings.instance.themeMode;
 
@@ -60,6 +70,31 @@ class ThemeProvider extends ChangeNotifier {
   void setUseSystemThemeMode(bool value) {
     AppSettings.instance.useSystemThemeMode = value;
     notifyListeners();
+    _syncDesktopLyricTheme(themeMode == ThemeMode.dark ||
+        (value && _platformBrightness == Brightness.dark));
+  }
+
+  /// 统一设置外观模式：跟随系统 / 浅色 / 深色。立即生效并写入设置。
+  void setThemeMode(ThemeMode mode) {
+    final settings = AppSettings.instance;
+    if (mode == ThemeMode.system) {
+      settings.useSystemThemeMode = true;
+    } else {
+      settings.useSystemThemeMode = false;
+      settings.themeMode = mode;
+      this.themeMode = mode;
+    }
+    notifyListeners();
+    _syncDesktopLyricTheme(effectiveThemeMode == ThemeMode.dark);
+  }
+
+  void _syncDesktopLyricTheme(bool isDark) {
+    PlayService.instance.desktopLyricService.canSendMessage.then((canSend) {
+      if (!canSend) return;
+
+      PlayService.instance.desktopLyricService.sendThemeMessage(currScheme);
+      PlayService.instance.desktopLyricService.sendThemeModeMessage(isDark);
+    });
   }
 
   static ThemeProvider? _instance;
@@ -129,14 +164,7 @@ class ThemeProvider extends ChangeNotifier {
   void applyThemeMode(ThemeMode themeMode) {
     this.themeMode = themeMode;
     notifyListeners();
-    PlayService.instance.desktopLyricService.canSendMessage.then((canSend) {
-      if (!canSend) return;
-
-      PlayService.instance.desktopLyricService.sendThemeMessage(currScheme);
-      PlayService.instance.desktopLyricService.sendThemeModeMessage(
-        themeMode == ThemeMode.dark,
-      );
-    });
+    _syncDesktopLyricTheme(effectiveThemeMode == ThemeMode.dark);
   }
 
   void applyThemeFromAudio(Audio audio) {

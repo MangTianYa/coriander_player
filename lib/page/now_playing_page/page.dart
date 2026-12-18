@@ -774,6 +774,7 @@ class _NowPlayingSliderState extends State<_NowPlayingSlider> {
     super.initState();
     final playbackService = PlayService.instance.playbackService;
     displayPosition.value = playbackService.position;
+    _lastPos = displayPosition.value;
     // 进度条与时间文字只需约 4Hz 刷新（时间精确到秒、滑块视觉平滑），
     // 避免按播放器 20Hz 的进度流重建/重绘整个播放页。
     _positionSub = playbackService.positionStream.listen((pos) {
@@ -805,6 +806,8 @@ class _NowPlayingSliderState extends State<_NowPlayingSlider> {
         listenable: playbackService,
         builder: (context, _) {
           final nowPlayingLength = playbackService.length;
+          final hasLength = nowPlayingLength.isFinite && nowPlayingLength > 0;
+          final maxValue = hasLength ? nowPlayingLength : 1.0;
           return Column(
             children: [
               SliderTheme(
@@ -816,17 +819,17 @@ class _NowPlayingSliderState extends State<_NowPlayingSlider> {
                   builder: (context, pos, _) => ValueListenableBuilder<double>(
                     valueListenable: dragPosition,
                     builder: (context, drag, _) {
-                      final safePos =
-                          pos > nowPlayingLength ? nowPlayingLength : pos;
+                      final safePos = pos.clamp(0.0, maxValue).toDouble();
+                      final dragValue = drag.clamp(0.0, maxValue).toDouble();
                       return Slider(
                         thumbColor: scheme.primary,
                         activeColor: scheme.primary,
                         inactiveColor: scheme.outline,
                         min: 0.0,
-                        max: nowPlayingLength,
-                        value: isDragging ? drag : safePos,
+                        max: maxValue,
+                        value: isDragging ? dragValue : safePos,
                         label: Duration(
-                          milliseconds: (drag * 1000).toInt(),
+                          milliseconds: (dragValue * 1000).toInt(),
                         ).toStringHMMSS(),
                         onChangeStart: (value) {
                           isDragging = true;
@@ -836,8 +839,15 @@ class _NowPlayingSliderState extends State<_NowPlayingSlider> {
                           dragPosition.value = value;
                         },
                         onChangeEnd: (value) {
-                          isDragging = false;
-                          playbackService.seek(value);
+                          final target = value.clamp(0.0, maxValue).toDouble();
+                          // 立即刷新显示，避免松手后滑块回弹到旧位置
+                          displayPosition.value = target;
+                          _lastPos = target;
+                          _lastUpdate = DateTime.now();
+                          setState(() {
+                            isDragging = false;
+                          });
+                          playbackService.seek(target);
                         },
                       );
                     },
@@ -860,7 +870,9 @@ class _NowPlayingSliderState extends State<_NowPlayingSlider> {
                     ),
                     Text(
                       Duration(
-                        milliseconds: (nowPlayingLength * 1000).toInt(),
+                        milliseconds:
+                            ((hasLength ? nowPlayingLength : 0.0) * 1000)
+                                .toInt(),
                       ).toStringHMMSS(),
                       style: TextStyle(color: scheme.onSecondaryContainer),
                     ),

@@ -43,8 +43,6 @@ class SettingsPage extends StatelessWidget {
       const SizedBox(height: 16.0),
       const ThemeSelector(),
       const SizedBox(height: 16.0),
-      const UseSystemThemeModeSwitch(),
-      const SizedBox(height: 16.0),
       const ThemeModeControl(),
       const SizedBox(height: 16.0),
       const CustomBackgroundControl(),

@@ -36,7 +36,8 @@ class DesktopLyricService extends ChangeNotifier {
 
     final nowPlaying = _playbackService.nowPlaying;
     final currScheme = ThemeProvider.instance.currScheme;
-    final isDarkMode = ThemeProvider.instance.themeMode == ThemeMode.dark;
+    final isDarkMode =
+        ThemeProvider.instance.effectiveThemeMode == ThemeMode.dark;
     desktopLyric = Process.start(desktopLyricPath, [
       json.encode(msg.InitArgsMessage(
         _playbackService.playerState == PlayerState.playing,

@@ -186,10 +186,21 @@ class BassPlayer {
   Stream<PlayerState> get playerStateStream =>
       _playerStateStreamController.stream;
 
+  /// 立即向进度流推送一次当前进度（若当前没有监听者则忽略）。
+  ///
+  /// 用于 seek / pause 等不会经过 50ms 轮询的场景：暂停时轮询定时器已取消，
+  /// 若 seek 后不主动推送，界面进度条会一直停在旧位置（表现为拖动后回弹）。
+  void _emitPosition() {
+    if (_positionStreamController.isClosed) return;
+    if (!_positionStreamController.hasListener) return;
+    _positionStreamController.add(position);
+  }
+
   Timer _getPositionUpdater() {
     PlayerState? lastState;
     double? lastPosition;
-    return Timer.periodic(
+    late final Timer timer;
+    timer = Timer.periodic(
       const Duration(milliseconds: 50),
       (timer) {
         final state = playerState;
@@ -210,7 +221,14 @@ class BassPlayer {
           /// 只有真正播放过之后 stopped 才算播放完成，
           /// 避免网络流刚创建时的瞬时 stopped 被误判为完成而不停重播。
           if (_hasStartedPlaying) {
+            // 只在本次停止时发送一次 completed，并停止轮询：
+            // 否则每次 tick 都会重复发送 completed，触发多次自动切歌。
+            _hasStartedPlaying = false;
             _playerStateStreamController.add(PlayerState.completed);
+            timer.cancel();
+            if (identical(_positionUpdater, timer)) {
+              _positionUpdater = null;
+            }
           }
         } else {
           if (state == PlayerState.playing) {
@@ -228,6 +246,7 @@ class BassPlayer {
         lastState = state;
       },
     );
+    return timer;
   }
 
   void _bassInit() {
@@ -351,7 +370,8 @@ class BassPlayer {
         _fstream = null;
       }
       if (_bass.BASS_Free() == 0) {
-        LOGGER.w("[bass android] BASS_Free failed: ${_bass.BASS_ErrorGetCode()}");
+        LOGGER
+            .w("[bass android] BASS_Free failed: ${_bass.BASS_ErrorGetCode()}");
       }
       androidOutput = mode;
       _bassInit();
@@ -523,6 +543,7 @@ class BassPlayer {
     _hasStartedPlaying = false;
     if (_fstream != null) {
       _positionUpdater?.cancel();
+      _positionUpdater = null;
       freeFStream();
     }
     final bool useUnicode = Platform.isWindows;
@@ -627,14 +648,15 @@ class BassPlayer {
 
     if (_fstream != null) {
       _positionUpdater?.cancel();
+      _positionUpdater = null;
       freeFStream();
       _fstream = null;
       _fPath = null;
     }
 
     final bool useUnicode = Platform.isWindows;
-    final urlFlags = BASS.BASS_SAMPLE_FLOAT |
-        (useUnicode ? BASS.BASS_UNICODE : 0);
+    final urlFlags =
+        BASS.BASS_SAMPLE_FLOAT | (useUnicode ? BASS.BASS_UNICODE : 0);
     final urlExclusiveFlags = urlFlags | BASS.BASS_STREAM_DECODE;
     final usedFlags = wasapiExclusive ? urlExclusiveFlags : urlFlags;
 
@@ -887,8 +909,7 @@ class BassPlayer {
         return const FormatException(
             "buffer is too large or small (exclusive mode only).");
       case BASS.BASS_ERROR_WASAPI_CATEGORY:
-        return const FormatException(
-            "The category/raw mode could not be set.");
+        return const FormatException("The category/raw mode could not be set.");
       case BASS.BASS_ERROR_WASAPI_DENIED:
         return const FormatException(
             "Access to the device is denied. This could be due to privacy settings.");
@@ -985,7 +1006,16 @@ class BassPlayer {
         return;
       }
     }
-    if (_bass.BASS_ChannelStart(_fstream!) == 0) {
+
+    // 已经处于播放状态且轮询在运行时直接返回：
+    // 重复 start() 会创建多个进度轮询定时器，未被取消的旧定时器会在曲目结束时
+    // 重复发送 completed，导致「下一首刚响一下又切到再下一首」。
+    if (playerState == PlayerState.playing && _positionUpdater != null) {
+      return;
+    }
+
+    var started = _bass.BASS_ChannelStart(_fstream!) != 0;
+    if (!started) {
       switch (_bass.BASS_ErrorGetCode()) {
         case BASS.BASS_ERROR_HANDLE:
           throw const FormatException("handle is not a valid channel.");
@@ -994,12 +1024,13 @@ class BassPlayer {
               "handle is a decoding channel, so cannot be played.");
         case BASS.BASS_ERROR_START:
           _startDevice();
-          start();
+          started = _bass.BASS_ChannelStart(_fstream!) != 0;
           break;
       }
     }
 
     _playerStateStreamController.add(playerState);
+    _positionUpdater?.cancel();
     _positionUpdater = _getPositionUpdater();
   }
 
@@ -1007,6 +1038,7 @@ class BassPlayer {
     if (_bassWasapi!.BASS_WASAPI_Stop(BASS.FALSE) == BASS.TRUE) {
       _playerStateStreamController.add(playerState);
       _positionUpdater?.cancel();
+      _positionUpdater = null;
     }
   }
 
@@ -1028,42 +1060,66 @@ class BassPlayer {
           throw const FormatException(
               "handle is a decoding channel, so cannot be played or paused.");
         case BASS.BASS_ERROR_NOPLAY:
-          throw const FormatException("The channel is not playing.");
+          // 已经暂停 / 已停止：不是错误，仍同步一次状态给界面
+          break;
       }
     }
 
-    _playerStateStreamController.add(playerState);
     _positionUpdater?.cancel();
+    _positionUpdater = null;
+    _playerStateStreamController.add(playerState);
+    _emitPosition();
   }
 
   /// set channel's position to given [position]
-  /// don't check if the position is valid.
+  ///
+  /// 返回是否定位成功。定位失败（例如越界）不再抛异常：异常会中断界面
+  /// 进度条的回调，导致 Slider 内部状态卡死（拖动后回弹、再也拖不动）。
   ///
   /// do nothing if [setSource] hasn't been called
-  void seek(double position) {
-    if (_fstream == null) return;
+  bool seek(double position) {
+    if (_fstream == null) return false;
+    if (!position.isFinite) return false;
 
-    if (_bass.BASS_ChannelSetPosition(
+    final total = length;
+    var target = position;
+    if (total > 0) {
+      // 不允许定位到歌曲末尾：落在末尾会立即触发播放结束 / 自动切歌
+      final maxPos = total > 0.25 ? total - 0.05 : total;
+      target = target.clamp(0.0, maxPos).toDouble();
+    } else if (target < 0) {
+      target = 0.0;
+    }
+
+    var ok = _bass.BASS_ChannelSetPosition(
+      _fstream!,
+      _bass.BASS_ChannelSeconds2Bytes(_fstream!, target),
+      BASS.BASS_POS_BYTE,
+    );
+    if (ok == 0) {
+      final code = _bass.BASS_ErrorGetCode();
+      // 某些格式定位到边界（如时长换算字节后略微越界）会返回
+      // BASS_ERROR_POSITION：稍微往前退一点重试一次。
+      if (code == BASS.BASS_ERROR_POSITION && target > 0.3) {
+        final retry = (target - 0.25).clamp(0.0, target).toDouble();
+        ok = _bass.BASS_ChannelSetPosition(
           _fstream!,
-          _bass.BASS_ChannelSeconds2Bytes(_fstream!, position),
+          _bass.BASS_ChannelSeconds2Bytes(_fstream!, retry),
           BASS.BASS_POS_BYTE,
-        ) ==
-        0) {
-      switch (_bass.BASS_ErrorGetCode()) {
-        case BASS.BASS_ERROR_HANDLE:
-          throw const FormatException("handle is not a valid channel.");
-        case BASS.BASS_ERROR_NOTFILE:
-          throw const FormatException("The stream is not a file stream.");
-        case BASS.BASS_ERROR_POSITION:
-          throw const FormatException(
-              "The requested position is invalid, eg. it is beyond the end or the download has not yet reached it.");
-        case BASS.BASS_ERROR_NOTAVAIL:
-          throw const FormatException(
-              "The requested mode is not available. Invalid flags are ignored and do not result in this error.");
-        case BASS.BASS_ERROR_UNKNOWN:
-          throw const FormatException("Some other mystery problem!");
+        );
+      }
+      if (ok == 0) {
+        LOGGER.w(
+          "[bass seek] seek to ${target.toStringAsFixed(3)}s failed: "
+          "${_bass.BASS_ErrorGetCode()}",
+        );
+        return false;
       }
     }
+
+    // 立即推送新进度：暂停状态下轮询定时器已取消，若不主动推送界面会停在旧位置
+    _emitPosition();
+    return true;
   }
 
   /// It is not necessary to individually free the samples/streams/musics

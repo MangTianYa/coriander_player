@@ -48,33 +48,45 @@ class _ThemeModeControlState extends State<ThemeModeControl> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final selected =
+        settings.useSystemThemeMode ? ThemeMode.system : settings.themeMode;
+    final isDark = theme.brightness == Brightness.dark;
+    final currentLabel = switch (selected) {
+      ThemeMode.system => "跟随系统（${isDark ? "深色" : "浅色"}）",
+      ThemeMode.light => "浅色",
+      ThemeMode.dark => "深色",
+    };
     return SettingsTile(
-      description: "主题模式",
+      description: "外观模式",
+      subtitle: "当前：$currentLabel",
       action: SegmentedButton<ThemeMode>(
         showSelectedIcon: false,
         segments: const [
           ButtonSegment<ThemeMode>(
+            value: ThemeMode.system,
+            icon: Icon(Symbols.brightness_auto),
+            label: Text("自动"),
+          ),
+          ButtonSegment<ThemeMode>(
             value: ThemeMode.light,
             icon: Icon(Symbols.light_mode),
+            label: Text("浅色"),
           ),
           ButtonSegment<ThemeMode>(
             value: ThemeMode.dark,
             icon: Icon(Symbols.dark_mode),
+            label: Text("深色"),
           ),
         ],
-        selected: {settings.themeMode},
+        selected: {selected},
         onSelectionChanged: (newSelection) async {
-          if (newSelection.first == settings.themeMode &&
-              !settings.useSystemThemeMode) {
-            return;
-          }
+          final mode = newSelection.first;
+          if (mode == selected) return;
 
-          setState(() {
-            settings.themeMode = newSelection.first;
-            // 手动选择深浅色时关闭「跟随系统主题模式」，立即生效
-            settings.useSystemThemeMode = false;
-          });
-          ThemeProvider.instance.applyThemeMode(settings.themeMode);
+          setState(() {});
+          // 立即切换并持久化：自动=跟随系统，浅色/深色=固定外观
+          ThemeProvider.instance.setThemeMode(mode);
           await settings.saveSettings();
         },
       ),
@@ -129,36 +141,6 @@ class _UseSystemThemeSwitchState extends State<UseSystemThemeSwitch> {
           setState(() {
             settings.useSystemTheme = !settings.useSystemTheme;
           });
-          await settings.saveSettings();
-        },
-      ),
-    );
-  }
-}
-
-class UseSystemThemeModeSwitch extends StatefulWidget {
-  const UseSystemThemeModeSwitch({super.key});
-
-  @override
-  State<UseSystemThemeModeSwitch> createState() =>
-      _UseSystemThemeModeSwitchState();
-}
-
-class _UseSystemThemeModeSwitchState extends State<UseSystemThemeModeSwitch> {
-  final settings = AppSettings.instance;
-
-  @override
-  Widget build(BuildContext context) {
-    return SettingsTile(
-      description: "启动时使用系统主题模式",
-      action: Switch(
-        value: settings.useSystemThemeMode,
-        onChanged: (_) async {
-          final next = !settings.useSystemThemeMode;
-          setState(() {
-            settings.useSystemThemeMode = next;
-          });
-          ThemeProvider.instance.setUseSystemThemeMode(next);
           await settings.saveSettings();
         },
       ),
