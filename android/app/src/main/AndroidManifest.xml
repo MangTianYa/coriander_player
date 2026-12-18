@@ -25,11 +25,15 @@
         android:enableOnBackInvokedCallback="true"
         android:networkSecurityConfig="@xml/network_security_config"
         android:requestLegacyExternalStorage="true">
+        <!-- singleTask：全系统只保留一个任务栈/实例。通知栏媒体卡片、
+             桌面图标、更新安装回调等以 NEW_TASK 方式启动时都回到同一个任务，
+             避免最近任务里出现两个 Coriander Player 卡片。
+             （不再设置 taskAffinity=""，否则 NEW_TASK 启动时无法匹配已有任务，
+             系统会再新建一个任务。） -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTop"
-            android:taskAffinity=""
+            android:launchMode="singleTask"
             android:theme="@style/LaunchTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:hardwareAccelerated="true"
