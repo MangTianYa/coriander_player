@@ -10,6 +10,7 @@ import 'package:coriander_player/background_provider.dart';
 import 'package:coriander_player/component/pixel_ui.dart';
 import 'package:coriander_player/component/custom_background.dart';
 import 'package:coriander_player/component/title_bar.dart';
+import 'package:coriander_player/component/wavy_progress_slider.dart';
 import 'package:coriander_player/salt_ui.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:coriander_player/library/audio_library.dart';
@@ -688,7 +689,7 @@ class _NowPlayingMainControls extends StatelessWidget {
             size: 48.0,
             circle: true,
           ),
-          const SizedBox(width: 26.0),
+          const SizedBox(width: 32.0),
           StreamBuilder(
             stream: playbackService.playerStateStream,
             initialData: playbackService.playerState,
@@ -753,7 +754,7 @@ class _NowPlayingMainControls extends StatelessWidget {
               );
             },
           ),
-          const SizedBox(width: 26.0),
+          const SizedBox(width: 32.0),
           SaltIconButton(
             tooltip: "下一曲",
             onPressed: playbackService.nextAudio,
@@ -893,72 +894,86 @@ class _NowPlayingSliderState extends State<_NowPlayingSlider> {
           final nowPlayingLength = playbackService.length;
           final hasLength = nowPlayingLength.isFinite && nowPlayingLength > 0;
           final maxValue = hasLength ? nowPlayingLength : 1.0;
+          void onChangeStart(double value) {
+            isDragging = true;
+            dragPosition.value = value;
+          }
+
+          void onChangeEnd(double value) {
+            final target = value.clamp(0.0, maxValue).toDouble();
+            // 立即刷新显示，避免松手后滑块回弹到旧位置
+            displayPosition.value = target;
+            _lastPos = target;
+            _lastUpdate = DateTime.now();
+            setState(() {
+              isDragging = false;
+            });
+            playbackService.seek(target);
+          }
+
           return Column(
             children: [
-              SliderTheme(
-                data: Platform.isAndroid
-                    // Salt Player 风格：极细轨道 + 小圆点滑块，主色取莫奈强调色
-                    ? SliderThemeData(
-                        trackHeight: 2.5,
-                        activeTrackColor: scheme.primary,
-                        inactiveTrackColor:
-                            scheme.onSecondaryContainer.withValues(alpha: 0.28),
-                        thumbColor: scheme.primary,
-                        overlayColor: scheme.primary.withValues(alpha: 0.12),
-                        thumbShape: const RoundSliderThumbShape(
-                          enabledThumbRadius: 4.0,
-                          elevation: 1.0,
-                        ),
-                        overlayShape: const RoundSliderOverlayShape(
-                          overlayRadius: 12.0,
-                        ),
-                        showValueIndicator: ShowValueIndicator.never,
-                      )
-                    : const SliderThemeData(
-                        showValueIndicator: ShowValueIndicator.always,
-                      ),
-                child: ValueListenableBuilder<double>(
+              if (Platform.isAndroid)
+                // Google Pixel 风格波浪进度条：加粗的流动波浪轨道 + 圆形滑块
+                ValueListenableBuilder<double>(
                   valueListenable: displayPosition,
                   builder: (context, pos, _) => ValueListenableBuilder<double>(
                     valueListenable: dragPosition,
                     builder: (context, drag, _) {
                       final safePos = pos.clamp(0.0, maxValue).toDouble();
                       final dragValue = drag.clamp(0.0, maxValue).toDouble();
-                      return Slider(
-                        thumbColor: scheme.primary,
-                        activeColor: scheme.primary,
-                        inactiveColor: scheme.outline,
-                        min: 0.0,
-                        max: maxValue,
+                      return WavyProgressSlider(
                         value: isDragging ? dragValue : safePos,
-                        label: Duration(
-                          milliseconds: (dragValue * 1000).toInt(),
-                        ).toStringHMMSS(),
-                        onChangeStart: (value) {
-                          isDragging = true;
-                          dragPosition.value = value;
-                        },
-                        onChanged: (value) {
-                          dragPosition.value = value;
-                        },
-                        onChangeEnd: (value) {
-                          final target = value.clamp(0.0, maxValue).toDouble();
-                          // 立即刷新显示，避免松手后滑块回弹到旧位置
-                          displayPosition.value = target;
-                          _lastPos = target;
-                          _lastUpdate = DateTime.now();
-                          setState(() {
-                            isDragging = false;
-                          });
-                          playbackService.seek(target);
-                        },
+                        max: maxValue,
+                        activeColor: scheme.primary,
+                        inactiveColor:
+                            scheme.onSecondaryContainer.withValues(alpha: 0.26),
+                        thumbColor: scheme.primary,
+                        onChangeStart: onChangeStart,
+                        onChanged: (value) => dragPosition.value = value,
+                        onChangeEnd: onChangeEnd,
                       );
                     },
                   ),
+                )
+              else
+                SliderTheme(
+                  data: const SliderThemeData(
+                    showValueIndicator: ShowValueIndicator.always,
+                  ),
+                  child: ValueListenableBuilder<double>(
+                    valueListenable: displayPosition,
+                    builder: (context, pos, _) =>
+                        ValueListenableBuilder<double>(
+                      valueListenable: dragPosition,
+                      builder: (context, drag, _) {
+                        final safePos = pos.clamp(0.0, maxValue).toDouble();
+                        final dragValue = drag.clamp(0.0, maxValue).toDouble();
+                        return Slider(
+                          thumbColor: scheme.primary,
+                          activeColor: scheme.primary,
+                          inactiveColor: scheme.outline,
+                          min: 0.0,
+                          max: maxValue,
+                          value: isDragging ? dragValue : safePos,
+                          label: Duration(
+                            milliseconds: (dragValue * 1000).toInt(),
+                          ).toStringHMMSS(),
+                          onChangeStart: onChangeStart,
+                          onChanged: (value) {
+                            dragPosition.value = value;
+                          },
+                          onChangeEnd: onChangeEnd,
+                        );
+                      },
+                    ),
+                  ),
                 ),
-              ),
+              SizedBox(height: Platform.isAndroid ? 4.0 : 0.0),
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
+                padding: EdgeInsets.symmetric(
+                  horizontal: Platform.isAndroid ? 10.0 : 24.0,
+                ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
@@ -1433,7 +1448,7 @@ class _NowPlayingLyricPreview extends StatelessWidget {
     final playbackService = PlayService.instance.playbackService;
 
     return SizedBox(
-      height: 66.0,
+      height: 68.0,
       child: ListenableBuilder(
         listenable: lyricService,
         builder: (context, _) => FutureBuilder<Lyric?>(
@@ -1493,26 +1508,75 @@ class _NowPlayingLyricPreview extends StatelessWidget {
                   children: [
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 24.0),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 48.0),
-                        child: ClipRect(child: currentLine),
-                      ),
-                    ),
-                    const SizedBox(height: 5.0),
-                    if (next != null)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 24.0),
-                        child: Text(
-                          _plainText(next),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: textColor.withValues(alpha: 0.45),
-                            fontSize: 14.0,
-                            fontWeight: FontWeight.w500,
+                      child: SizedBox(
+                        height: 46.0,
+                        child: ClipRect(
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 380),
+                            reverseDuration: const Duration(milliseconds: 300),
+                            switchInCurve: Curves.easeOutCubic,
+                            switchOutCurve: Curves.easeInCubic,
+                            layoutBuilder: (currentChild, previousChildren) =>
+                                Stack(
+                              alignment: Alignment.bottomLeft,
+                              children: [
+                                ...previousChildren,
+                                if (currentChild != null) currentChild,
+                              ],
+                            ),
+                            transitionBuilder: _lyricSwitchTransition,
+                            child: KeyedSubtree(
+                              key: ValueKey(
+                                "cur-${curr.start.inMilliseconds}-${_plainText(curr)}",
+                              ),
+                              child: currentLine,
+                            ),
                           ),
                         ),
                       ),
+                    ),
+                    const SizedBox(height: 4.0),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24.0),
+                      child: SizedBox(
+                        height: 18.0,
+                        child: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 300),
+                          reverseDuration: const Duration(milliseconds: 240),
+                          switchInCurve: Curves.easeOutCubic,
+                          switchOutCurve: Curves.easeInCubic,
+                          layoutBuilder: (currentChild, previousChildren) =>
+                              Stack(
+                            alignment: Alignment.centerLeft,
+                            children: [
+                              ...previousChildren,
+                              if (currentChild != null) currentChild,
+                            ],
+                          ),
+                          transitionBuilder: _lyricSwitchTransition,
+                          child: next == null
+                              ? const SizedBox.shrink(
+                                  key: ValueKey("next-empty"),
+                                )
+                              : Align(
+                                  key: ValueKey(
+                                    "next-${next.start.inMilliseconds}-${_plainText(next)}",
+                                  ),
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    _plainText(next),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: textColor.withValues(alpha: 0.45),
+                                      fontSize: 14.0,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                        ),
+                      ),
+                    ),
                   ],
                 );
               },
@@ -1520,6 +1584,23 @@ class _NowPlayingLyricPreview extends StatelessWidget {
           },
         ),
       ),
+    );
+  }
+
+  /// 歌词切换动画：新歌词从下方向上滑入并淡入，旧歌词向上滑出并淡出。
+  static Widget _lyricSwitchTransition(
+    Widget child,
+    Animation<double> animation,
+  ) {
+    final outgoing = animation.status == AnimationStatus.reverse;
+    final position = outgoing
+        ? Tween(begin: const Offset(0.0, -0.55), end: Offset.zero)
+            .animate(animation)
+        : Tween(begin: const Offset(0.0, 0.55), end: Offset.zero)
+            .animate(animation);
+    return FadeTransition(
+      opacity: animation,
+      child: SlideTransition(position: position, child: child),
     );
   }
 

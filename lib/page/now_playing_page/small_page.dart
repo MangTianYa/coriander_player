@@ -274,33 +274,36 @@ class _NowPlayingPage_SmallState extends State<_NowPlayingPage_Small> {
                   ),
           ),
           // 安卓端加大歌词 / 封面区域与进度条之间的间距
-          SizedBox(height: isAndroid ? 16.0 : 8.0),
+          SizedBox(height: isAndroid ? 20.0 : 8.0),
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 16),
             child: _NowPlayingSlider(),
           ),
-          SizedBox(height: isAndroid ? 0.0 : 8.0),
+          SizedBox(height: isAndroid ? 10.0 : 8.0),
           const _NowPlayingMainControls(),
-          SizedBox(height: isAndroid ? 4.0 : 8.0),
+          SizedBox(height: isAndroid ? 16.0 : 8.0),
           if (isAndroid)
             // Salt Player 风格底部功能行：播放模式 / 定时 / 音量平衡(含 RG 标签) / 播放列表 / 更多
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                const _NowPlayingPlayModeSwitch(),
-                const _SleepTimerButton(),
-                const _SaltBalanceButton(),
-                _NowPlayingPlaylistSwitch(
-                  active: _androidView == NowPlayingViewMode.withPlaylist,
-                  onTap: () => changeView(
-                    _androidView == NowPlayingViewMode.withPlaylist
-                        ? NowPlayingViewMode.onlyMain
-                        : NowPlayingViewMode.withPlaylist,
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8.0),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  const _NowPlayingPlayModeSwitch(),
+                  const _SleepTimerButton(),
+                  const _SaltBalanceButton(),
+                  _NowPlayingPlaylistSwitch(
+                    active: _androidView == NowPlayingViewMode.withPlaylist,
+                    onTap: () => changeView(
+                      _androidView == NowPlayingViewMode.withPlaylist
+                          ? NowPlayingViewMode.onlyMain
+                          : NowPlayingViewMode.withPlaylist,
+                    ),
                   ),
-                ),
-                const _NowPlayingMoreAction(),
-              ],
+                  const _NowPlayingMoreAction(),
+                ],
+              ),
             )
           else
             const Row(
