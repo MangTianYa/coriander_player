@@ -39,6 +39,94 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:coriander_player/app_paths.dart' as app_paths;
 
+/// 安卓页面横向切换进度：0 表示上层页面完全覆盖，1 表示上层页面完全滑出屏幕右侧。
+///
+/// - 预测性返回手势进行中按手指进度线性跟随，页面不会滞后于手指；
+/// - 正常进入（forward）快速滑入后柔和落位（easeInCubic 作用于剩余位移）；
+/// - 正常返回（reverse）首尾平滑滑出（easeInOutCubic）。
+double _androidPageOffsetFraction(
+  Animation<double> animation,
+  bool backGesture,
+) {
+  final raw = (1.0 - animation.value).clamp(0.0, 1.0);
+  if (backGesture) return raw;
+  if (animation.status == AnimationStatus.reverse) {
+    return Curves.easeInOutCubic.transform(raw);
+  }
+  return Curves.easeInCubic.transform(raw);
+}
+
+/// 只保留上层页面滑开后露出的左侧区域，避免自定义背景下半透明页面互相重叠
+/// 产生重影。
+class _RevealClipper extends CustomClipper<Rect> {
+  const _RevealClipper(this.fraction);
+
+  final double fraction;
+
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTWH(0.0, 0.0, size.width * fraction, size.height);
+
+  @override
+  bool shouldReclip(_RevealClipper oldClipper) =>
+      oldClipper.fraction != fraction;
+}
+
+/// 安卓页面转场：上层页面整页横向滑入/滑出，下层页面随上层滑开从左侧裁剪
+/// 揭开并带轻微视差。
+///
+/// 自定义背景启用时页面底色透明，如果两层页面同时完整绘制会互相透出重影；
+/// 旧实现直接隐藏下层页面，返回时上层页面淡出到壁纸后下层页面才突然出现。
+/// 这里用「上层整页滑出 + 下层按未遮挡区域裁剪揭开」：
+/// - 进入：新页面从右侧滑入，下层页面只绘制左侧未遮挡区域并轻微左移；
+/// - 返回：上层页面向右滑出屏幕，下层页面从左侧同步揭开并滑回原位；
+/// - 预测性返回手势：页面与下层揭开进度都直接跟随手指，可中途取消。
+/// 关闭自定义背景时页面本身不透明，直接由上层页面覆盖/揭开即可。
+Widget _androidTransitionsBuilder(
+  BuildContext context,
+  Animation<double> animation,
+  Animation<double> secondaryAnimation,
+  Widget child,
+) {
+  final navigator = Navigator.maybeOf(context);
+  final transition = AnimatedBuilder(
+    animation: Listenable.merge([
+      animation,
+      secondaryAnimation,
+      if (navigator != null) navigator.userGestureInProgressNotifier,
+      BackgroundProvider.instance,
+    ]),
+    child: child,
+    builder: (context, child) {
+      final backGesture = navigator?.userGestureInProgress ?? false;
+      Widget result = child!;
+      if (BackgroundProvider.instance.isActive) {
+        final covered =
+            _androidPageOffsetFraction(secondaryAnimation, backGesture);
+        if (covered < 0.999) {
+          // 下层页面：只绘制上层页面未覆盖的左侧区域，并随揭开进度轻微右移
+          result = ClipRect(
+            clipper: _RevealClipper(covered),
+            child: FractionalTranslation(
+              translation: Offset(-(1.0 - covered) * 0.06, 0.0),
+              child: result,
+            ),
+          );
+        }
+      }
+      final offset = _androidPageOffsetFraction(animation, backGesture);
+      if (offset > 0.0001) {
+        result = FractionalTranslation(
+          translation: Offset(offset, 0.0),
+          child: result,
+        );
+      }
+      return result;
+    },
+  );
+  return PredictiveBackTransition(child: transition);
+}
+
 class SlideTransitionPage<T> extends CustomTransitionPage<T> {
   SlideTransitionPage({
     required super.child,
@@ -48,16 +136,42 @@ class SlideTransitionPage<T> extends CustomTransitionPage<T> {
     super.key,
   }) : super(
           transitionsBuilder: _transitionsBuilder,
-          transitionDuration: const Duration(milliseconds: 150),
-          reverseTransitionDuration: const Duration(milliseconds: 150),
+          transitionDuration: Platform.isAndroid
+              ? const Duration(milliseconds: 220)
+              : const Duration(milliseconds: 150),
+          reverseTransitionDuration: Platform.isAndroid
+              ? const Duration(milliseconds: 220)
+              : const Duration(milliseconds: 150),
         );
 
-  /// 原有滑动动画；自定义背景启用时页面底色透明（由全局背景层统一着色），
+  static Widget _transitionsBuilder(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (Platform.isAndroid) {
+      return _androidTransitionsBuilder(
+        context,
+        animation,
+        secondaryAnimation,
+        child,
+      );
+    }
+    return _legacyTransitionsBuilder(
+      context,
+      animation,
+      secondaryAnimation,
+      child,
+    );
+  }
+
+  /// 桌面端原有滑动动画；自定义背景启用时页面底色透明（由全局背景层统一着色），
   /// 切换期间隐藏被覆盖的旧页面，避免新旧内容重叠产生重影。
   ///
   /// 外层包裹 [PredictiveBackTransition]：安卓预测性返回手势进行时，
   /// 路由动画进度会随手指实时变化，页面过渡跟随手势滑动/淡出，可中途取消。
-  static Widget _transitionsBuilder(
+  static Widget _legacyTransitionsBuilder(
     BuildContext context,
     Animation<double> animation,
     Animation<double> secondaryAnimation,
@@ -100,7 +214,7 @@ class SlideTransitionPage<T> extends CustomTransitionPage<T> {
   }
 }
 
-/// 二级页面统一转场：从右侧滑入并淡入（260ms），返回时反向滑出（220ms）。
+/// 二级页面统一转场：从右侧滑入（260ms），返回时向右滑出（260ms）。
 ///
 /// 用于所有详情页、设置子页面等二级界面；外层包裹 [PredictiveBackTransition]，
 /// 安卓预测性返回手势进行时页面随手指实时退出，可中途取消。
@@ -118,7 +232,7 @@ class SecondaryTransitionPage<T> extends CustomTransitionPage<T> {
               ? const Duration(milliseconds: 260)
               : const Duration(milliseconds: 150),
           reverseTransitionDuration: Platform.isAndroid
-              ? const Duration(milliseconds: 220)
+              ? const Duration(milliseconds: 260)
               : const Duration(milliseconds: 150),
         );
 
@@ -130,47 +244,19 @@ class SecondaryTransitionPage<T> extends CustomTransitionPage<T> {
   ) {
     if (!Platform.isAndroid) {
       // Windows 端保持原有二级页面转场（轻微上滑 + 淡入）
-      return SlideTransitionPage._transitionsBuilder(
+      return SlideTransitionPage._legacyTransitionsBuilder(
         context,
         animation,
         secondaryAnimation,
         child,
       );
     }
-    final navigator = Navigator.maybeOf(context);
-    final curved = CurvedAnimation(
-      parent: animation,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
+    return _androidTransitionsBuilder(
+      context,
+      animation,
+      secondaryAnimation,
+      child,
     );
-    final slide = Tween(
-      begin: const Offset(0.08, 0),
-      end: Offset.zero,
-    ).animate(curved);
-    final fade = CurvedAnimation(parent: animation, curve: Curves.easeOut);
-    final transition = AnimatedBuilder(
-      animation: Listenable.merge([
-        slide,
-        secondaryAnimation,
-        if (navigator != null) navigator.userGestureInProgressNotifier,
-      ]),
-      child: child,
-      builder: (context, child) {
-        final backGesture = navigator?.userGestureInProgress ?? false;
-        // 自定义背景启用时页面底色透明，切换期间隐藏被覆盖的旧页面避免重影
-        final hideOldPage = BackgroundProvider.instance.isActive &&
-            secondaryAnimation.value > 0.0 &&
-            !backGesture;
-        return Opacity(
-          opacity: hideOldPage ? 0.0 : 1.0,
-          child: FadeTransition(
-            opacity: fade,
-            child: SlideTransition(position: slide, child: child),
-          ),
-        );
-      },
-    );
-    return PredictiveBackTransition(child: transition);
   }
 }
 

@@ -251,11 +251,46 @@ class _DrawerBody extends StatelessWidget {
 
   final bool inDrawer;
 
+  /// 当前页面栈中紧邻顶部的上一页是否就是 [path] 对应的栏目根页面。
+  ///
+  /// 例如从「设置」进入「USB 独占模式」后页面栈为 [设置, USB 独占模式]，
+  /// 此时上一页就是「设置」；而从「歌曲」直接打开「专辑详情」时栈为
+  /// [歌曲, 专辑详情]，上一页并不是「专辑」。
+  bool _isPreviousPagePath(GoRouter router, String path) {
+    List<RouteMatchBase> matches =
+        router.routerDelegate.currentConfiguration.matches;
+    while (matches.isNotEmpty && matches.last is ShellRouteMatch) {
+      matches = (matches.last as ShellRouteMatch).matches;
+    }
+    if (matches.length < 2) return false;
+    final below = matches[matches.length - 2];
+    return below is RouteMatch &&
+        below is! ImperativeRouteMatch &&
+        below.matchedLocation == path;
+  }
+
   void _go(BuildContext context, String path) {
     final index = app_paths.START_PAGES.indexOf(path);
     if (index != -1) AppPreference.instance.startPage = index;
+    final router = GoRouter.of(context);
+    final location = GoRouterState.of(context).uri.path;
+    // 先关闭抽屉（局部历史记录出栈，只播放抽屉关闭动画，不会弹出页面）
     if (inDrawer) Navigator.of(context).pop();
-    context.push(path);
+    if (location == path) {
+      // 已在目标栏目根页面：只关闭抽屉，不再推入重复页面
+      return;
+    }
+    if (location.startsWith("$path/")) {
+      // 位于目标栏目下的二级页面：返回上一级栏目根页面，播放返回动画；
+      // 若栏目根页面不在页面栈中（例如从其他栏目直接打开详情页），则回到栏目根页面。
+      if (_isPreviousPagePath(router, path)) {
+        router.pop();
+      } else {
+        router.go(path);
+      }
+      return;
+    }
+    router.push(path);
   }
 
   @override

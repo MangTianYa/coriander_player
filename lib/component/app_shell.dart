@@ -1,13 +1,16 @@
 // ignore_for_file: camel_case_types
 
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:coriander_player/background_provider.dart';
 import 'package:coriander_player/component/mini_now_playing.dart';
 import 'package:coriander_player/component/pixel_ui.dart';
+import 'package:coriander_player/component/predictive_back_transition.dart';
 import 'package:coriander_player/component/responsive_builder.dart';
 import 'package:coriander_player/component/side_nav.dart';
 import 'package:coriander_player/component/title_bar.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -75,11 +78,34 @@ class _AppShell_SmallState extends State<_AppShell_Small> {
   /// 主页面水平滑动累计距离（向右为正，用于从屏幕任意位置右滑打开侧边栏）。
   double _drawerSwipeDx = 0.0;
 
+  /// 本次拖动是否被忽略（起手位置在系统返回手势边缘区域内，或系统预测性
+  /// 返回手势正在处理中）。
+  bool _drawerSwipeIgnored = false;
+
   void _onHorizontalDragStart(DragStartDetails details) {
     _drawerSwipeDx = 0.0;
+    // 安卓手势导航下屏幕左右边缘属于系统返回手势区域：从这里起手的滑动
+    // 交给系统返回手势处理，不触发侧边栏，避免侧栏滑入动画与页面返回动画
+    // 同时播放。系统返回手势区域大小优先取 MediaQuery.systemGestureInsets，
+    // 并保留至少 24dp + 16dp 的余量兼容未上报该值或边缘灵敏度调高的设备。
+    final width = MediaQuery.sizeOf(context).width;
+    final insets = MediaQuery.systemGestureInsetsOf(context);
+    const edgeMargin = 16.0;
+    final leftEdge = math.max(insets.left, 24.0) + edgeMargin;
+    final rightEdge = math.max(insets.right, 24.0) + edgeMargin;
+    final x = details.globalPosition.dx;
+    _drawerSwipeIgnored = predictiveBackInProgress.value ||
+        x <= leftEdge ||
+        x >= width - rightEdge;
   }
 
   void _onHorizontalDragUpdate(DragUpdateDetails details) {
+    // 系统预测性返回手势进行中（页面正在跟随手指退出），或本次滑动从返回
+    // 手势边缘区域起手：不累计侧边栏手势。
+    if (_drawerSwipeIgnored || predictiveBackInProgress.value) {
+      _drawerSwipeDx = 0.0;
+      return;
+    }
     final dx = details.delta.dx;
     if (dx > 0) {
       _drawerSwipeDx += dx;
@@ -92,6 +118,7 @@ class _AppShell_SmallState extends State<_AppShell_Small> {
     final velocity = details.primaryVelocity ?? 0.0;
     final distance = _drawerSwipeDx;
     _drawerSwipeDx = 0.0;
+    if (_drawerSwipeIgnored || predictiveBackInProgress.value) return;
     // 只判断水平向右的滑动，Y 轴方向与起始位置不做限制
     if (distance > 56.0 || velocity > 400.0) {
       final scaffold = _shellScaffoldKey.currentState;
@@ -131,6 +158,9 @@ class _AppShell_SmallState extends State<_AppShell_Small> {
         final Widget interactiveBody = isAndroid
             ? GestureDetector(
                 behavior: HitTestBehavior.translucent,
+                // 使用按下时的位置作为起手点，便于准确判断是否从系统返回手势
+                // 边缘区域起手。
+                dragStartBehavior: DragStartBehavior.down,
                 onHorizontalDragStart: _onHorizontalDragStart,
                 onHorizontalDragUpdate: _onHorizontalDragUpdate,
                 onHorizontalDragEnd: _onHorizontalDragEnd,
