@@ -62,13 +62,48 @@ class AppShell extends StatelessWidget {
   }
 }
 
-class _AppShell_Small extends StatelessWidget {
+class _AppShell_Small extends StatefulWidget {
   const _AppShell_Small({required this.page});
 
   final Widget page;
 
   @override
+  State<_AppShell_Small> createState() => _AppShell_SmallState();
+}
+
+class _AppShell_SmallState extends State<_AppShell_Small> {
+  /// 主页面水平滑动累计距离（向右为正，用于从屏幕任意位置右滑打开侧边栏）。
+  double _drawerSwipeDx = 0.0;
+
+  void _onHorizontalDragStart(DragStartDetails details) {
+    _drawerSwipeDx = 0.0;
+  }
+
+  void _onHorizontalDragUpdate(DragUpdateDetails details) {
+    final dx = details.delta.dx;
+    if (dx > 0) {
+      _drawerSwipeDx += dx;
+    } else if (_drawerSwipeDx > 0) {
+      _drawerSwipeDx = (_drawerSwipeDx + dx).clamp(0.0, double.infinity);
+    }
+  }
+
+  void _onHorizontalDragEnd(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0.0;
+    final distance = _drawerSwipeDx;
+    _drawerSwipeDx = 0.0;
+    // 只判断水平向右的滑动，Y 轴方向与起始位置不做限制
+    if (distance > 56.0 || velocity > 400.0) {
+      final scaffold = _shellScaffoldKey.currentState;
+      if (scaffold != null && !scaffold.isDrawerOpen) {
+        scaffold.openDrawer();
+      }
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final page = widget.page;
     final scheme = Theme.of(context).colorScheme;
     final topPadding = MediaQuery.paddingOf(context).top;
     return ListenableBuilder(
@@ -82,7 +117,7 @@ class _AppShell_Small extends StatelessWidget {
             Expanded(child: page),
             if (isPixelUi)
               // Salt Player 风格安卓界面：底部为通栏迷你播放栏（无底部导航栏，
-              // 导航通过页面左上角菜单按钮打开侧边抽屉）。
+              // 导航通过页面左上角菜单按钮或页面左滑打开侧边抽屉）。
               // 不再包 SafeArea：迷你播放栏背景延伸到手势导航栏（小白条）下方，
               // 由 MiniNowPlaying 内部按底部安全区留白，实现沉浸式效果。
               const MiniNowPlaying()
@@ -93,6 +128,16 @@ class _AppShell_Small extends StatelessWidget {
               ),
           ],
         );
+        final Widget interactiveBody = isAndroid
+            ? GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onHorizontalDragStart: _onHorizontalDragStart,
+                onHorizontalDragUpdate: _onHorizontalDragUpdate,
+                onHorizontalDragEnd: _onHorizontalDragEnd,
+                onHorizontalDragCancel: () => _drawerSwipeDx = 0.0,
+                child: body,
+              )
+            : body;
         return Scaffold(
           key: _shellScaffoldKey,
           backgroundColor: bgActive ? Colors.transparent : scheme.surface,
@@ -115,11 +160,14 @@ class _AppShell_Small extends StatelessWidget {
                 ),
           drawer: const SideNav(),
           // 安卓端禁用左边缘拖拽打开抽屉：系统返回手势同样从屏幕边缘触发，
-          // 两者会互相抢占导致误触返回；抽屉改由页面左上角菜单按钮打开。
+          // 两者会互相抢占导致误触返回；抽屉改由页面左上角菜单按钮或页面内
+          // 水平向右滑动（见上方 GestureDetector）打开。
           drawerEnableOpenDragGesture: !isAndroid,
           // 抽屉使用独立高斯模糊，外层遮罩保持较轻，使抽屉内的磨砂效果可见
           drawerScrimColor: Colors.black.withValues(alpha: 0.18),
-          body: isAndroid ? SafeArea(bottom: false, child: body) : body,
+          body: isAndroid
+              ? SafeArea(bottom: false, child: interactiveBody)
+              : body,
         );
       },
     );

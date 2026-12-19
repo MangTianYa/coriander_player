@@ -18,12 +18,17 @@ const String PLAYLIST_DETAIL_PAGE = "/playlists/detail";
 const String SEARCH_PAGE = "/search";
 const String SEARCH_RESULT_PAGE = "/search/result";
 
+const String HIDDEN_AUDIOS_PAGE = "/hidden_audios";
+
 const String JELLYFIN_PAGE = "/jellyfin";
 
 const String NOW_PLAYING_PAGE = "/nowplaying";
+const String NOW_PLAYING_MORE_PAGE = "/nowplaying/more";
+const String NOW_PLAYING_DETAIL_PAGE = "/nowplaying/detail";
 
 const String SETTINGS_PAGE = "/settings";
 const String SETTINGS_ISSUE_PAGE = "/settings/issue";
+const String SETTINGS_USB_EXCLUSIVE_PAGE = "/settings/usb_exclusive";
 
 const String WELCOMING_PAGE = "/welcoming";
 

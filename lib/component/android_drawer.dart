@@ -395,6 +395,12 @@ class _DrawerBody extends StatelessWidget {
                           path: app_paths.SEARCH_PAGE,
                         ),
                         const _DrawerEntry(
+                          icon: Symbols.visibility_off,
+                          color: Color(0xFF3DDC84),
+                          label: "已隐藏音乐",
+                          path: app_paths.HIDDEN_AUDIOS_PAGE,
+                        ),
+                        const _DrawerEntry(
                           icon: Symbols.settings,
                           color: Color(0xFF4CAF50),
                           label: "设置",

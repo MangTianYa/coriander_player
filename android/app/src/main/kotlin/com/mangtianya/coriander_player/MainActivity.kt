@@ -3,6 +3,7 @@ package com.mangtianya.coriander_player
 import android.Manifest
 import android.app.Activity
 import android.app.PendingIntent
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
@@ -18,12 +19,14 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.Settings
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -55,6 +58,7 @@ class MainActivity : FlutterFragmentActivity() {
     private val pendingPermissionResults = mutableListOf<MethodChannel.Result>()
     private var pendingPickResult: MethodChannel.Result? = null
     private var pendingPickImageResult: MethodChannel.Result? = null
+    private var pendingDeleteResult: MethodChannel.Result? = null
 
     companion object {
         private const val REQUEST_AUDIO_PERMISSION = 1001
@@ -77,6 +81,19 @@ class MainActivity : FlutterFragmentActivity() {
         val pending = pendingPickImageResult ?: return@registerForActivityResult
         pendingPickImageResult = null
         handlePickImageResult(pending, result.resultCode, result.data)
+    }
+
+    /// 系统媒体删除确认（Android 11+ 删除共享存储中的音频文件需要用户授权）
+    private val deleteAudioLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val pending = pendingDeleteResult ?: return@registerForActivityResult
+        pendingDeleteResult = null
+        if (result.resultCode == Activity.RESULT_OK) {
+            pending.success("deleted")
+        } else {
+            pending.success("cancelled")
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -209,6 +226,12 @@ class MainActivity : FlutterFragmentActivity() {
                     result.success(null)
                 }
                 "openUrl" -> openUrl(result, call.argument<String>("uri"))
+                "shareAudio" -> shareAudio(
+                    result,
+                    call.argument<String>("path"),
+                    call.argument<String>("title")
+                )
+                "deleteAudio" -> deleteAudio(result, call.argument<String>("path"))
                 "moveTaskToBack" -> {
                     moveTaskToBack(true)
                     result.success(null)
@@ -632,6 +655,150 @@ class MainActivity : FlutterFragmentActivity() {
             android.util.Log.w("CorianderPlayer", "openUrl failed: ${e.message}")
             result.error("open_failed", e.message ?: "无法打开链接", null)
         }
+    }
+
+    /// 永久删除本地音频文件。
+    ///
+    /// Android 11+ 对共享存储中的媒体文件删除需要用户授权：优先通过 MediaStore
+    /// 直接删除（应用拥有写权限时立即成功），否则拉起系统确认对话框；
+    /// 返回 "deleted" / "cancelled" / 错误。
+    private fun deleteAudio(result: MethodChannel.Result, path: String?) {
+        if (path.isNullOrBlank()) {
+            result.error("invalid", "文件路径为空", null)
+            return
+        }
+        val file = File(path)
+        if (!file.exists()) {
+            // 文件已不存在：视作已删除，交由 Dart 侧从曲库移除记录
+            result.success("deleted")
+            return
+        }
+        if (pendingDeleteResult != null) {
+            result.error("busy", "正在等待删除确认", null)
+            return
+        }
+        val uri: Uri? = try {
+            val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            contentResolver.query(
+                collection,
+                arrayOf(MediaStore.Audio.Media._ID),
+                "${MediaStore.Audio.Media.DATA} = ?",
+                arrayOf(file.absolutePath),
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    ContentUris.withAppendedId(collection, cursor.getLong(0))
+                } else {
+                    null
+                }
+            }
+        } catch (e: Throwable) {
+            null
+        }
+
+        if (uri != null) {
+            // 先尝试直接删除（应用有权限时会立即成功，无需弹窗）
+            try {
+                val deleted = contentResolver.delete(uri, null, null)
+                if (deleted > 0) {
+                    result.success("deleted")
+                    return
+                }
+            } catch (e: SecurityException) {
+                // 需要用户确认，继续走系统确认流程
+            } catch (e: Throwable) {
+                android.util.Log.w("CorianderPlayer", "deleteAudio direct failed: ${e.message}")
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                try {
+                    val pendingIntent =
+                        MediaStore.createDeleteRequest(contentResolver, listOf(uri))
+                    pendingDeleteResult = result
+                    deleteAudioLauncher.launch(
+                        IntentSenderRequest.Builder(pendingIntent.intentSender).build()
+                    )
+                    return
+                } catch (e: Throwable) {
+                    android.util.Log.w("CorianderPlayer", "createDeleteRequest failed: ${e.message}")
+                }
+            }
+        }
+
+        // 回退：直接删除文件（应用私有目录 / 旧系统）
+        try {
+            val deleted = file.delete()
+            if (deleted || !file.exists()) {
+                result.success("deleted")
+            } else {
+                result.error("delete_failed", "无法删除文件（没有写入权限）", null)
+            }
+        } catch (e: Throwable) {
+            android.util.Log.w("CorianderPlayer", "deleteAudio fallback failed: ${e.message}")
+            result.error("delete_failed", e.message ?: "删除失败", null)
+        }
+    }
+
+    /// 分享本地音频文件：复制到 cache/share 后经 FileProvider 授权给系统分享面板。
+    private fun shareAudio(result: MethodChannel.Result, path: String?, title: String?) {
+        if (path.isNullOrBlank()) {
+            result.error("invalid", "文件路径为空", null)
+            return
+        }
+        val src = File(path)
+        if (!src.exists() || !src.isFile) {
+            result.error("not_found", "文件不存在", null)
+            return
+        }
+        Thread {
+            try {
+                val shareDir = File(cacheDir, "share")
+                if (!shareDir.exists()) shareDir.mkdirs()
+                val dst = File(shareDir, src.name)
+                if (!dst.exists() || dst.length() != src.length()) {
+                    src.inputStream().use { input ->
+                        dst.outputStream().use { output -> input.copyTo(output) }
+                    }
+                }
+                val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", dst)
+                val mime = when (src.extension.lowercase()) {
+                    "mp3" -> "audio/mpeg"
+                    "flac" -> "audio/flac"
+                    "wav" -> "audio/wav"
+                    "m4a" -> "audio/mp4"
+                    "aac" -> "audio/aac"
+                    "ogg" -> "audio/ogg"
+                    "opus" -> "audio/opus"
+                    "ape" -> "audio/ape"
+                    "wma" -> "audio/x-ms-wma"
+                    else -> "audio/*"
+                }
+                runOnUiThread {
+                    try {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = mime
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            if (!title.isNullOrBlank()) putExtra(Intent.EXTRA_SUBJECT, title)
+                            clipData = android.content.ClipData.newUri(contentResolver, "audio", uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        val chooser = Intent.createChooser(send, "分享歌曲").apply {
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivity(chooser)
+                        result.success(true)
+                    } catch (e: Throwable) {
+                        android.util.Log.w("CorianderPlayer", "shareAudio launch failed: ${e.message}")
+                        result.error("share_failed", e.message ?: "无法打开分享面板", null)
+                    }
+                }
+            } catch (e: Throwable) {
+                android.util.Log.w("CorianderPlayer", "shareAudio failed: ${e.message}")
+                runOnUiThread {
+                    result.error("share_failed", e.message ?: "分享失败", null)
+                }
+            }
+        }.start()
     }
 
     /// 打开安卓原生文件夹选择器（Storage Access Framework）。

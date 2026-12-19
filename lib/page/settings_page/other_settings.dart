@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:coriander_player/app_paths.dart' as app_paths;
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/app_settings.dart';
 import 'package:coriander_player/component/build_index_state_view.dart';
@@ -15,6 +16,7 @@ import 'package:coriander_player/play_service/usb_exclusive_bridge.dart';
 import 'package:coriander_player/src/bass/bass_player.dart';
 import 'package:coriander_player/src/bass/usb_exclusive_format.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 class VolumeBalanceControl extends StatefulWidget {
@@ -116,7 +118,8 @@ class AndroidOutputControl extends StatelessWidget {
                               : (selection) async {
                                   final target = selection.first;
                                   if (target == mode) return;
-                                  await playbackService.setAndroidOutput(target);
+                                  await playbackService
+                                      .setAndroidOutput(target);
                                 },
                         ),
                       ),
@@ -132,10 +135,8 @@ class AndroidOutputControl extends StatelessWidget {
   }
 }
 
-/// 安卓 USB 独占输出（位完美）：接管 USB DAC，按源采样率/位深直通。
-///
-/// 副标题动态显示设备连接状态 / 直通格式 / 硬件音量能力；
-/// 首次开启弹出确认框说明占用行为与软件音量旁路。
+/// 安卓 USB 独占设置入口：展示当前设备 / 直通状态，点击进入二级页面
+/// （开关、设备与传输状态、输出格式、信号路径等统一收纳在二级页面中）。
 class AndroidUsbExclusiveControl extends StatefulWidget {
   const AndroidUsbExclusiveControl({super.key});
 
@@ -149,7 +150,6 @@ class _AndroidUsbExclusiveControlState
   final playbackService = PlayService.instance.playbackService;
   final bridge = UsbExclusiveBridge.instance;
 
-  bool _busy = false;
   UsbBridgeStatus _status = UsbBridgeStatus.empty;
 
   @override
@@ -193,68 +193,25 @@ class _AndroidUsbExclusiveControlState
     return "接管 USB DAC，绕过系统音频栈，按源采样率/位深直通（不重混、不重采样）";
   }
 
-  Future<bool?> _confirmEnable() {
-    return showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text("开启 USB 独占输出"),
-        content: const SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text("• 独占期间本应用会接管 USB DAC，系统提示音与其它 App 的声音将从手机扬声器发出。"),
-              SizedBox(height: 8.0),
-              Text("• 音量默认使用数字音量（解码端软件增益，兼容所有 DAC）；可在下方「独占模式数字音量」关闭，改用 DAC 硬件音量（保持位完美）。"),
-              SizedBox(height: 8.0),
-              Text("• 暂停时保持 DAC 占用并输出静音；曲末切歌会自动按新格式重新协商；拔出 DAC 时自动切回共享输出继续播放。"),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text("取消"),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text("开启"),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _toggle(bool value) async {
-    if (_busy) return;
-    if (value) {
-      final confirmed = await _confirmEnable();
-      if (confirmed != true) return;
-    }
-    if (!mounted) return;
-    setState(() => _busy = true);
-    try {
-      await playbackService.useExclusiveMode(value);
-      await _refresh();
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return ValueListenableBuilder<bool>(
       valueListenable: playbackService.exclusiveMode,
       builder: (context, exclusive, _) {
         return ValueListenableBuilder<UsbExclusiveStatus?>(
           valueListenable: playbackService.usbStatus,
           builder: (context, usb, _) {
-            return SettingsTile(
-              description: "USB 独占输出（位完美）",
-              subtitle: _subtitle(exclusive),
-              action: SaltSwitcher(
-                value: exclusive,
-                onChanged: _busy ? null : (v) => _toggle(v),
+            return InkWell(
+              onTap: () => context.push(app_paths.SETTINGS_USB_EXCLUSIVE_PAGE),
+              child: SettingsTile(
+                description: "USB 独占输出（位完美）",
+                subtitle: _subtitle(exclusive),
+                action: Icon(
+                  Symbols.chevron_right,
+                  size: 22.0,
+                  color: scheme.onSurfaceVariant,
+                ),
               ),
             );
           },
@@ -281,12 +238,14 @@ class UsbDigitalVolumeControl extends StatelessWidget {
         final hw = usb?.hasHwVolume ?? false;
         final String subtitle;
         if (!exclusive) {
-          subtitle = "开启 USB 独占后生效：数字音量在解码端做软件增益，兼容所有 DAC，手机音量键同步调节；关闭后改用 DAC 硬件音量";
+          subtitle =
+              "开启 USB 独占后生效：数字音量在解码端做软件增益，兼容所有 DAC，手机音量键同步调节；关闭后改用 DAC 硬件音量";
         } else if (digital) {
           if (!opened) {
             subtitle = "当前：数字音量（解码端软件增益，手机音量键同步调节；音量 < 100% 时非位完美）";
           } else if (hw) {
-            subtitle = "当前：数字音量（解码端软件增益，手机音量键同步调节；DAC 硬件音量已放到最大，音量 < 100% 时非位完美）";
+            subtitle =
+                "当前：数字音量（解码端软件增益，手机音量键同步调节；DAC 硬件音量已放到最大，音量 < 100% 时非位完美）";
           } else {
             subtitle = "当前：数字音量（该 DAC 无硬件音量，由解码端软件增益与手机音量键控制）";
           }

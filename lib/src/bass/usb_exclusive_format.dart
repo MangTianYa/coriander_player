@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 /// 安卓 USB 独占输出（位完美）的错误码与纯逻辑工具。
 ///
 /// 错误码与 native `usb_exclusive.h`、`usb_exclusive.c` 保持一致。
@@ -99,12 +101,84 @@ int? usbVolumeFromAppVolume(double volume, int min256db, int max256db) {
 /// 1/256 dB 单位的硬件音量 → dB（保留一位小数，便于调试/显示）。
 double usbVolumeToDb(int vol256db) => vol256db / 256.0;
 
+/// USB 独占数字音量曲线：把应用音量（0.0–1.0）映射为线性增益。
+///
+/// 线性映射在中低音量下响度明显高于系统媒体音量（如 50% 仅 -6 dB），
+/// 这里改用感知接近系统音量的对数衰减曲线（满音量 0 dB，接近静音约 -36 dB）；
+/// 音量 1.0 时严格返回 1.0，保证满音量下仍走 native 单位增益（位完美）。
+double usbDigitalGainFromVolume(double volume) {
+  final v = volume.isNaN ? 0.0 : volume.clamp(0.0, 1.0).toDouble();
+  if (v <= 0.0) return 0.0;
+  if (v >= 1.0) return 1.0;
+  const rangeDb = 36.0;
+  return math.pow(10.0, -(1.0 - v) * rangeDb / 20.0).toDouble();
+}
+
 /// 采样率显示文案：48000 → "48 kHz"，44100 → "44.1 kHz"。
 String usbRateLabel(int rate) {
   if (rate <= 0) return "";
   final khz = rate / 1000.0;
   if (khz == khz.roundToDouble()) return "${khz.round()} kHz";
   return "${khz.toStringAsFixed(1)} kHz";
+}
+
+/// 目标缓冲水位（毫秒），与 native `USB_PREFILL_MS` 保持一致。
+const int kUsbPrefillMs = 120;
+
+/// USB 独占传输统计快照（供设置页「传输状态」卡片展示）。
+class UsbTransportStats {
+  const UsbTransportStats({
+    required this.state,
+    required this.underruns,
+    required this.overruns,
+    required this.dropFrames,
+    required this.dupFrames,
+    required this.bufferedFrames,
+    required this.rate,
+  });
+
+  /// native 引擎状态（kUsbState*）。
+  final int state;
+  final int underruns;
+  final int overruns;
+  final int dropFrames;
+  final int dupFrames;
+
+  /// 环形缓冲区中待发送的 PCM 帧数。
+  final int bufferedFrames;
+
+  /// 输出采样率（Hz）。
+  final int rate;
+
+  bool get isRunning => state == kUsbStateRunning;
+
+  /// ISO 等时传输错误计数（欠载 + 溢出）。
+  int get isoErrors => underruns + overruns;
+
+  /// 当前缓冲区水位（毫秒）。
+  double get bufferedMs => rate > 0 ? bufferedFrames * 1000.0 / rate : 0.0;
+
+  @override
+  bool operator ==(Object other) =>
+      other is UsbTransportStats &&
+      other.state == state &&
+      other.underruns == underruns &&
+      other.overruns == overruns &&
+      other.dropFrames == dropFrames &&
+      other.dupFrames == dupFrames &&
+      other.bufferedFrames == bufferedFrames &&
+      other.rate == rate;
+
+  @override
+  int get hashCode => Object.hash(
+        state,
+        underruns,
+        overruns,
+        dropFrames,
+        dupFrames,
+        bufferedFrames,
+        rate,
+      );
 }
 
 /// 当前 USB 独占输出状态（供播放页信息行与设置页副标题展示）。
@@ -163,7 +237,8 @@ class UsbExclusiveStatus {
       other.hasHwVolume == hasHwVolume;
 
   @override
-  int get hashCode => Object.hash(rate, channels, bitDepth, dacName, hasHwVolume);
+  int get hashCode =>
+      Object.hash(rate, channels, bitDepth, dacName, hasHwVolume);
 
   @override
   String toString() =>

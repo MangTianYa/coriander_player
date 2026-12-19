@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- FileProvider 仅共享应用内更新所需的目录：cacheDir/update/ 下的安装包 -->
+<!-- FileProvider 共享应用内目录：cacheDir/update/ 下的安装包、cacheDir/share/ 下的分享音频 -->
 <paths>
     <cache-path name="update" path="update/" />
+    <cache-path name="share" path="share/" />
 </paths>

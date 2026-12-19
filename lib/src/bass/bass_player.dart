@@ -1068,7 +1068,9 @@ class BassPlayer {
       // 软件增益同样为 1.0（位完美）。
       effective = 1.0;
       final gain = usbUsesDigitalVolume
-          ? (_volumeDsp * _balanceGain).clamp(0.0, 1.0).toDouble()
+          ? (usbDigitalGainFromVolume(_volumeDsp) * _balanceGain)
+              .clamp(0.0, 1.0)
+              .toDouble()
           : 1.0;
       _usbExclusive?.setGain(gain);
     } else {
@@ -1134,6 +1136,29 @@ class BassPlayer {
 
   /// 最近一次 USB 独占协商出的输出位深（未打开时为 0）。
   int get usbBitDepth => _usbBitDepth;
+
+  /// USB 独占传输统计快照；未开启 / 未打开时返回 null。
+  UsbTransportStats? get usbTransportStats {
+    if (!Platform.isAndroid || !exclusiveMode || !_usbExclusiveOpened) {
+      return null;
+    }
+    final usb = _usbExclusive;
+    if (usb == null) return null;
+    try {
+      return UsbTransportStats(
+        state: usb.state,
+        underruns: usb.underruns,
+        overruns: usb.overruns,
+        dropFrames: usb.dropFrames,
+        dupFrames: usb.dupFrames,
+        bufferedFrames: usb.bufferedFrames,
+        rate: _usbRate,
+      );
+    } catch (err) {
+      LOGGER.w("[usb exclusive] read transport stats failed: $err");
+      return null;
+    }
+  }
 
   /// USB 独占是否已打开且 DAC 支持硬件音量（Feature Unit）。
   bool get usbHwVolumeSupported =>
@@ -1567,8 +1592,7 @@ class BassPlayer {
           : "：${reason.toString().replaceFirst('FormatException: ', '')}";
       showTextOnSnackBar("USB 独占输出不可用$detail，已切换为共享输出播放");
     } else {
-      showTextOnSnackBar(
-          "独占模式不可用（设备不支持当前音频格式或设备被占用），已切换为共享模式播放");
+      showTextOnSnackBar("独占模式不可用（设备不支持当前音频格式或设备被占用），已切换为共享模式播放");
     }
   }
 
@@ -1708,7 +1732,8 @@ class BassPlayer {
     if (Platform.isAndroid && exclusiveMode && _usbExclusiveOpened) {
       final r = _usbExclusive!.seek(target);
       if (r != 0) {
-        LOGGER.w("[usb exclusive] seek to ${target.toStringAsFixed(3)}s failed: $r");
+        LOGGER.w(
+            "[usb exclusive] seek to ${target.toStringAsFixed(3)}s failed: $r");
         return false;
       }
       _emitPosition();

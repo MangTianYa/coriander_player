@@ -455,6 +455,15 @@ class PlaybackService extends ChangeNotifier {
   /// 安卓 USB 独占模式是否启用数字音量（解码端软件增益）。
   bool get usbDigitalVolumeEnabled => _pref.androidUsbDigitalVolume;
 
+  /// USB 独占传输统计快照（未开启 / 未打开时为 null）。
+  UsbTransportStats? get usbTransportStats => _player.usbTransportStats;
+
+  /// 当前打开的 DAC 是否支持 Feature Unit 硬件音量。
+  bool get usbHwVolumeSupported => _player.usbHwVolumeSupported;
+
+  /// USB 独占当前是否实际使用数字（软件）音量（含 DAC 无硬件音量时的自动回退）。
+  bool get usbUsesDigitalVolume => _player.usbUsesDigitalVolume;
+
   /// 切换 USB 独占音量方式：数字音量（兼容所有 DAC）或 DAC 硬件音量（位完美）。
   void setUsbDigitalVolumeEnabled(bool enabled) {
     if (_pref.androidUsbDigitalVolume == enabled) return;

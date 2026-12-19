@@ -60,6 +60,8 @@ int usb_get_underruns(void);
 int usb_get_overruns(void);
 int usb_get_drop_frames(void);
 int usb_get_dup_frames(void);
+/* 当前环形缓冲区中待发送的 PCM 帧数（用于设置页「缓冲区水位」展示）。 */
+int usb_get_buffered_frames(void);
 
 /* Digital volume (0.0..1.0) applied in native with click-free ramping. */
 void usb_set_gain(double gain);

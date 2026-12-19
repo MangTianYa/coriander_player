@@ -21,6 +21,7 @@ import 'package:coriander_player/component/responsive_builder.dart';
 import 'package:coriander_player/page/now_playing_page/component/current_playlist_view.dart';
 import 'package:coriander_player/page/now_playing_page/component/filled_icon_button_style.dart';
 import 'package:coriander_player/page/now_playing_page/component/vertical_lyric_view.dart';
+import 'package:coriander_player/page/now_playing_more_page.dart';
 import 'package:coriander_player/app_paths.dart' as app_paths;
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/play_service/playback_service.dart';
@@ -55,6 +56,9 @@ final NOW_PLAYING_VIEW_MODE = ValueNotifier(
 /// 直接显示播放列表）；进入页面后即清空。
 NowPlayingViewMode? pendingNowPlayingView;
 
+/// 播放页路由当前是否处于打开状态（用于主界面返回过渡动画）。
+final ValueNotifier<bool> nowPlayingRouteActive = ValueNotifier(false);
+
 class NowPlayingPage extends StatefulWidget {
   const NowPlayingPage({super.key});
 
@@ -65,10 +69,23 @@ class NowPlayingPage extends StatefulWidget {
 class _NowPlayingPageState extends State<NowPlayingPage> {
   final playbackService = PlayService.instance.playbackService;
   ImageProvider<Object>? nowPlayingCover;
+  Audio? _coverTrack;
 
   void updateCover() {
-    playbackService.nowPlaying?.cover.then((cover) {
+    final np = playbackService.nowPlaying;
+    // 仅曲目变化时刷新封面；音量等状态变化触发的 notifyListeners 不应重建封面
+    if (identical(np, _coverTrack)) return;
+    _coverTrack = np;
+    if (np == null) {
       if (mounted) {
+        setState(() {
+          nowPlayingCover = null;
+        });
+      }
+      return;
+    }
+    np.cover.then((cover) {
+      if (mounted && identical(playbackService.nowPlaying, np)) {
         setState(() {
           nowPlayingCover = cover;
         });
@@ -79,12 +96,18 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) nowPlayingRouteActive.value = true;
+    });
     playbackService.addListener(updateCover);
     updateCover();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      nowPlayingRouteActive.value = false;
+    });
     playbackService.removeListener(updateCover);
     super.dispose();
   }
@@ -291,21 +314,36 @@ class _ExclusiveModeSwitch extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return ValueListenableBuilder(
       valueListenable: PlayService.instance.playbackService.exclusiveMode,
-      builder: (context, exclusive, _) => IconButton(
-        tooltip: Platform.isAndroid
+      builder: (context, exclusive, _) {
+        final tooltip = Platform.isAndroid
             ? "独占模式（USB 独占 · 位完美）；现在：${exclusive ? "启用" : "禁用"}"
-            : "独占模式（WASAPI 独占输出）；现在：${exclusive ? "启用" : "禁用"}",
-        onPressed: () {
-          PlayService.instance.playbackService.useExclusiveMode(!exclusive);
-        },
-        icon: Center(
-          child: Text(
-            exclusive ? "Excl" : "Shrd",
-            style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold),
+            : "独占模式（WASAPI 独占输出）；现在：${exclusive ? "启用" : "禁用"}";
+        if (Platform.isAndroid) {
+          // 与播放页其它功能按钮统一为 SaltIconButton 风格（圆角方形底 + 图标）
+          return SaltIconButton(
+            tooltip: tooltip,
+            active: exclusive,
+            icon: exclusive ? Symbols.usb : Symbols.usb_off,
+            iconFill: exclusive ? 1.0 : 0.0,
+            onPressed: () {
+              PlayService.instance.playbackService.useExclusiveMode(!exclusive);
+            },
+          );
+        }
+        return IconButton(
+          tooltip: tooltip,
+          onPressed: () {
+            PlayService.instance.playbackService.useExclusiveMode(!exclusive);
+          },
+          icon: Center(
+            child: Text(
+              exclusive ? "Excl" : "Shrd",
+              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold),
+            ),
           ),
-        ),
-        color: exclusive ? scheme.primary : scheme.onSecondaryContainer,
-      ),
+          color: exclusive ? scheme.primary : scheme.onSecondaryContainer,
+        );
+      },
     );
   }
 }
@@ -408,6 +446,16 @@ class _NowPlayingMoreAction extends StatelessWidget {
             );
     }
 
+    if (Platform.isAndroid) {
+      // 安卓端：弹出 Salt Player 风格底部面板（添加到歌单 / 下一首播放 /
+      // 分享 / 歌曲信息 / 隐藏歌曲 / 永久删除）
+      return SaltIconButton(
+        tooltip: "更多",
+        onPressed: () => showNowPlayingMorePage(context, nowPlaying),
+        icon: moreIcon,
+      );
+    }
+
     return MenuAnchor(
       menuChildren: [
         SubmenuButton(
@@ -417,7 +465,7 @@ class _NowPlayingMoreAction extends StatelessWidget {
               onPressed: () {
                 final Artist artist = AudioLibrary
                     .instance.artistCollection[nowPlaying.splitedArtists[i]]!;
-                context.pushReplacement(
+                context.push(
                   app_paths.ARTIST_DETAIL_PAGE,
                   extra: artist,
                 );
@@ -432,15 +480,14 @@ class _NowPlayingMoreAction extends StatelessWidget {
           onPressed: () {
             final Album album =
                 AudioLibrary.instance.albumCollection[nowPlaying.album]!;
-            context.pushReplacement(app_paths.ALBUM_DETAIL_PAGE, extra: album);
+            context.push(app_paths.ALBUM_DETAIL_PAGE, extra: album);
           },
           leadingIcon: const Icon(Symbols.album),
           child: Text(nowPlaying.album),
         ),
         MenuItemButton(
           onPressed: () {
-            context.pushReplacement(app_paths.AUDIO_DETAIL_PAGE,
-                extra: nowPlaying);
+            context.push(app_paths.AUDIO_DETAIL_PAGE, extra: nowPlaying);
           },
           leadingIcon: const Icon(Symbols.info),
           child: const Text("详细信息"),
@@ -1051,10 +1098,15 @@ class _NowPlayingInfo extends StatefulWidget {
 class __NowPlayingInfoState extends State<_NowPlayingInfo> {
   final playbackService = PlayService.instance.playbackService;
   Future<ImageProvider<Object>?>? nowPlayingCover;
+  Audio? _coverTrack;
 
   void updateCover() {
+    final np = playbackService.nowPlaying;
+    // 仅切歌时更换封面 Future，避免音量等状态变化导致封面重新加载闪烁
+    if (identical(np, _coverTrack)) return;
+    _coverTrack = np;
     setState(() {
-      nowPlayingCover = playbackService.nowPlaying?.largeCover;
+      nowPlayingCover = np?.largeCover;
     });
   }
 
@@ -1062,6 +1114,7 @@ class __NowPlayingInfoState extends State<_NowPlayingInfo> {
   void initState() {
     super.initState();
     playbackService.addListener(updateCover);
+    _coverTrack = playbackService.nowPlaying;
     nowPlayingCover = playbackService.nowPlaying?.largeCover;
   }
 
@@ -1099,6 +1152,7 @@ class __NowPlayingInfoState extends State<_NowPlayingInfo> {
                         fit: BoxFit.cover,
                         width: double.infinity,
                         height: double.infinity,
+                        gaplessPlayback: true,
                         errorBuilder: (_, __, ___) => placeholder,
                       ),
                 _ => loadingWidget,
@@ -1108,7 +1162,7 @@ class __NowPlayingInfoState extends State<_NowPlayingInfo> {
                 duration: const Duration(milliseconds: 260),
                 child: KeyedSubtree(
                   key: ValueKey(
-                    "${nowPlaying?.path ?? ''}-${snapshot.connectionState}-${snapshot.data != null}",
+                    "${nowPlaying?.path ?? ''}-${snapshot.connectionState == ConnectionState.done ? (snapshot.data != null ? 'img' : 'none') : 'loading'}",
                   ),
                   child: content,
                 ),
@@ -1239,8 +1293,7 @@ class _NowPlayingTitleBar extends StatelessWidget {
             children: [
               Expanded(
                 child: Align(
-                  alignment:
-                      centered ? Alignment.center : Alignment.centerLeft,
+                  alignment: centered ? Alignment.center : Alignment.centerLeft,
                   child: AnimatedSwitcher(
                     duration: const Duration(milliseconds: 220),
                     child: Column(
@@ -1359,10 +1412,17 @@ class _SaltNowPlayingMain extends StatefulWidget {
 class _SaltNowPlayingMainState extends State<_SaltNowPlayingMain> {
   final playbackService = PlayService.instance.playbackService;
   Future<ImageProvider<Object>?>? nowPlayingCover;
+  Audio? _coverTrack;
 
   void updateCover() {
+    final np = playbackService.nowPlaying;
+    // 仅切歌时更换封面 Future：USB 独占下调节音量会频繁 notifyListeners，
+    // 若无条件重建 largeCover Future，FutureBuilder 会短暂进入 loading，
+    // AnimatedSwitcher 切到转圈再切回封面，表现为歌曲图片闪烁。
+    if (identical(np, _coverTrack)) return;
+    _coverTrack = np;
     setState(() {
-      nowPlayingCover = playbackService.nowPlaying?.largeCover;
+      nowPlayingCover = np?.largeCover;
     });
   }
 
@@ -1370,6 +1430,7 @@ class _SaltNowPlayingMainState extends State<_SaltNowPlayingMain> {
   void initState() {
     super.initState();
     playbackService.addListener(updateCover);
+    _coverTrack = playbackService.nowPlaying;
     nowPlayingCover = playbackService.nowPlaying?.largeCover;
   }
 
@@ -1413,6 +1474,7 @@ class _SaltNowPlayingMainState extends State<_SaltNowPlayingMain> {
                         fit: BoxFit.cover,
                         width: double.infinity,
                         height: double.infinity,
+                        gaplessPlayback: true,
                         errorBuilder: (_, __, ___) => placeholder,
                       ),
                 _ => loadingWidget,
@@ -1421,7 +1483,7 @@ class _SaltNowPlayingMainState extends State<_SaltNowPlayingMain> {
                 duration: const Duration(milliseconds: 260),
                 child: KeyedSubtree(
                   key: ValueKey(
-                    "${nowPlaying?.path ?? ''}-${snapshot.connectionState}-${snapshot.data != null}",
+                    "${nowPlaying?.path ?? ''}-${snapshot.connectionState == ConnectionState.done ? (snapshot.data != null ? 'img' : 'none') : 'loading'}",
                   ),
                   child: content,
                 ),

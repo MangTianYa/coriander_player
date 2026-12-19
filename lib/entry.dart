@@ -14,14 +14,18 @@ import 'package:coriander_player/page/audio_detail_page.dart';
 import 'package:coriander_player/page/audios_page.dart';
 import 'package:coriander_player/page/folder_detail_page.dart';
 import 'package:coriander_player/page/folders_page.dart';
+import 'package:coriander_player/page/hidden_audios_page.dart';
 import 'package:coriander_player/page/jellyfin_page.dart';
 import 'package:coriander_player/page/now_playing_page/page.dart';
+import 'package:coriander_player/page/now_playing_detail_page.dart';
+import 'package:coriander_player/page/now_playing_more_page.dart';
 import 'package:coriander_player/page/playlist_detail_page.dart';
 import 'package:coriander_player/page/playlists_page.dart';
 import 'package:coriander_player/page/search_page/search_page.dart';
 import 'package:coriander_player/page/search_page/search_result_page.dart';
 import 'package:coriander_player/page/settings_page/create_issue.dart';
 import 'package:coriander_player/page/settings_page/page.dart';
+import 'package:coriander_player/page/settings_page/usb_exclusive_settings.dart';
 import 'package:coriander_player/page/updating_page.dart';
 import 'package:coriander_player/page/welcoming_page.dart';
 import 'package:coriander_player/library/playlist.dart';
@@ -80,6 +84,80 @@ class SlideTransitionPage<T> extends CustomTransitionPage<T> {
         // 露出上一页，而不是露出空白背景。
         final backGesture = navigator?.userGestureInProgress ?? false;
         // 每帧动态判断背景状态，兼容「先打开页面再启用背景」的情况。
+        final hideOldPage = BackgroundProvider.instance.isActive &&
+            secondaryAnimation.value > 0.0 &&
+            !backGesture;
+        return Opacity(
+          opacity: hideOldPage ? 0.0 : 1.0,
+          child: FadeTransition(
+            opacity: fade,
+            child: SlideTransition(position: slide, child: child),
+          ),
+        );
+      },
+    );
+    return PredictiveBackTransition(child: transition);
+  }
+}
+
+/// 二级页面统一转场：从右侧滑入并淡入（260ms），返回时反向滑出（220ms）。
+///
+/// 用于所有详情页、设置子页面等二级界面；外层包裹 [PredictiveBackTransition]，
+/// 安卓预测性返回手势进行时页面随手指实时退出，可中途取消。
+class SecondaryTransitionPage<T> extends CustomTransitionPage<T> {
+  SecondaryTransitionPage({
+    required super.child,
+    super.name,
+    super.arguments,
+    super.restorationId,
+    super.key,
+  }) : super(
+          transitionsBuilder: _transitionsBuilder,
+          // 仅安卓使用新的二级页面转场；Windows 保持原有 150ms 转场
+          transitionDuration: Platform.isAndroid
+              ? const Duration(milliseconds: 260)
+              : const Duration(milliseconds: 150),
+          reverseTransitionDuration: Platform.isAndroid
+              ? const Duration(milliseconds: 220)
+              : const Duration(milliseconds: 150),
+        );
+
+  static Widget _transitionsBuilder(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (!Platform.isAndroid) {
+      // Windows 端保持原有二级页面转场（轻微上滑 + 淡入）
+      return SlideTransitionPage._transitionsBuilder(
+        context,
+        animation,
+        secondaryAnimation,
+        child,
+      );
+    }
+    final navigator = Navigator.maybeOf(context);
+    final curved = CurvedAnimation(
+      parent: animation,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    final slide = Tween(
+      begin: const Offset(0.08, 0),
+      end: Offset.zero,
+    ).animate(curved);
+    final fade = CurvedAnimation(parent: animation, curve: Curves.easeOut);
+    final transition = AnimatedBuilder(
+      animation: Listenable.merge([
+        slide,
+        secondaryAnimation,
+        if (navigator != null) navigator.userGestureInProgressNotifier,
+      ]),
+      child: child,
+      builder: (context, child) {
+        final backGesture = navigator?.userGestureInProgress ?? false;
+        // 自定义背景启用时页面底色透明，切换期间隐藏被覆盖的旧页面避免重影
         final hideOldPage = BackgroundProvider.instance.isActive &&
             secondaryAnimation.value > 0.0 &&
             !backGesture;
@@ -231,15 +309,55 @@ class Entry extends StatelessWidget {
             // 重影；关闭播放页时在末尾淡入恢复。
             // 预测性返回手势进行中保持主界面可见（播放页随手指下滑时露出主界面）。
             // 每帧动态判断背景状态，兼容「先打开页面再启用背景」的情况。
+            // 安卓播放页打开/关闭时：主界面在播放页下方轻微缩小并上移，
+            // 关闭播放页时随播放页下滑重新放大复原，形成连贯的返回过渡。
             return AnimatedBuilder(
               animation: Listenable.merge([
                 secondaryAnimation,
                 if (navigator != null) navigator.userGestureInProgressNotifier,
+                if (Platform.isAndroid) nowPlayingRouteActive,
               ]),
               child: animatedChild,
               builder: (context, child) {
+                final backGesture = navigator?.userGestureInProgress ?? false;
+                if (Platform.isAndroid && nowPlayingRouteActive.value) {
+                  final s = secondaryAnimation.value;
+                  if (s <= 0.0) return child!;
+                  // 与播放页转场进度保持同步：进入时用 easeOutCubic 放大复原，
+                  // 返回（含预测性返回手势）时用 easeInOutCubic 跟随播放页滑出，
+                  // 整段动画连续过渡，避免返回结束时画面突然跳变。
+                  final reversing =
+                      secondaryAnimation.status == AnimationStatus.reverse;
+                  final eased = reversing
+                      ? Curves.easeInOutCubic
+                          .transform((1.0 - s).clamp(0.0, 1.0))
+                      : 1.0 - Curves.easeOutCubic.transform(s.clamp(0.0, 1.0));
+                  final scale = 0.94 + 0.06 * eased;
+                  final dy = 10.0 * (1.0 - eased);
+                  final dim = 0.40 * (1.0 - eased);
+                  // 使用半透明遮罩代替整页 Opacity（避免每帧 saveLayer 掉帧），
+                  // 缩放层外再包 RepaintBoundary 缓存主界面纹理，保证返回顺滑。
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Transform.translate(
+                        offset: Offset(0.0, dy),
+                        child: Transform.scale(
+                          scale: scale,
+                          child: RepaintBoundary(child: child),
+                        ),
+                      ),
+                      if (dim > 0.001)
+                        IgnorePointer(
+                          child: ColoredBox(
+                            color: Colors.black.withValues(alpha: dim),
+                          ),
+                        ),
+                    ],
+                  );
+                }
                 if (!BackgroundProvider.instance.isActive) return child!;
-                if (navigator?.userGestureInProgress ?? false) return child!;
+                if (backGesture) return child!;
                 final s = secondaryAnimation.value;
                 final opacity = s <= 0.0
                     ? 1.0
@@ -266,7 +384,7 @@ class Entry extends StatelessWidget {
             routes: [
               GoRoute(
                 path: "detail",
-                pageBuilder: (context, state) => SlideTransitionPage(
+                pageBuilder: (context, state) => SecondaryTransitionPage(
                   child: AudioDetailPage(audio: state.extra as Audio),
                 ),
               ),
@@ -282,7 +400,7 @@ class Entry extends StatelessWidget {
             routes: [
               GoRoute(
                 path: "detail",
-                pageBuilder: (context, state) => SlideTransitionPage(
+                pageBuilder: (context, state) => SecondaryTransitionPage(
                   child: ArtistDetailPage(artist: state.extra as Artist),
                 ),
               ),
@@ -298,7 +416,7 @@ class Entry extends StatelessWidget {
             routes: [
               GoRoute(
                 path: "detail",
-                pageBuilder: (context, state) => SlideTransitionPage(
+                pageBuilder: (context, state) => SecondaryTransitionPage(
                   child: AlbumDetailPage(album: state.extra as Album),
                 ),
               ),
@@ -317,7 +435,7 @@ class Entry extends StatelessWidget {
                 path: "detail",
                 pageBuilder: (context, state) {
                   final folder = state.extra as AudioFolder;
-                  return SlideTransitionPage(
+                  return SecondaryTransitionPage(
                     child: FolderDetailPage(folder: folder),
                   );
                 },
@@ -336,7 +454,7 @@ class Entry extends StatelessWidget {
                 path: "detail",
                 pageBuilder: (context, state) {
                   final playlist = state.extra as Playlist;
-                  return SlideTransitionPage(
+                  return SecondaryTransitionPage(
                     child: PlaylistDetailPage(playlist: playlist),
                   );
                 },
@@ -363,7 +481,7 @@ class Entry extends StatelessWidget {
                 path: "result",
                 pageBuilder: (context, state) {
                   final result = state.extra as UnionSearchResult;
-                  return SlideTransitionPage(
+                  return SecondaryTransitionPage(
                     child: SearchResultPage(searchResult: result),
                   );
                 },
@@ -380,11 +498,25 @@ class Entry extends StatelessWidget {
               routes: [
                 GoRoute(
                   path: "issue",
-                  pageBuilder: (context, state) => SlideTransitionPage(
+                  pageBuilder: (context, state) => SecondaryTransitionPage(
                     child: const SettingsIssuePage(),
                   ),
-                )
+                ),
+                GoRoute(
+                  path: "usb_exclusive",
+                  pageBuilder: (context, state) => SecondaryTransitionPage(
+                    child: const UsbExclusiveSettingsPage(),
+                  ),
+                ),
               ]),
+
+          /// hidden audios page
+          GoRoute(
+            path: app_paths.HIDDEN_AUDIOS_PAGE,
+            pageBuilder: (context, state) => SlideTransitionPage(
+              child: const HiddenAudiosPage(),
+            ),
+          ),
         ],
       ),
 
@@ -392,27 +524,115 @@ class Entry extends StatelessWidget {
       GoRoute(
         path: app_paths.NOW_PLAYING_PAGE,
         pageBuilder: (context, state) => CustomTransitionPage(
-          maintainState: false,
+          maintainState: true,
+          transitionDuration: Platform.isAndroid
+              ? const Duration(milliseconds: 320)
+              : const Duration(milliseconds: 300),
+          reverseTransitionDuration: Platform.isAndroid
+              ? const Duration(milliseconds: 340)
+              : const Duration(milliseconds: 300),
           transitionsBuilder: (context, animation, _, child) {
-            final tween = Tween(
-              begin: const Offset(0, 1),
-              end: const Offset(0, 0),
+            if (!Platform.isAndroid) {
+              // Windows 保持原有自底向上滑入转场
+              final tween = Tween(
+                begin: const Offset(0, 1),
+                end: const Offset(0, 0),
+              );
+              return PredictiveBackTransition(
+                child: SlideTransition(
+                  position: tween.animate(
+                    CurvedAnimation(
+                      parent: animation,
+                      curve: Curves.fastOutSlowIn,
+                    ),
+                  ),
+                  child: child,
+                ),
+              );
+            }
+            // 安卓：与主页播放栏上滑衔接——播放栏拉伸淡出的同时，
+            // 播放页自底整页上移进入（easeOutCubic，响应迅速并柔和落位）；
+            // 返回时整页向下滑出屏幕（easeInOutCubic，首尾速度平滑），
+            // 避免只下滑一小段后路由结束造成的画面突切；
+            // 预测性返回手势时页面随手指近似线性跟随，可中途取消。
+            final curved = CurvedAnimation(
+              parent: animation,
+              curve: Curves.easeOutCubic,
+              reverseCurve: Curves.easeInOutCubic,
             );
+            final slide = Tween(
+              begin: const Offset(0, 1),
+              end: Offset.zero,
+            ).animate(curved);
 
             return PredictiveBackTransition(
               child: SlideTransition(
-                position: tween.animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.fastOutSlowIn,
-                  ),
-                ),
-                child: child,
+                position: slide,
+                child: RepaintBoundary(child: child),
               ),
             );
           },
           child: const NowPlayingPage(),
         ),
+        routes: [
+          GoRoute(
+            path: "more",
+            pageBuilder: (context, state) => CustomTransitionPage<void>(
+              opaque: false,
+              barrierDismissible: true,
+              barrierColor: Colors.black.withValues(alpha: 0.42),
+              barrierLabel: "关闭",
+              transitionDuration: const Duration(milliseconds: 300),
+              reverseTransitionDuration: const Duration(milliseconds: 240),
+              transitionsBuilder:
+                  (context, animation, secondaryAnimation, child) {
+                final curved = CurvedAnimation(
+                  parent: animation,
+                  curve: Curves.easeOutCubic,
+                  reverseCurve: Curves.easeInCubic,
+                );
+                final slide = Tween(
+                  begin: const Offset(0, 0.10),
+                  end: Offset.zero,
+                ).animate(curved);
+                return FadeTransition(
+                  opacity: curved,
+                  child: SlideTransition(position: slide, child: child),
+                );
+              },
+              child: NowPlayingMorePage(audio: state.extra as Audio),
+            ),
+          ),
+          GoRoute(
+            path: "detail",
+            pageBuilder: (context, state) => CustomTransitionPage(
+              transitionDuration: const Duration(milliseconds: 280),
+              reverseTransitionDuration: const Duration(milliseconds: 240),
+              transitionsBuilder:
+                  (context, animation, secondaryAnimation, child) {
+                // 歌曲信息页自带与播放页一致的模糊封面背景（不透明），
+                // 因此只做整页横向滑入/滑出，不做整页淡入，避免转场期间
+                // 透过半透明页面看到下方正在关闭的面板或播放页内容。
+                final curved = CurvedAnimation(
+                  parent: animation,
+                  curve: Curves.easeOutCubic,
+                  reverseCurve: Curves.easeInOutCubic,
+                );
+                final slide = Tween(
+                  begin: const Offset(0.10, 0),
+                  end: Offset.zero,
+                ).animate(curved);
+                return PredictiveBackTransition(
+                  child: SlideTransition(
+                    position: slide,
+                    child: RepaintBoundary(child: child),
+                  ),
+                );
+              },
+              child: NowPlayingDetailPage(audio: state.extra as Audio),
+            ),
+          ),
+        ],
       ),
 
       /// welcoming page

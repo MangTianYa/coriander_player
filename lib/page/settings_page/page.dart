@@ -35,7 +35,6 @@ class SettingsPage extends StatelessWidget {
               const VolumeBalanceControl(),
               if (isAndroid) const AndroidOutputControl(),
               if (isAndroid) const AndroidUsbExclusiveControl(),
-              if (isAndroid) const UsbDigitalVolumeControl(),
               if (!isAndroid) const ReplayGainTagControl(),
               const DefaultLyricSourceControl(),
             ],

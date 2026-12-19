@@ -661,6 +661,12 @@ int usb_get_dup_frames(void) {
   return (int)atomic_load(&g_usb.dup_frames);
 }
 
+int usb_get_buffered_frames(void) {
+  usb_ctx_t *c = &g_usb;
+  if (!c->opened) return 0;
+  return (int)ring_frames_avail(&c->ring);
+}
+
 int usb_has_hw_volume(void) {
   usb_ctx_t *c = &g_usb;
   return (c->opened && c->profile.fu_id && c->profile.has_volume) ? 1 : 0;

@@ -50,39 +50,42 @@ class AndroidUsbExclusiveOutput {
   /// 首次提交 URB / 从暂停恢复；0 = 成功。
   int start() => _start();
 
-  late final _start = _lib.lookupFunction<ffi.Int32 Function(),
-      int Function()>("usb_start");
+  late final _start =
+      _lib.lookupFunction<ffi.Int32 Function(), int Function()>("usb_start");
 
   /// 停止取数，URB 继续发静音（保持 DAC 时钟锁定）；0 = 成功。
   int pause() => _pause();
 
-  late final _pause = _lib.lookupFunction<ffi.Int32 Function(),
-      int Function()>("usb_pause");
+  late final _pause =
+      _lib.lookupFunction<ffi.Int32 Function(), int Function()>("usb_pause");
 
   /// 数字音量（0.0–1.0）：native 生产者按 10 ms 线性平滑施加到采样上。
   /// 可在 usb_open 之前调用（目标值保存于全局上下文，打开时按此增益预填充）。
   void setGain(double gain) => _setGain(gain);
 
-  late final _setGain = _lib.lookupFunction<ffi.Void Function(ffi.Double),
-      void Function(double)>("usb_set_gain");
+  late final _setGain =
+      _lib.lookupFunction<ffi.Void Function(ffi.Double), void Function(double)>(
+          "usb_set_gain");
 
   /// 入队：生产者线程执行 `BASS_ChannelSetPosition` + 清缓冲/prefill。
   int seek(double seconds) => _seek(seconds);
 
-  late final _seek = _lib.lookupFunction<ffi.Int32 Function(ffi.Double),
-      int Function(double)>("usb_seek");
+  late final _seek =
+      _lib.lookupFunction<ffi.Int32 Function(ffi.Double), int Function(double)>(
+          "usb_seek");
 
   /// 清空环形缓冲但不改变解码位置（音量路径切换后重新预填充用）。
   int flush() => _flush();
 
-  late final _flush = _lib.lookupFunction<ffi.Int32 Function(),
-      int Function()>("usb_flush");
+  late final _flush =
+      _lib.lookupFunction<ffi.Int32 Function(), int Function()>("usb_flush");
 
   /// 0 = 摘除（阻塞至生产者不再触碰旧句柄）；非 0 = 切换 + flush。
   int setChannel(int bassChannel) => _setChannel(bassChannel);
 
-  late final _setChannel = _lib.lookupFunction<
-      ffi.Int32 Function(ffi.Uint32), int Function(int)>("usb_set_channel");
+  late final _setChannel =
+      _lib.lookupFunction<ffi.Int32 Function(ffi.Uint32), int Function(int)>(
+          "usb_set_channel");
 
   /// 停 I/O 与生产者线程并 join，切 alt 0；之后 Dart 才能 `BASS_Free`。
   void close() => _close();
@@ -96,62 +99,74 @@ class AndroidUsbExclusiveOutput {
 
   bool get isStarted => _isStarted() != 0;
 
-  late final _isStarted = _lib.lookupFunction<ffi.Int32 Function(),
-      int Function()>("usb_is_started");
+  late final _isStarted = _lib
+      .lookupFunction<ffi.Int32 Function(), int Function()>("usb_is_started");
 
   /// 解码 EOF 且环形缓冲 + 在途 URB 已排空。
   bool get isDrained => _isDrained() != 0;
 
-  late final _isDrained = _lib.lookupFunction<ffi.Int32 Function(),
-      int Function()>("usb_is_drained");
+  late final _isDrained = _lib
+      .lookupFunction<ffi.Int32 Function(), int Function()>("usb_is_drained");
 
   /// 0 closed / 1 ready / 2 running / 3 paused / 4 error。
   int get state => _state();
 
-  late final _state = _lib.lookupFunction<ffi.Int32 Function(),
-      int Function()>("usb_get_state");
+  late final _state = _lib
+      .lookupFunction<ffi.Int32 Function(), int Function()>("usb_get_state");
 
   bool get isOpened => state != kUsbStateClosed;
 
   int get rate => _rate();
 
-  late final _rate = _lib.lookupFunction<ffi.Int32 Function(),
-      int Function()>("usb_get_rate");
+  late final _rate =
+      _lib.lookupFunction<ffi.Int32 Function(), int Function()>("usb_get_rate");
 
   int get channels => _channels();
 
-  late final _channels = _lib.lookupFunction<ffi.Int32 Function(),
-      int Function()>("usb_get_channels");
+  late final _channels = _lib
+      .lookupFunction<ffi.Int32 Function(), int Function()>("usb_get_channels");
 
   int get bitDepth => _bitDepth();
 
-  late final _bitDepth = _lib.lookupFunction<ffi.Int32 Function(),
-      int Function()>("usb_get_bit_depth");
+  late final _bitDepth =
+      _lib.lookupFunction<ffi.Int32 Function(), int Function()>(
+          "usb_get_bit_depth");
 
   int get lastError => _lastError();
 
-  late final _lastError = _lib.lookupFunction<ffi.Int32 Function(),
-      int Function()>("usb_get_last_error");
+  late final _lastError =
+      _lib.lookupFunction<ffi.Int32 Function(), int Function()>(
+          "usb_get_last_error");
 
   int get underruns => _underruns();
 
-  late final _underruns = _lib.lookupFunction<ffi.Int32 Function(),
-      int Function()>("usb_get_underruns");
+  late final _underruns =
+      _lib.lookupFunction<ffi.Int32 Function(), int Function()>(
+          "usb_get_underruns");
 
   int get overruns => _overruns();
 
-  late final _overruns = _lib.lookupFunction<ffi.Int32 Function(),
-      int Function()>("usb_get_overruns");
+  late final _overruns = _lib
+      .lookupFunction<ffi.Int32 Function(), int Function()>("usb_get_overruns");
 
   int get dropFrames => _dropFrames();
 
-  late final _dropFrames = _lib.lookupFunction<ffi.Int32 Function(),
-      int Function()>("usb_get_drop_frames");
+  late final _dropFrames =
+      _lib.lookupFunction<ffi.Int32 Function(), int Function()>(
+          "usb_get_drop_frames");
 
   int get dupFrames => _dupFrames();
 
-  late final _dupFrames = _lib.lookupFunction<ffi.Int32 Function(),
-      int Function()>("usb_get_dup_frames");
+  late final _dupFrames =
+      _lib.lookupFunction<ffi.Int32 Function(), int Function()>(
+          "usb_get_dup_frames");
+
+  /// 当前环形缓冲区中待发送的 PCM 帧数。
+  int get bufferedFrames => _bufferedFrames();
+
+  late final _bufferedFrames =
+      _lib.lookupFunction<ffi.Int32 Function(), int Function()>(
+          "usb_get_buffered_frames");
 
   // ---------------------------------------------------------------------
   // DAC 硬件音量（Feature Unit）
@@ -159,36 +174,41 @@ class AndroidUsbExclusiveOutput {
 
   bool get hasHwVolume => _hasHwVolume() != 0;
 
-  late final _hasHwVolume = _lib.lookupFunction<ffi.Int32 Function(),
-      int Function()>("usb_has_hw_volume");
+  late final _hasHwVolume =
+      _lib.lookupFunction<ffi.Int32 Function(), int Function()>(
+          "usb_has_hw_volume");
 
   /// 当前硬件音量（1/256 dB 单位）。
   int get hwVolume => _getHwVolume();
 
-  late final _getHwVolume = _lib.lookupFunction<ffi.Int32 Function(),
-      int Function()>("usb_get_volume");
+  late final _getHwVolume = _lib
+      .lookupFunction<ffi.Int32 Function(), int Function()>("usb_get_volume");
 
   /// 硬件音量下限（1/256 dB 单位）。
   int get hwVolumeMin => _getHwVolumeMin();
 
-  late final _getHwVolumeMin = _lib.lookupFunction<ffi.Int32 Function(),
-      int Function()>("usb_get_volume_min");
+  late final _getHwVolumeMin =
+      _lib.lookupFunction<ffi.Int32 Function(), int Function()>(
+          "usb_get_volume_min");
 
   /// 硬件音量上限（1/256 dB 单位）。
   int get hwVolumeMax => _getHwVolumeMax();
 
-  late final _getHwVolumeMax = _lib.lookupFunction<ffi.Int32 Function(),
-      int Function()>("usb_get_volume_max");
+  late final _getHwVolumeMax =
+      _lib.lookupFunction<ffi.Int32 Function(), int Function()>(
+          "usb_get_volume_max");
 
   int setHwVolume(int vol256db) => _setHwVolume(vol256db);
 
-  late final _setHwVolume = _lib.lookupFunction<
-      ffi.Int32 Function(ffi.Int32), int Function(int)>("usb_set_volume");
+  late final _setHwVolume =
+      _lib.lookupFunction<ffi.Int32 Function(ffi.Int32), int Function(int)>(
+          "usb_set_volume");
 
   int setHwMute(bool mute) => _setHwMute(mute ? 1 : 0);
 
-  late final _setHwMute = _lib.lookupFunction<ffi.Int32 Function(ffi.Int32),
-      int Function(int)>("usb_set_mute");
+  late final _setHwMute =
+      _lib.lookupFunction<ffi.Int32 Function(ffi.Int32), int Function(int)>(
+          "usb_set_mute");
 
   // ---------------------------------------------------------------------
   // 位完美自检（CRC32，仅计有效消费帧）
@@ -196,18 +216,20 @@ class AndroidUsbExclusiveOutput {
 
   void enablePcmCrc(bool enable) => _enablePcmCrc(enable ? 1 : 0);
 
-  late final _enablePcmCrc = _lib.lookupFunction<ffi.Void Function(ffi.Int32),
-      void Function(int)>("usb_enable_pcm_crc");
+  late final _enablePcmCrc =
+      _lib.lookupFunction<ffi.Void Function(ffi.Int32), void Function(int)>(
+          "usb_enable_pcm_crc");
 
   int get pcmCrc => _pcmCrc();
 
-  late final _pcmCrc = _lib.lookupFunction<ffi.Uint32 Function(),
-      int Function()>("usb_get_pcm_crc");
+  late final _pcmCrc = _lib
+      .lookupFunction<ffi.Uint32 Function(), int Function()>("usb_get_pcm_crc");
 
   int get pcmBytes => _pcmBytes();
 
-  late final _pcmBytes = _lib.lookupFunction<ffi.Uint64 Function(),
-      int Function()>("usb_get_pcm_bytes");
+  late final _pcmBytes =
+      _lib.lookupFunction<ffi.Uint64 Function(), int Function()>(
+          "usb_get_pcm_bytes");
 
   // ---------------------------------------------------------------------
   // 设备信息（usb_open 成功后有效）
@@ -215,13 +237,13 @@ class AndroidUsbExclusiveOutput {
 
   int get vid => _vid();
 
-  late final _vid = _lib.lookupFunction<ffi.Uint16 Function(),
-      int Function()>("usb_get_vid");
+  late final _vid =
+      _lib.lookupFunction<ffi.Uint16 Function(), int Function()>("usb_get_vid");
 
   int get pid => _pid();
 
-  late final _pid = _lib.lookupFunction<ffi.Uint16 Function(),
-      int Function()>("usb_get_pid");
+  late final _pid =
+      _lib.lookupFunction<ffi.Uint16 Function(), int Function()>("usb_get_pid");
 
   String get name {
     final ptr = _name();

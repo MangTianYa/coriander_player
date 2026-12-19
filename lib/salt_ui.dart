@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:material_symbols_icons/symbols.dart';
 
 /// SaltUI 设计系统（Flutter 移植版）
 ///
@@ -784,6 +785,47 @@ class SaltIconButton extends StatelessWidget {
 
     if (tooltip == null) return button;
     return Tooltip(message: tooltip!, child: button);
+  }
+}
+
+/// SaltUI 圆形返回按钮（二级页面左上角）。
+///
+/// 默认返回上一级路由；无上级可返回时不做任何事。
+class SaltBackButton extends StatelessWidget {
+  const SaltBackButton({super.key, this.onTap, this.tooltip = "返回"});
+
+  final VoidCallback? onTap;
+  final String tooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: scheme.surfaceContainerHigh,
+        shape: const CircleBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap ??
+              () {
+                final navigator = Navigator.maybeOf(context);
+                if (navigator != null && navigator.canPop()) {
+                  navigator.pop();
+                }
+              },
+          child: SizedBox(
+            width: 42.0,
+            height: 42.0,
+            child: Icon(
+              Symbols.arrow_back,
+              size: 22.0,
+              color: scheme.onSurface,
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

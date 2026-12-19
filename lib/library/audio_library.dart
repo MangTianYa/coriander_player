@@ -151,26 +151,64 @@ class AudioLibrary {
   ///     "version": 110
   /// }
   /// ```
+  /// 被用户隐藏或永久删除的歌曲路径（持久化到 hidden_audios.json），
+  /// 载入索引时自动过滤，避免重新扫描后再次出现。
+  final Set<String> hiddenAudioPaths = {};
+
+  /// 已隐藏的歌曲（保留完整元数据，供「已隐藏音乐」页面展示与取消隐藏）。
+  final List<Audio> hiddenAudios = [];
+
+  /// 已隐藏歌曲原本所属的文件夹路径（取消隐藏时恢复到原文件夹）。
+  final Map<String, String> _hiddenAudioFolderPaths = {};
+
+  static const _hiddenFileName = "hidden_audios.json";
+
   static Future<void> initFromIndex() async {
     try {
       final supportPath = (await getAppDataDir()).path;
       final indexPath = "$supportPath${Platform.pathSeparator}index.json";
 
+      final hiddenPaths = <String>{};
+      try {
+        final hiddenFile =
+            File("$supportPath${Platform.pathSeparator}$_hiddenFileName");
+        if (hiddenFile.existsSync()) {
+          final decoded = json.decode(hiddenFile.readAsStringSync());
+          if (decoded is List) {
+            hiddenPaths.addAll(decoded.map((e) => e.toString()));
+          }
+        }
+      } catch (_) {
+        // 隐藏记录损坏时忽略，不影响音乐库载入
+      }
+
       final indexStr = File(indexPath).readAsStringSync();
       final Map indexJson = json.decode(indexStr);
       final List foldersJson = indexJson["folders"];
       final List<AudioFolder> folders = [];
+      final List<Audio> hiddenAudios = [];
+      final Map<String, String> hiddenFolderPaths = {};
 
       for (Map folderMap in foldersJson) {
+        final folderPath = folderMap["path"] as String? ?? "";
         final List audiosJson = folderMap["audios"];
         final List<Audio> audios = [];
         for (Map audioMap in audiosJson) {
-          audios.add(Audio.fromMap(audioMap));
+          final audio = Audio.fromMap(audioMap);
+          if (hiddenPaths.contains(audio.path)) {
+            hiddenAudios.add(audio);
+            hiddenFolderPaths[audio.path] = folderPath;
+            continue;
+          }
+          audios.add(audio);
         }
         folders.add(AudioFolder.fromMap(folderMap, audios));
       }
 
-      _instance = AudioLibrary._(folders);
+      _instance = AudioLibrary._(folders)
+        ..hiddenAudioPaths.addAll(hiddenPaths)
+        ..hiddenAudios.addAll(hiddenAudios)
+        .._hiddenAudioFolderPaths.addAll(hiddenFolderPaths);
 
       instance.artistCollection.clear();
       instance.albumCollection.clear();
@@ -182,6 +220,8 @@ class AudioLibrary {
 
   void _buildCollections() {
     audioCollection.clear();
+    artistCollection.clear();
+    albumCollection.clear();
     for (var f in folders) {
       audioCollection.addAll(f.audios);
     }
@@ -231,6 +271,98 @@ class AudioLibrary {
         }
       }
     }
+  }
+
+  Future<void> _saveHiddenAudios() async {
+    try {
+      final supportPath = (await getAppDataDir()).path;
+      final file =
+          File("$supportPath${Platform.pathSeparator}$_hiddenFileName");
+      await file.writeAsString(json.encode(hiddenAudioPaths.toList()));
+    } catch (err, trace) {
+      LOGGER.e("[hidden audios] $err", stackTrace: trace);
+    }
+  }
+
+  /// 隐藏歌曲：从曲库集合中移除并持久化，重启或重新扫描后仍保持隐藏。
+  Future<void> hideAudio(Audio audio) async {
+    hiddenAudioPaths.add(audio.path);
+    if (!hiddenAudios.any((a) => a.path == audio.path)) {
+      hiddenAudios.add(audio);
+    }
+    for (final folder in folders) {
+      if (folder.audios.any((a) => a.path == audio.path)) {
+        _hiddenAudioFolderPaths[audio.path] = folder.path;
+        folder.audios.removeWhere((a) => a.path == audio.path);
+      }
+    }
+    _buildCollections();
+    await _saveHiddenAudios();
+  }
+
+  /// 取消隐藏歌曲：从隐藏集合移除并恢复到原文件夹，重新加入曲库。
+  Future<void> unhideAudio(Audio audio) async {
+    if (!hiddenAudioPaths.remove(audio.path)) return;
+    hiddenAudios.removeWhere((a) => a.path == audio.path);
+    final folderPath = _hiddenAudioFolderPaths.remove(audio.path);
+    AudioFolder? target;
+    if (folderPath != null) {
+      for (final folder in folders) {
+        if (folder.path == folderPath) {
+          target = folder;
+          break;
+        }
+      }
+    }
+    if (target == null) {
+      // 没有原文件夹记录时按文件所在目录匹配已有文件夹
+      final dir = File(audio.path).parent.path;
+      for (final folder in folders) {
+        if (folder.path == dir) {
+          target = folder;
+          break;
+        }
+      }
+    }
+    if (target == null && !audio.isRemote) {
+      target = AudioFolder([], File(audio.path).parent.path, 0, 0);
+      folders.add(target);
+    }
+    if (target != null && !target.audios.any((a) => a.path == audio.path)) {
+      target.audios.add(audio);
+    }
+    _buildCollections();
+    await _saveHiddenAudios();
+  }
+
+  /// 永久删除歌曲后调用：记录隐藏路径防止旧索引重新载入，但不再保留在
+  /// 「已隐藏音乐」列表中（文件已不存在，无法恢复）。
+  Future<void> hideDeletedAudio(Audio audio) async {
+    hiddenAudioPaths.add(audio.path);
+    hiddenAudios.removeWhere((a) => a.path == audio.path);
+    _hiddenAudioFolderPaths.remove(audio.path);
+    for (final folder in folders) {
+      folder.audios.removeWhere((a) => a.path == audio.path);
+    }
+    _buildCollections();
+    await _saveHiddenAudios();
+  }
+
+  /// 永久删除本地歌曲文件并从曲库移除；远程音源仅从曲库隐藏。
+  Future<bool> deleteAudioPermanently(Audio audio) async {
+    if (!audio.isRemote) {
+      try {
+        final file = File(audio.path);
+        if (await file.exists()) {
+          await file.delete();
+        }
+      } catch (err, trace) {
+        LOGGER.e("[delete audio] $err", stackTrace: trace);
+        return false;
+      }
+    }
+    await hideAudio(audio);
+    return true;
   }
 
   @override
@@ -490,8 +622,9 @@ class Audio {
 
   /// now playing 不需要频繁调用，所以不缓存图片
   /// size: 400 * devicePixelRatio（屏幕缩放大小）
-  Future<ImageProvider?> get largeCover =>
-      _getResizedPic(width: 400, height: 400);
+  Future<ImageProvider?>? _largeCoverFuture;
+  Future<ImageProvider?> get largeCover => _largeCoverFuture ??=
+      _getResizedPic(width: 400, height: 400).catchError((_) => null);
 
   Future<Uint8List?>? _artworkFuture;
 

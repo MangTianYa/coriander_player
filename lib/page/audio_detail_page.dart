@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:coriander_player/background_provider.dart';
+import 'package:coriander_player/salt_ui.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/library/jellyfin/jellyfin_source.dart';
@@ -10,9 +13,17 @@ import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 class AudioDetailPage extends StatelessWidget {
-  const AudioDetailPage({super.key, required this.audio});
+  const AudioDetailPage({
+    super.key,
+    required this.audio,
+    this.transparentBackground = false,
+  });
 
   final Audio audio;
+
+  /// 是否强制使用透明背景：用于叠加在播放页的模糊封面背景之上，
+  /// 避免页面自身底色遮住背景或启用自定义背景时透出全局壁纸。
+  final bool transparentBackground;
 
   @override
   Widget build(BuildContext context) {
@@ -46,12 +57,18 @@ class AudioDetailPage extends StatelessWidget {
     return ListenableBuilder(
       listenable: BackgroundProvider.instance,
       builder: (context, _) => Material(
-        color: backgroundAwareColor(scheme.surface),
+        color: transparentBackground
+            ? Colors.transparent
+            : backgroundAwareColor(scheme.surface),
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16.0, 16.0, 16.0, 96.0),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (Platform.isAndroid) ...[
+                const SaltBackButton(),
+                const SizedBox(height: 12.0),
+              ],
               Wrap(
                 spacing: 16.0,
                 runSpacing: 16.0,

@@ -1,8 +1,11 @@
+import 'dart:io';
+
 import 'package:coriander_player/component/album_tile.dart';
 import 'package:coriander_player/component/artist_tile.dart';
 import 'package:coriander_player/component/audio_tile.dart';
 import 'package:coriander_player/hotkeys_helper.dart';
 import 'package:coriander_player/page/search_page/search_page.dart';
+import 'package:coriander_player/salt_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -46,27 +49,38 @@ class _SearchResultPageState extends State<SearchResultPage> {
             length: 4,
             child: Column(
               children: [
-                Focus(
-                  onFocusChange: HotkeysHelper.onFocusChanges,
-                  child: Hero(
-                    tag: SEARCH_BAR_KEY,
-                    child: TextField(
-                      controller: searchBarController,
-                      decoration: const InputDecoration(
-                        suffixIcon: Padding(
-                          padding: EdgeInsets.only(right: 12.0),
-                          child: Icon(Symbols.search),
-                        ),
-                        hintText: "搜索歌曲、艺术家、专辑",
-                        border: OutlineInputBorder(),
-                      ),
+                Row(
+                  children: [
+                    if (Platform.isAndroid) ...[
+                      const SaltBackButton(),
+                      const SizedBox(width: 8.0),
+                    ],
+                    Expanded(
+                      child: Focus(
+                        onFocusChange: HotkeysHelper.onFocusChanges,
+                        child: Hero(
+                          tag: SEARCH_BAR_KEY,
+                          child: TextField(
+                            controller: searchBarController,
+                            decoration: const InputDecoration(
+                              suffixIcon: Padding(
+                                padding: EdgeInsets.only(right: 12.0),
+                                child: Icon(Symbols.search),
+                              ),
+                              hintText: "搜索歌曲、艺术家、专辑",
+                              border: OutlineInputBorder(),
+                            ),
 
-                      /// when 'enter' is pressed
-                      onSubmitted: (String query) {
-                        searchResult.value = UnionSearchResult.search(query);
-                      },
+                            /// when 'enter' is pressed
+                            onSubmitted: (String query) {
+                              searchResult.value =
+                                  UnionSearchResult.search(query);
+                            },
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
+                  ],
                 ),
                 const SizedBox(height: 8.0),
                 Material(

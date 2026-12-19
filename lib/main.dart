@@ -147,6 +147,17 @@ void installFrameStatsReporter() {
         "span p90=${p(spans, .9).toStringAsFixed(1)} "
         "max=${spans.last.toStringAsFixed(1)}",
       );
+      for (var i = 0; i < frames.length; i++) {
+        final f = frames[i];
+        final span = f.totalSpan.inMicroseconds / 1000.0;
+        if (span > 17.0) {
+          debugPrint(
+            "[frame slow] i=$i build=${(f.buildDuration.inMicroseconds / 1000.0).toStringAsFixed(1)} "
+            "raster=${(f.rasterDuration.inMicroseconds / 1000.0).toStringAsFixed(1)} "
+            "span=${span.toStringAsFixed(1)}",
+          );
+        }
+      }
       frames.clear();
     });
   });

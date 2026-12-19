@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:ui';
 
 import 'package:coriander_player/app_preference.dart';
@@ -385,6 +386,13 @@ class _UniDetailPageHeader extends StatelessWidget {
               ),
             ],
           ),
+          // 安卓端二级页面左上角返回按钮（浮在封面之上，返回上一级）
+          if (Platform.isAndroid)
+            const Positioned(
+              top: 0.0,
+              left: 0.0,
+              child: SaltBackButton(),
+            ),
         ],
       ),
     );
