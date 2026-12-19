@@ -4,7 +4,7 @@
 ![Flutter](https://img.shields.io/badge/Flutter-3.27.4-02569B?logo=flutter&logoColor=white)
 ![License](https://img.shields.io/badge/license-GPL--3.0-green)
 
-**一款好看、好用、能出好声音的本地音乐播放器。**  
+
 Flutter 写界面，Rust 做标签与系统集成，BASS 负责解码输出；一套代码同时运行在 Windows 和 Android 上，并为两端分别做了真正意义上的「独占输出」——Windows 走 WASAPI 独占，Android 走自研 USB Audio Host 直通 USB DAC。
 
 ![音乐页](软件截图/音乐页.png)
