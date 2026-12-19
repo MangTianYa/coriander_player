@@ -95,13 +95,30 @@ tasks.register("buildUsbExclusiveNativeLib", Exec) {
     doFirst {
         usbExclusiveOutDir.mkdirs()
         def ndkDir = android.ndkDirectory
-        def hostTag = "windows-x86_64"
-        def clang = new File(ndkDir, "toolchains/llvm/prebuilt/${hostTag}/bin/aarch64-linux-android21-clang.cmd")
-        if (!clang.exists()) {
-            clang = new File(ndkDir, "toolchains/llvm/prebuilt/${hostTag}/bin/aarch64-linux-android21-clang")
+        // NDK 的 prebuilt 目录按构建机系统区分（CI 为 linux-x86_64，本地 Windows 为 windows-x86_64）。
+        def osName = System.getProperty("os.name").toLowerCase()
+        def preferredHostTags
+        if (osName.contains("windows")) {
+            preferredHostTags = ["windows-x86_64"]
+        } else if (osName.contains("mac") || osName.contains("darwin")) {
+            preferredHostTags = ["darwin-arm64", "darwin-x86_64"]
+        } else {
+            preferredHostTags = ["linux-x86_64"]
         }
-        if (!clang.exists()) {
-            throw new GradleException("NDK clang not found under ${ndkDir}")
+        def hostTags = preferredHostTags + (["windows-x86_64", "linux-x86_64", "darwin-x86_64", "darwin-arm64"] - preferredHostTags)
+        def clang = null
+        for (tag in hostTags) {
+            def candidate = new File(ndkDir, "toolchains/llvm/prebuilt/${tag}/bin/aarch64-linux-android21-clang.cmd")
+            if (!candidate.exists()) {
+                candidate = new File(ndkDir, "toolchains/llvm/prebuilt/${tag}/bin/aarch64-linux-android21-clang")
+            }
+            if (candidate.exists()) {
+                clang = candidate
+                break
+            }
+        }
+        if (clang == null) {
+            throw new GradleException("NDK clang not found under ${ndkDir} (host=${osName}, tried prebuilt: ${hostTags})")
         }
         def srcs = fileTree(usbExclusiveSrcDir) { include "*.c" }.files.sort().collect { it.absolutePath }
         def outFile = new File(usbExclusiveOutDir, "libcoriander_usb.so").absolutePath
