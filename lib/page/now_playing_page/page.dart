@@ -853,8 +853,12 @@ class _NowPlayingSlider extends StatefulWidget {
 class _NowPlayingSliderState extends State<_NowPlayingSlider> {
   final dragPosition = ValueNotifier(0.0);
   final displayPosition = ValueNotifier(0.0);
+
+  /// 是否正在播放：波浪进度条只在播放时流动，暂停时静止以节省渲染开销。
+  final ValueNotifier<bool> _playing = ValueNotifier(false);
   bool isDragging = false;
   StreamSubscription<double>? _positionSub;
+  StreamSubscription<PlayerState>? _playerStateSub;
   DateTime _lastUpdate = DateTime.fromMillisecondsSinceEpoch(0);
   double _lastPos = -1;
 
@@ -864,6 +868,11 @@ class _NowPlayingSliderState extends State<_NowPlayingSlider> {
     final playbackService = PlayService.instance.playbackService;
     displayPosition.value = playbackService.position;
     _lastPos = displayPosition.value;
+    _playing.value = playbackService.playerState == PlayerState.playing;
+    _playerStateSub = playbackService.playerStateStream.listen((state) {
+      final playing = state == PlayerState.playing;
+      if (_playing.value != playing) _playing.value = playing;
+    });
     // 进度条与时间文字只需约 4Hz 刷新（时间精确到秒、滑块视觉平滑），
     // 避免按播放器 20Hz 的进度流重建/重绘整个播放页。
     _positionSub = playbackService.positionStream.listen((pos) {
@@ -880,6 +889,8 @@ class _NowPlayingSliderState extends State<_NowPlayingSlider> {
   @override
   void dispose() {
     _positionSub?.cancel();
+    _playerStateSub?.cancel();
+    _playing.dispose();
     dragPosition.dispose();
     displayPosition.dispose();
     super.dispose();
@@ -918,25 +929,31 @@ class _NowPlayingSliderState extends State<_NowPlayingSlider> {
             children: [
               if (Platform.isAndroid)
                 // Google Pixel 风格波浪进度条：加粗的流动波浪轨道 + 圆形滑块
-                ValueListenableBuilder<double>(
-                  valueListenable: displayPosition,
-                  builder: (context, pos, _) => ValueListenableBuilder<double>(
-                    valueListenable: dragPosition,
-                    builder: (context, drag, _) {
-                      final safePos = pos.clamp(0.0, maxValue).toDouble();
-                      final dragValue = drag.clamp(0.0, maxValue).toDouble();
-                      return WavyProgressSlider(
-                        value: isDragging ? dragValue : safePos,
-                        max: maxValue,
-                        activeColor: scheme.primary,
-                        inactiveColor:
-                            scheme.onSecondaryContainer.withValues(alpha: 0.26),
-                        thumbColor: scheme.primary,
-                        onChangeStart: onChangeStart,
-                        onChanged: (value) => dragPosition.value = value,
-                        onChangeEnd: onChangeEnd,
-                      );
-                    },
+                ValueListenableBuilder<bool>(
+                  valueListenable: _playing,
+                  builder: (context, playing, _) =>
+                      ValueListenableBuilder<double>(
+                    valueListenable: displayPosition,
+                    builder: (context, pos, _) =>
+                        ValueListenableBuilder<double>(
+                      valueListenable: dragPosition,
+                      builder: (context, drag, _) {
+                        final safePos = pos.clamp(0.0, maxValue).toDouble();
+                        final dragValue = drag.clamp(0.0, maxValue).toDouble();
+                        return WavyProgressSlider(
+                          value: isDragging ? dragValue : safePos,
+                          max: maxValue,
+                          activeColor: scheme.primary,
+                          inactiveColor: scheme.onSecondaryContainer
+                              .withValues(alpha: 0.26),
+                          thumbColor: scheme.primary,
+                          animating: playing,
+                          onChangeStart: onChangeStart,
+                          onChanged: (value) => dragPosition.value = value,
+                          onChangeEnd: onChangeEnd,
+                        );
+                      },
+                    ),
                   ),
                 )
               else

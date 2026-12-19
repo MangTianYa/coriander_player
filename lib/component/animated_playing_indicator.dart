@@ -37,10 +37,14 @@ class _AnimatedPlayingIndicatorState extends State<AnimatedPlayingIndicator> {
   final ValueNotifier<double> _time = ValueNotifier(0.0);
   Timer? _timer;
   double _elapsedSeconds = 0.0;
+  bool _tickerEnabled = true;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 页面被其它路由覆盖 / 不可见时 TickerMode 关闭，此时停止定时器，
+    // 避免不可见的列表仍在后台请求渲染帧。
+    _tickerEnabled = TickerMode.of(context);
     _syncTimer();
   }
 
@@ -53,12 +57,13 @@ class _AnimatedPlayingIndicatorState extends State<AnimatedPlayingIndicator> {
   }
 
   void _syncTimer() {
-    if (widget.playing && _timer == null) {
+    final shouldRun = widget.playing && _tickerEnabled;
+    if (shouldRun && _timer == null) {
       _timer = Timer.periodic(_frameInterval, (_) {
         _elapsedSeconds += _frameInterval.inMilliseconds / 1000.0;
         _time.value = _elapsedSeconds;
       });
-    } else if (!widget.playing && _timer != null) {
+    } else if (!shouldRun && _timer != null) {
       _timer?.cancel();
       _timer = null;
     }

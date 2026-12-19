@@ -6,7 +6,6 @@ import 'package:coriander_player/lyric/lyric.dart';
 import 'package:coriander_player/page/now_playing_page/component/lyric_view_controls.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:provider/provider.dart';
 
 /// 歌词行（含间奏圆点）主行切换时的透明度过渡时长
@@ -481,12 +480,22 @@ class LyricTransitionTileController extends ChangeNotifier {
 
   double sizeFactor = 0;
   double k = 1;
-  late final Ticker factorTicker;
+
+  /// 圆点缩放动画的刷新间隔（约 20fps）：用低频定时器代替每帧触发的 Ticker，
+  /// 避免以屏幕刷新率（60/120fps）持续调度整机渲染帧。
+  static const _frameInterval = Duration(milliseconds: 50);
+
+  /// 单程（0→1 或 1→0）时长 3 秒，与原来 180 帧 @60fps 的观感一致。
+  static const _halfCycleSeconds = 3.0;
+
+  Timer? _factorTimer;
 
   LyricTransitionTileController([this.lrcLine, this.syncLine]) {
     positionStreamSub = playbackService.positionStream.listen(_updateProgress);
-    factorTicker = Ticker((elapsed) {
-      sizeFactor += k * 1 / 180;
+    _factorTimer = Timer.periodic(_frameInterval, (_) {
+      sizeFactor += k *
+          (_frameInterval.inMilliseconds / 1000.0) /
+          _halfCycleSeconds;
       if (sizeFactor > 1) {
         k = -1;
         sizeFactor = 1;
@@ -496,7 +505,6 @@ class LyricTransitionTileController extends ChangeNotifier {
       }
       notifyListeners();
     });
-    factorTicker.start();
   }
 
   void _updateProgress(double position) {
@@ -524,13 +532,13 @@ class LyricTransitionTileController extends ChangeNotifier {
   /// 停止进度监听与缩放动画，但保留当前画面供淡出使用
   void stop() {
     positionStreamSub.cancel();
-    factorTicker.stop();
+    _factorTimer?.cancel();
+    _factorTimer = null;
   }
 
   @override
   void dispose() {
     stop();
-    factorTicker.dispose();
     super.dispose();
   }
 }

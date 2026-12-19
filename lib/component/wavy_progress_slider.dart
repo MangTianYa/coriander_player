@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 /// Google Pixel / Material 3 Expressive 风格的波浪进度条（可拖动跳转）：
@@ -7,6 +9,12 @@ import 'package:flutter/material.dart';
 /// - 未播放部分为同粗细的直线；
 /// - 进度位置带圆形滑块，支持点击 / 水平拖动跳转；
 /// - 拖动时波浪摊平为直线、滑块略微放大（与 Material 3 波浪进度指示器一致）。
+///
+/// 性能注意：波浪流动不使用随屏幕刷新率（60/120Hz）每帧触发的
+/// AnimationController / Ticker，而是用约 30fps 的低频定时器推进相位，
+/// 并通过 [CustomPainter] 的 `repaint` 监听只重绘画布本身（不重建组件树），
+/// 且仅在 [animating] 为 true 且组件可见（TickerMode 开启）时运行：
+/// 暂停播放 / 页面被覆盖时不再持续调度渲染帧，避免 UI 与 raster 线程空转。
 class WavyProgressSlider extends StatefulWidget {
   const WavyProgressSlider({
     super.key,
@@ -19,6 +27,7 @@ class WavyProgressSlider extends StatefulWidget {
     this.onChanged,
     this.onChangeEnd,
     this.enabled = true,
+    this.animating = true,
   });
 
   /// 当前进度（与 [max] 同单位）。
@@ -36,12 +45,15 @@ class WavyProgressSlider extends StatefulWidget {
   final ValueChanged<double>? onChangeEnd;
   final bool enabled;
 
+  /// 是否让波浪流动（通常绑定播放状态）。为 false 时波浪停在当前相位，
+  /// 不产生任何动画帧。
+  final bool animating;
+
   @override
   State<WavyProgressSlider> createState() => _WavyProgressSliderState();
 }
 
-class _WavyProgressSliderState extends State<WavyProgressSlider>
-    with SingleTickerProviderStateMixin {
+class _WavyProgressSliderState extends State<WavyProgressSlider> {
   static const double _height = 44.0;
   static const double _horizontalPadding = 10.0;
   static const double _trackThickness = 6.5;
@@ -49,23 +61,58 @@ class _WavyProgressSliderState extends State<WavyProgressSlider>
   static const double _waveLength = 24.0;
   static const double _thumbRadius = 8.0;
 
-  late final AnimationController _waveController;
+  /// 波浪相位推进周期：与原先 1600ms 走完一个完整波长保持一致。
+  static const _wavePeriodMs = 1600;
+
+  /// 波浪相位刷新间隔（约 30fps）：视觉上依然顺滑，渲染开销只有 120Hz 的 1/4。
+  static const _frameInterval = Duration(milliseconds: 33);
+
+  /// 当前波浪相位（弧度），由 [_waveTimer] 推进。
+  /// 作为 [CustomPainter] 的 repaint 监听，相位变化时只重绘画布、不触发 build。
+  final ValueNotifier<double> _phase = ValueNotifier<double>(0.0);
+  Timer? _waveTimer;
+  bool _tickerEnabled = true;
   bool _dragging = false;
   double _dragValue = 0.0;
 
+  bool get _shouldAnimate =>
+      widget.animating && _tickerEnabled && !_dragging;
+
   @override
-  void initState() {
-    super.initState();
-    // 波浪相位匀速推进，形成流动效果
-    _waveController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1600),
-    )..repeat();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // TickerMode 在页面被其它路由覆盖 / 不可见时关闭，此时停止波浪动画。
+    _tickerEnabled = TickerMode.of(context);
+    _syncWaveTimer();
+  }
+
+  @override
+  void didUpdateWidget(covariant WavyProgressSlider oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.animating != widget.animating) {
+      _syncWaveTimer();
+    }
+  }
+
+  void _syncWaveTimer() {
+    if (_shouldAnimate) {
+      _waveTimer ??= Timer.periodic(_frameInterval, (_) {
+        final step = math.pi * 2 * _frameInterval.inMilliseconds / _wavePeriodMs;
+        var next = _phase.value + step;
+        if (next >= math.pi * 2) next -= math.pi * 2;
+        _phase.value = next;
+      });
+    } else {
+      _waveTimer?.cancel();
+      _waveTimer = null;
+    }
   }
 
   @override
   void dispose() {
-    _waveController.dispose();
+    _waveTimer?.cancel();
+    _waveTimer = null;
+    _phase.dispose();
     super.dispose();
   }
 
@@ -83,6 +130,7 @@ class _WavyProgressSliderState extends State<WavyProgressSlider>
     widget.onChangeStart?.call(v);
     widget.onChanged?.call(v);
     setState(() => _dragging = true);
+    _syncWaveTimer();
   }
 
   void _move(double dx, double width) {
@@ -95,6 +143,7 @@ class _WavyProgressSliderState extends State<WavyProgressSlider>
   void _end() {
     if (!_dragging) return;
     setState(() => _dragging = false);
+    _syncWaveTimer();
     widget.onChangeEnd?.call(_dragValue);
   }
 
@@ -125,12 +174,12 @@ class _WavyProgressSliderState extends State<WavyProgressSlider>
               builder: (context, waveFactor, _) {
                 final maxValue = widget.max <= 0 ? 1.0 : widget.max;
                 final progress = (widget.value / maxValue).clamp(0.0, 1.0);
-                return AnimatedBuilder(
-                  animation: _waveController,
-                  builder: (context, _) => CustomPaint(
+                // RepaintBoundary 隔离波浪重绘，相位推进时不影响时间文字等兄弟节点
+                return RepaintBoundary(
+                  child: CustomPaint(
                     painter: _WavyTrackPainter(
+                      phase: _phase,
                       progress: progress,
-                      phase: _waveController.value * math.pi * 2,
                       amplitude: _waveAmplitude * waveFactor,
                       thickness: _trackThickness,
                       wavelength: _waveLength,
@@ -154,8 +203,8 @@ class _WavyProgressSliderState extends State<WavyProgressSlider>
 
 class _WavyTrackPainter extends CustomPainter {
   _WavyTrackPainter({
-    required this.progress,
     required this.phase,
+    required this.progress,
     required this.amplitude,
     required this.thickness,
     required this.wavelength,
@@ -164,10 +213,11 @@ class _WavyTrackPainter extends CustomPainter {
     required this.activeColor,
     required this.inactiveColor,
     required this.thumbColor,
-  });
+  }) : super(repaint: phase);
 
+  /// 波浪相位监听：相位变化时直接触发重绘（不重建 widget）。
+  final ValueListenable<double> phase;
   final double progress;
-  final double phase;
   final double amplitude;
   final double thickness;
   final double wavelength;
@@ -206,7 +256,10 @@ class _WavyTrackPainter extends CustomPainter {
         ..style = PaintingStyle.stroke;
       final length = progressX - startX;
       final taper = math.min(wavelength * 0.75, length / 2.0);
-      const step = 1.5;
+      // 采样步长 2px（一个波长 24px 约 12 个采样点），在 3x 屏幕上曲线依然平滑，
+      // 同时把每帧路径点数减少约 25%。
+      const step = 2.0;
+      final currentPhase = phase.value;
       final path = Path();
       var first = true;
       var x = 0.0;
@@ -223,7 +276,7 @@ class _WavyTrackPainter extends CustomPainter {
         final y = cy +
             amplitude *
                 env *
-                math.sin((clamped / wavelength) * math.pi * 2.0 - phase);
+                math.sin((clamped / wavelength) * math.pi * 2.0 - currentPhase);
         final px = startX + clamped;
         if (first) {
           path.moveTo(px, y);
@@ -247,11 +300,13 @@ class _WavyTrackPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _WavyTrackPainter oldDelegate) {
+    // 相位变化由 repaint 监听直接触发重绘，这里只比较需要重建画笔的属性
     return oldDelegate.progress != progress ||
-        oldDelegate.phase != phase ||
         oldDelegate.amplitude != amplitude ||
         oldDelegate.thickness != thickness ||
+        oldDelegate.wavelength != wavelength ||
         oldDelegate.thumbRadius != thumbRadius ||
+        oldDelegate.horizontalPadding != horizontalPadding ||
         oldDelegate.activeColor != activeColor ||
         oldDelegate.inactiveColor != inactiveColor ||
         oldDelegate.thumbColor != thumbColor;
