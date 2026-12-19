@@ -40,7 +40,7 @@ Future<Directory> getAppDataDir() async {
 
 class AppSettings {
   static final github = GitHub();
-  static const String version = "1.6.36";
+  static const String version = "1.6.37";
 
   /// 项目信息（GitHub 仓库）
   static const String projectOwner = "MangTianYa";
