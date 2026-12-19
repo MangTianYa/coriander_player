@@ -9,6 +9,7 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.graphics.Color
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -41,6 +42,8 @@ class MainActivity : FlutterFragmentActivity() {
     private val volumeChannelName = "coriander_player/volume"
     private var volumeChannel: MethodChannel? = null
     private var volumeObserver: ContentObserver? = null
+    private val audioOutputChannelName = "coriander_player/audio_output"
+    private var audioOutputChannel: MethodChannel? = null
 
     /// 最近一次上报给 Dart 的系统媒体音量（0–1），用于去重：
     /// 只有 STREAM_MUSIC 实际变化才推送，忽略其它系统设置变更引起的回调。
@@ -190,6 +193,8 @@ class MainActivity : FlutterFragmentActivity() {
         )
         // 系统媒体音量（STREAM_MUSIC）：供独占模式数字音量与手机音量键双向同步
         setupSystemVolumeChannel(flutterEngine)
+        // 共享输出设备信息：供非独占直通输出按源采样率请求系统 direct 输出
+        setupAudioOutputChannel(flutterEngine)
         ch.setMethodCallHandler { call, result ->
             when (call.method) {
                 "requestAudioPermission" -> requestAudioPermission(result)
@@ -316,9 +321,57 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+    /// 共享输出设备信息桥：主混音器采样率 + USB 输出设备支持的采样率。
+    ///
+    /// 非独占模式下 Dart 侧据此让 BASS 以「源采样率 / 整数倍高采样率」请求输出；
+    /// 请求高于 48 kHz 时系统 AudioPolicy 会选择 direct_pcm 输出（DirectOutputThread），
+    /// 从而避免 AudioFlinger MixerThread 的重采样。
+    private fun setupAudioOutputChannel(flutterEngine: FlutterEngine) {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, audioOutputChannelName)
+        audioOutputChannel = ch
+        ch.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getInfo" -> result.success(audioOutputInfo(am))
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun audioOutputInfo(am: AudioManager): Map<String, Any> {
+        val mixRate = am.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)
+            ?.toIntOrNull() ?: 48000
+        var usbConnected = false
+        var usbName = ""
+        var usbRates: List<Int> = emptyList()
+        try {
+            val devices = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            val usb = devices.firstOrNull {
+                it.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                        it.type == AudioDeviceInfo.TYPE_USB_HEADSET)
+            }
+            if (usb != null) {
+                usbConnected = true
+                usbName = usb.productName?.toString() ?: ""
+                usbRates = usb.sampleRates.toList().sorted()
+            }
+        } catch (e: Throwable) {
+            android.util.Log.w("CorianderPlayer", "query audio output failed: ${e.message}")
+        }
+        return mapOf(
+            "mixRate" to mixRate,
+            "usbConnected" to usbConnected,
+            "usbName" to usbName,
+            "usbRates" to usbRates,
+        )
+    }
+
     override fun onDestroy() {
         MediaPlaybackService.clear(applicationContext)
         MediaPlaybackService.attach(applicationContext, null)
+        audioOutputChannel?.setMethodCallHandler(null)
+        audioOutputChannel = null
         volumeChannel?.setMethodCallHandler(null)
         volumeChannel = null
         volumeObserver?.let {

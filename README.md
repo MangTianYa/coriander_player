@@ -36,7 +36,8 @@
   - 暂停 / 恢复 / 开播采用 15 ms 线性淡出淡入消除爆音；暂停期间保持 DAC 占用并输出静音
   - 单曲循环使用 BASS 原生 `BASS_SAMPLE_LOOP`，曲末无缝回绕不断流；切歌按新格式自动重新协商采样率 / alt setting
   - 拔出 DAC 自动切回共享输出续播并提示；开启失败 / 格式不支持时自动回退共享输出
-  - 共享模式仍可切换 BASS 输出后端（AAudio / OpenSL ES / AudioTrack），独占期间该选项置灰
+  - 共享模式可切换 BASS 输出后端（AAudio / OpenSL ES / Direct / AudioTrack），独占期间该选项置灰
+  - **Direct（仅安卓，实验性）**：非独占模式下按源采样率通过 `BASS_DEVICE_FREQ` 请求系统 direct 输出（44.1 / 96 / 192 kHz 等），设置页实时显示当前请求采样率；设备不支持或初始化失败时自动回退设备原生采样率。实际是否进入 `direct_pcm` 取决于系统 AudioPolicy（部分 ROM 仍会路由到自带 Hi-Fi 混音线程），真正绕过系统音频栈请使用 USB 独占
 
 ### 歌词与桌面歌词
 

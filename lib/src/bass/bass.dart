@@ -77,6 +77,9 @@ const int BASS_ATTRIB_VOLDSP = 19;
 
 const int BASS_DEVICE_REINIT = 128;
 
+// 让 BASS_Init 的 freq 参数生效（否则安卓使用设备原生采样率）
+const int BASS_DEVICE_FREQ = 0x4000;
+
 // 安卓输出相关（BASS_Init flags / BASS_SetConfig 选项）
 const int BASS_DEVICE_AUDIOTRACK = 0x20000;
 

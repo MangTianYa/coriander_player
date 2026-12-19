@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 import 'package:coriander_player/app_preference.dart';
+import 'package:coriander_player/play_service/audio_output_bridge.dart';
 import 'package:coriander_player/src/bass/bass_mix.dart' as BASS_MIX;
 import 'package:coriander_player/src/bass/bass_wasapi.dart' as BASS;
 import 'package:coriander_player/src/bass/exclusive_format.dart';
@@ -47,6 +48,10 @@ enum AndroidAudioOutput {
   /// OpenSL ES
   opensles,
 
+  /// Direct（仅安卓，实验性）：按源采样率请求系统 direct 输出，
+  /// 绕过 AudioFlinger MixerThread 重采样（底层使用 AAudio 后端）。
+  direct,
+
   /// AudioTrack
   audiotrack;
 
@@ -65,6 +70,8 @@ extension AndroidAudioOutputLabel on AndroidAudioOutput {
         return "AAudio";
       case AndroidAudioOutput.opensles:
         return "OpenSL ES";
+      case AndroidAudioOutput.direct:
+        return "Direct";
       case AndroidAudioOutput.audiotrack:
         return "AudioTrack";
     }
@@ -149,6 +156,25 @@ class BassPlayer {
 
   /// 是否启用独占模式（Windows：WASAPI 独占；Android：USB 独占 · 位完美）。
   bool exclusiveMode = false;
+
+  /// 当前是否处于非独占直通输出模式（仅安卓的 Direct 输出后端）。
+  bool get sharedDirectOutput =>
+      Platform.isAndroid && androidOutput == AndroidAudioOutput.direct;
+
+  /// 当前共享输出请求的采样率（0 = 设备原生采样率）。
+  int _sharedOutputRate = 0;
+
+  /// 系统主混音器采样率（通常 48000）。
+  int _sharedMixRate = 48000;
+
+  /// 是否检测到 USB 音频输出设备。
+  bool _sharedUsbConnected = false;
+
+  /// USB 输出设备支持的采样率（升序）。
+  List<int> _sharedUsbRates = const [];
+
+  /// USB 输出设备名称。
+  String _sharedUsbName = "";
 
   /// 用户音量（0~1，来自音量滑块），独立于音量平衡增益保存，
   /// 这样界面显示的是用户设置的音量而不是叠加平衡增益后的值。
@@ -351,13 +377,114 @@ class BassPlayer {
     }
   }
 
-  /// 初始化安卓输出设备。
+  /// 当前安卓输出后端对应的 BASS_Init flags。
   ///
-  /// [androidOutput] 决定 BASS_Init 使用的后端：
-  /// - AAudio：关闭 BASS_CONFIG_ANDROID_AAUDIO 以外的标志，由系统决定 fastpath；
+  /// - AAudio：flags 0，由系统决定 fastpath；
   /// - OpenSL ES：BASS_DEVICE_OPENSLES；
+  /// - Direct：底层使用 AAudio（flags 0），按源采样率请求系统 direct 输出；
   /// - AudioTrack：BASS_DEVICE_AUDIOTRACK。
+  int _androidOutputFlags() {
+    switch (androidOutput) {
+      case AndroidAudioOutput.aaudio:
+      case AndroidAudioOutput.direct:
+        return 0;
+      case AndroidAudioOutput.opensles:
+        return BASS.BASS_DEVICE_OPENSLES;
+      case AndroidAudioOutput.audiotrack:
+        return BASS.BASS_DEVICE_AUDIOTRACK;
+    }
+  }
+
+  bool get _useAndroidAaudio =>
+      androidOutput == AndroidAudioOutput.aaudio ||
+      androidOutput == AndroidAudioOutput.direct;
+
+  /// 读取系统输出设备信息（主混音器采样率、USB DAC 支持的采样率）。
+  Future<SharedOutputInfo> refreshSharedOutputInfo() async {
+    final info = await AudioOutputBridge.instance.getInfo();
+    _sharedMixRate = info.mixRate;
+    _sharedUsbConnected = info.usbConnected;
+    _sharedUsbRates = info.usbRates;
+    _sharedUsbName = info.usbName;
+    return info;
+  }
+
+  /// 当前共享输出请求的采样率（0 表示设备原生采样率）。
+  int get sharedOutputRate => _sharedOutputRate;
+
+  /// 当前 USB 输出设备名称（未连接为空）。
+  String get sharedOutputDeviceName => _sharedUsbName;
+
+  /// 当前 USB 输出设备支持的采样率。
+  List<int> get sharedOutputDeviceRates => _sharedUsbRates;
+
+  /// 系统主混音器采样率。
+  int get sharedOutputMixRate => _sharedMixRate;
+
+  /// 计算某源采样率在 Direct 模式下应请求的输出采样率。
+  ///
+  /// 规则：
+  /// - 非 Direct 模式 / 未连接 USB DAC / 无设备采样率信息 → 0（设备原生采样率）；
+  /// - 源采样率等于系统混音器采样率（通常 48 kHz）→ 0（本来就不会被重采样）；
+  /// - 其余情况优先按源采样率请求（BASS_DEVICE_FREQ），由系统 AudioPolicy
+  ///   决定是否分配到 direct_pcm 直通输出；BASS 初始化失败时自动回退设备原生采样率。
+  int resolveSharedOutputRate(int sourceFreq) {
+    if (!Platform.isAndroid) return 0;
+    if (!sharedDirectOutput) return 0;
+    if (!_sharedUsbConnected) return 0;
+    if (sourceFreq <= 0) return 0;
+    final rates = _sharedUsbRates;
+    if (rates.isEmpty) return 0;
+    if (sourceFreq == _sharedMixRate) return 0;
+    // 优先按源采样率请求直通输出（包括 44.1 kHz 等未列入设备 profile、
+    // 但系统 direct_pcm 支持的采样率）；失败时由 _reinitSharedOutput 回退。
+    if (rates.contains(sourceFreq) || sourceFreq <= 192000) {
+      return sourceFreq;
+    }
+    return 0;
+  }
+
+  /// 按目标采样率重新初始化共享输出设备。
+  ///
+  /// 目标为 0 或 BASS 初始化失败时回退到设备原生采样率。
+  /// 返回是否成功应用了目标采样率。
+  bool _reinitSharedOutput(int targetRate) {
+    _bass.BASS_SetConfig(
+      BASS.BASS_CONFIG_ANDROID_AAUDIO,
+      _useAndroidAaudio ? BASS.TRUE : BASS.FALSE,
+    );
+    final flags = _androidOutputFlags();
+    try {
+      _bass.BASS_Free();
+    } catch (_) {}
+    if (targetRate > 0) {
+      if (_bass.BASS_Init(
+            -1,
+            targetRate,
+            flags | BASS.BASS_DEVICE_FREQ,
+            ffi.nullptr,
+            ffi.nullptr,
+          ) !=
+          0) {
+        _sharedOutputRate = targetRate;
+        LOGGER.i("[shared direct] output rate -> $targetRate Hz");
+        return true;
+      }
+      LOGGER.w(
+        "[shared direct] BASS_Init($targetRate) failed: "
+        "${_bass.BASS_ErrorGetCode()}, fallback to default",
+      );
+      try {
+        _bass.BASS_Free();
+      } catch (_) {}
+    }
+    _sharedOutputRate = 0;
+    _initAndroidOutput();
+    return false;
+  }
+
   void _initAndroidOutput() {
+    _sharedOutputRate = 0;
     if (exclusiveMode) {
       // USB 独占：BASS 只做解码，使用无声设备（device=0），避免占用系统音频输出；
       // PCM 由 native 等时引擎经 usbfs 直接发往 DAC。
@@ -380,20 +507,9 @@ class BassPlayer {
     // AAudio 开关，改动在下次 BASS_Init 生效
     _bass.BASS_SetConfig(
       BASS.BASS_CONFIG_ANDROID_AAUDIO,
-      androidOutput == AndroidAudioOutput.aaudio ? BASS.TRUE : BASS.FALSE,
+      _useAndroidAaudio ? BASS.TRUE : BASS.FALSE,
     );
-    int flags = 0;
-    switch (androidOutput) {
-      case AndroidAudioOutput.aaudio:
-        flags = 0;
-        break;
-      case AndroidAudioOutput.opensles:
-        flags = BASS.BASS_DEVICE_OPENSLES;
-        break;
-      case AndroidAudioOutput.audiotrack:
-        flags = BASS.BASS_DEVICE_AUDIOTRACK;
-        break;
-    }
+    final flags = _androidOutputFlags();
     // Android 上 freq 仅在指定 BASS_DEVICE_FREQ 时生效，否则使用设备原生采样率
     if (_bass.BASS_Init(-1, 48000, flags, ffi.nullptr, ffi.nullptr) == 0) {
       var code = _bass.BASS_ErrorGetCode();
@@ -407,7 +523,7 @@ class BassPlayer {
         _bass.BASS_Free();
         _bass.BASS_SetConfig(
           BASS.BASS_CONFIG_ANDROID_AAUDIO,
-          androidOutput == AndroidAudioOutput.aaudio ? BASS.TRUE : BASS.FALSE,
+          _useAndroidAaudio ? BASS.TRUE : BASS.FALSE,
         );
         if (_bass.BASS_Init(-1, 48000, flags, ffi.nullptr, ffi.nullptr) != 0) {
           return;
@@ -420,7 +536,7 @@ class BassPlayer {
     }
   }
 
-  /// 切换安卓音频输出后端（AAudio / OpenSL ES / AudioTrack）。
+  /// 切换安卓音频输出后端（AAudio / OpenSL ES / Direct / AudioTrack）。
   ///
   /// 成功返回 true；失败会回滚到切换前的输出后端并提示。
   /// Windows 下无效，始终返回 false。
@@ -488,6 +604,9 @@ class BassPlayer {
     androidOutput = AppPreference.instance.playbackPref.androidOutput;
 
     if (Platform.isAndroid) {
+      // 异步读取系统输出设备信息（主混音器采样率 / USB DAC 支持采样率），
+      // 供非独占直通输出选择目标采样率；未完成时按默认设备采样率播放。
+      unawaited(refreshSharedOutputInfo());
       // 安卓：libbass.so 与各插件 libbassxxx.so 由 jniLibs 打包
       _bassLib = ffi.DynamicLibrary.open("libbass.so");
       _bass = BASS.Bass(_bassLib);
@@ -718,9 +837,6 @@ class BassPlayer {
       freeFStream();
     }
     final bool useUnicode = Platform.isWindows;
-    final pathPointer = useUnicode
-        ? path.toNativeUtf16().cast<ffi.Void>()
-        : path.toNativeUtf8().cast<ffi.Void>();
 
     /// Windows 下设置 flags 为 BASS_UNICODE 才可以找到文件；
     /// 其他平台（安卓）使用 UTF-8 路径，不能带 BASS_UNICODE。
@@ -730,9 +846,21 @@ class BassPlayer {
     final exclusiveFlags = flags | BASS.BASS_STREAM_DECODE;
     final usedFlags = exclusiveMode ? exclusiveFlags : flags;
 
-    final int handle;
+    int createLocalStream() {
+      final p = useUnicode
+          ? path.toNativeUtf16().cast<ffi.Void>()
+          : path.toNativeUtf8().cast<ffi.Void>();
+      final h = _bass.BASS_StreamCreateFile(BASS.FALSE, p, 0, 0, usedFlags);
+      ffi.malloc.free(p);
+      return h;
+    }
+
+    int handle;
     if (isUrl) {
       /// 网络流不使用 BASS_ASYNCFILE（那是本地文件异步读取标志）
+      final pathPointer = useUnicode
+          ? path.toNativeUtf16().cast<ffi.Void>()
+          : path.toNativeUtf8().cast<ffi.Void>();
       final urlFlags =
           BASS.BASS_SAMPLE_FLOAT | (useUnicode ? BASS.BASS_UNICODE : 0);
       final urlExclusiveFlags = urlFlags | BASS.BASS_STREAM_DECODE;
@@ -743,16 +871,27 @@ class BassPlayer {
         ffi.nullptr,
         ffi.nullptr,
       );
+      ffi.malloc.free(pathPointer);
     } else {
-      handle = _bass.BASS_StreamCreateFile(
-        BASS.FALSE,
-        pathPointer,
-        0,
-        0,
-        usedFlags,
-      );
+      handle = createLocalStream();
     }
-    ffi.malloc.free(pathPointer);
+
+    // 安卓非独占直通输出：按源采样率请求系统 direct 输出（避免 AudioFlinger 重采样）。
+    // 本地文件在创建流后即可读到真实采样率；需要改变输出采样率时重建 BASS 输出设备
+    // 并重新创建流（此时尚未开始播放，位置为 0，无断流风险）。
+    if (handle != 0 &&
+        Platform.isAndroid &&
+        !exclusiveMode &&
+        sharedDirectOutput &&
+        !isUrl) {
+      final freq = _channelFormat(handle).freq;
+      final target = resolveSharedOutputRate(freq);
+      if (target != _sharedOutputRate) {
+        _bass.BASS_StreamFree(handle);
+        _reinitSharedOutput(target);
+        handle = createLocalStream();
+      }
+    }
 
     if (handle != 0) {
       _fstream = handle;

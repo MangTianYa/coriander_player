@@ -62,55 +62,68 @@ class AndroidOutputControl extends StatelessWidget {
         return ValueListenableBuilder<bool>(
           valueListenable: playbackService.exclusiveMode,
           builder: (context, exclusive, _) {
-            return Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    "音频输出模式",
-                    style: TextStyle(
-                      color: scheme.onSurface,
-                      fontSize: SaltTokens.bodySize,
-                      fontWeight: FontWeight.w500,
-                    ),
+            return ValueListenableBuilder<int>(
+              valueListenable: playbackService.sharedOutputRate,
+              builder: (context, rate, _) {
+                final String subtitle;
+                if (exclusive) {
+                  subtitle = "USB 独占期间不可切换共享输出后端";
+                } else if (mode == AndroidAudioOutput.direct) {
+                  subtitle = rate > 0
+                      ? "直通输出：当前请求 $rate Hz（按源采样率请求系统 direct 输出）"
+                      : "直通输出（仅安卓）：按源采样率请求系统 direct 输出；需连接 USB DAC，源采样率与混音器一致或设备不支持时自动回退系统混音";
+                } else {
+                  subtitle = "切换安卓音频输出后端，立即生效并自动保存";
+                }
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10.0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        "音频输出模式",
+                        style: TextStyle(
+                          color: scheme.onSurface,
+                          fontSize: SaltTokens.bodySize,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(height: 2.0),
+                      Text(
+                        subtitle,
+                        style: TextStyle(
+                          color: scheme.onSurfaceVariant,
+                          fontSize: SaltTokens.subTextSize,
+                          height: 1.35,
+                        ),
+                      ),
+                      const SizedBox(height: 10.0),
+                      SizedBox(
+                        width: double.infinity,
+                        child: SegmentedButton<AndroidAudioOutput>(
+                          showSelectedIcon: false,
+                          expandedInsets: EdgeInsets.zero,
+                          segments: [
+                            for (final item in AndroidAudioOutput.values)
+                              ButtonSegment<AndroidAudioOutput>(
+                                value: item,
+                                label: Text(item.label),
+                              ),
+                          ],
+                          selected: {mode},
+                          onSelectionChanged: exclusive
+                              ? null
+                              : (selection) async {
+                                  final target = selection.first;
+                                  if (target == mode) return;
+                                  await playbackService.setAndroidOutput(target);
+                                },
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 2.0),
-                  Text(
-                    exclusive
-                        ? "USB 独占期间不可切换共享输出后端"
-                        : "切换安卓音频输出后端，立即生效并自动保存",
-                    style: TextStyle(
-                      color: scheme.onSurfaceVariant,
-                      fontSize: SaltTokens.subTextSize,
-                      height: 1.35,
-                    ),
-                  ),
-                  const SizedBox(height: 10.0),
-                  SizedBox(
-                    width: double.infinity,
-                    child: SegmentedButton<AndroidAudioOutput>(
-                      showSelectedIcon: false,
-                      expandedInsets: EdgeInsets.zero,
-                      segments: [
-                        for (final item in AndroidAudioOutput.values)
-                          ButtonSegment<AndroidAudioOutput>(
-                            value: item,
-                            label: Text(item.label),
-                          ),
-                      ],
-                      selected: {mode},
-                      onSelectionChanged: exclusive
-                          ? null
-                          : (selection) async {
-                              final target = selection.first;
-                              if (target == mode) return;
-                              await playbackService.setAndroidOutput(target);
-                            },
-                    ),
-                  ),
-                ],
-              ),
+                );
+              },
             );
           },
         );

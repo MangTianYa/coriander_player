@@ -1,5 +1,6 @@
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/play_service/playback_service.dart';
+import 'package:coriander_player/src/bass/bass_player.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -63,5 +64,15 @@ void main() {
       'androidExclusive': true,
     });
     expect(restored.androidUsbExclusive, isFalse);
+  });
+
+  test('AndroidAudioOutput.direct 序列化往返', () {
+    final pref = PlaybackPreference(PlayMode.forward, 1.0,
+        androidOutput: AndroidAudioOutput.direct);
+    final map = pref.toMap();
+    expect(map['androidOutput'], 'direct');
+    expect(PlaybackPreference.fromMap(map).androidOutput,
+        AndroidAudioOutput.direct);
+    expect(AndroidAudioOutput.direct.label, 'Direct');
   });
 }

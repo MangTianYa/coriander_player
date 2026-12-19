@@ -283,6 +283,7 @@ class PlaybackService extends ChangeNotifier {
   /// 根据播放器当前状态刷新 [usbStatus]。
   void _updateUsbStatus() {
     if (!Platform.isAndroid) return;
+    _sharedOutputRate.value = _player.sharedOutputRate;
     if (!_player.exclusiveMode) {
       usbStatus.value = null;
       _usbSystemVolumeSynced = false;
@@ -368,6 +369,16 @@ class PlaybackService extends ChangeNotifier {
   late final _androidOutput = ValueNotifier(_player.androidOutput);
   ValueNotifier<AndroidAudioOutput> get androidOutput => _androidOutput;
 
+  /// 非独占直通输出当前请求的输出采样率（0 = 设备原生采样率）。
+  late final _sharedOutputRate = ValueNotifier(_player.sharedOutputRate);
+  ValueNotifier<int> get sharedOutputRate => _sharedOutputRate;
+
+  /// 预先读取系统输出设备信息（启动时在恢复播放前调用）。
+  Future<void> prepareSharedDirectOutput() async {
+    if (!Platform.isAndroid) return;
+    await _player.refreshSharedOutputInfo();
+  }
+
   /// 切换安卓音频输出后端（AAudio / OpenSL ES / AudioTrack）。
   /// 切换成功会保存到偏好设置；失败时播放器已自动回滚到原后端。
   Future<void> setAndroidOutput(AndroidAudioOutput mode) async {
@@ -378,6 +389,7 @@ class PlaybackService extends ChangeNotifier {
     }
     final ok = _player.setAndroidOutput(mode);
     _androidOutput.value = _player.androidOutput;
+    _sharedOutputRate.value = _player.sharedOutputRate;
     if (ok) {
       _pref.androidOutput = _player.androidOutput;
       await AppPreference.instance.save();
@@ -547,6 +559,7 @@ class PlaybackService extends ChangeNotifier {
         _smtc.updateState(state: SMTCState.playing);
       }
       if (Platform.isAndroid) _updateUsbStatus();
+      _sharedOutputRate.value = _player.sharedOutputRate;
 
       _smtc.updateDisplay(
         title: audio.title,

@@ -80,6 +80,7 @@ Future<void> initAndroidStartup(String supportPath) async {
   final playbackService = PlayService.instance.playbackService;
   // 若上次开启了 USB 独占，先静默恢复（不弹权限框），再按独占/共享模式恢复音源
   await playbackService.restoreUsbExclusiveMode();
+  await playbackService.prepareSharedDirectOutput();
   playbackService.restoreLastPlayed();
   playbackService.startBalanceScan();
 }
