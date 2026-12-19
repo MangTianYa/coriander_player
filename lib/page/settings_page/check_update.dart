@@ -12,7 +12,6 @@ import 'package:github/github.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:path/path.dart' as path;
-import 'package:path_provider/path_provider.dart';
 
 const _platformChannel = MethodChannel("coriander_player/platform");
 
@@ -270,8 +269,7 @@ class NewestUpdateView extends StatefulWidget {
   State<NewestUpdateView> createState() => _NewestUpdateViewState();
 }
 
-class _NewestUpdateViewState extends State<NewestUpdateView>
-    with WidgetsBindingObserver {
+class _NewestUpdateViewState extends State<NewestUpdateView> {
   bool _busy = false;
   double? _progress;
   String? _status;
@@ -279,53 +277,7 @@ class _NewestUpdateViewState extends State<NewestUpdateView>
   int _received = 0;
   int? _total;
 
-  /// 是否因缺少「安装未知应用」权限跳到了系统授权页；返回应用后若已授权则自动继续。
-  bool _awaitingInstallPermission = false;
-
   Release get release => widget.release;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) return;
-    if (!_awaitingInstallPermission || _busy) return;
-    _awaitingInstallPermission = false;
-    _resumeAfterInstallPermission();
-  }
-
-  /// 从「安装未知应用」授权页返回后：若已授权则自动继续下载并覆盖安装。
-  Future<void> _resumeAfterInstallPermission() async {
-    try {
-      final allowed =
-          await _platformChannel.invokeMethod<bool>("canInstallPackages");
-      if (allowed != true) {
-        if (mounted) {
-          setState(() {
-            _error = "尚未允许「安装未知应用」，请授权后点击「获取更新」重试";
-          });
-        }
-        return;
-      }
-    } catch (_) {
-      // 无法确认权限时直接继续，由 installApk 阶段兜底
-    }
-    if (!mounted || _busy) return;
-    setState(() {
-      _error = null;
-    });
-    await _downloadAndInstall();
-  }
 
   String _formatDate(DateTime? date) {
     if (date == null) return "";
@@ -344,9 +296,24 @@ class _NewestUpdateViewState extends State<NewestUpdateView>
     return "$bytes B";
   }
 
+  /// 安卓端：用系统浏览器打开 APK 下载直链，由浏览器下载、用户在通知栏点击安装。
+  ///
+  /// 应用自身不再下载也不安装 APK、不申请 REQUEST_INSTALL_PACKAGES：应用内下载并
+  /// 调起安装器属于 Play Protect 重点打击的「应用内安装器」特征，侧载包容易被
+  /// 误判为有害应用；交给浏览器后下载与安装均由浏览器 / 系统文件管理器完成。
+  Future<bool> _openApkInBrowser(String url) async {
+    try {
+      final ok =
+          await _platformChannel.invokeMethod<bool>("openUrl", {"uri": url});
+      return ok == true;
+    } catch (err, trace) {
+      LOGGER.w("[openUrl] $err", stackTrace: trace);
+      return false;
+    }
+  }
+
   Future<void> _downloadAndInstall() async {
     if (_busy) return;
-    _awaitingInstallPermission = false;
     final isAndroid = Platform.isAndroid;
     final asset =
         isAndroid ? pickApkAsset(release) : pickInstallerAsset(release);
@@ -358,31 +325,23 @@ class _NewestUpdateViewState extends State<NewestUpdateView>
       return;
     }
 
-    final fileName = path.basename(
-      asset.name ??
-          (isAndroid
-              ? "coriander_player-update.apk"
-              : "coriander_player-setup.exe"),
-    );
-
     if (isAndroid) {
-      // 下载前先确认「安装未知应用」权限，避免下载完整个 APK 才发现无法安装
-      try {
-        final allowed = await _platformChannel
-            .invokeMethod<bool>("canInstallPackages");
-        if (allowed == false) {
-          _awaitingInstallPermission = true;
-          await _platformChannel.invokeMethod("requestInstallPermission");
-          if (!mounted) return;
-          setState(() {
-            _error = "请在系统设置中允许本应用「安装未知应用」，授权后返回将自动开始下载并安装";
-          });
-          return;
+      final opened = await _openApkInBrowser(url);
+      if (!mounted) return;
+      setState(() {
+        if (opened) {
+          _error = null;
+          _status = "已在浏览器中打开安装包下载链接。下载完成后点击通知栏里的文件即可安装"
+              "（覆盖安装不会丢失数据）；若浏览器未自动开始下载，请在下载页手动点击下载。";
+        } else {
+          _status = null;
+          _error = "无法打开系统浏览器，请手动访问项目主页下载安卓安装包：${AppSettings.projectUrl}";
         }
-      } on PlatformException catch (_) {
-        // 通道不可用时交由 installApk 阶段的权限检查兜底
-      } catch (_) {}
+      });
+      return;
     }
+
+    final fileName = path.basename(asset.name ?? "coriander_player-setup.exe");
 
     setState(() {
       _busy = true;
@@ -394,18 +353,9 @@ class _NewestUpdateViewState extends State<NewestUpdateView>
     });
 
     try {
-      Directory? downloadDir;
-      if (isAndroid) {
-        // 安卓：下载到应用缓存目录，随后由原生层复制到 cacheDir/update 并经 FileProvider 交给系统安装程序
-        final tempDir = await getTemporaryDirectory();
-        downloadDir =
-            Directory(path.join(tempDir.path, "coriander_player_update"));
-      }
       final installerPath = await downloadInstaller(
         url: url,
         fileName: fileName,
-        directory: downloadDir,
-        reuseExisting: isAndroid,
         onProgress: (received, total) {
           if (!mounted) return;
           setState(() {
@@ -421,29 +371,6 @@ class _NewestUpdateViewState extends State<NewestUpdateView>
         _status = "下载完成，正在启动安装程序…";
         _progress = 1.0;
       });
-
-      if (isAndroid) {
-        try {
-          await _platformChannel.invokeMethod("installApk", {
-            "path": installerPath,
-          });
-          if (!mounted) return;
-          setState(() {
-            _busy = false;
-            _status = "已打开系统安装程序，请点击「更新」完成覆盖安装，安装完成后将自动打开应用";
-          });
-        } on PlatformException catch (err) {
-          if (!mounted) return;
-          setState(() {
-            _busy = false;
-            _status = null;
-            _error = err.code == "permission"
-                ? "请在系统设置中允许本应用「安装未知应用」后重试"
-                : (err.message ?? "无法启动安装程序");
-          });
-        }
-        return;
-      }
 
       // 启动静默覆盖安装；安装完成后由安装程序重新启动应用
       await Process.start(
@@ -588,7 +515,9 @@ class _NewestUpdateViewState extends State<NewestUpdateView>
                       TextButton.icon(
                         onPressed: _busy ? null : _downloadAndInstall,
                         icon: const Icon(Symbols.download),
-                        label: Text(_busy ? "下载中…" : "获取更新"),
+                        label: Text(_busy
+                            ? "下载中…"
+                            : (Platform.isAndroid ? "前往下载" : "获取更新")),
                       ),
                     ],
                   ),

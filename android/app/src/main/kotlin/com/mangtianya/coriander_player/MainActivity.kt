@@ -6,7 +6,6 @@ import android.app.PendingIntent
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.graphics.Color
@@ -219,12 +218,6 @@ class MainActivity : FlutterFragmentActivity() {
                 "getSystemAccentColor" -> result.success(getSystemAccentColor())
                 "pickFolder" -> pickFolder(result)
                 "pickImage" -> pickImage(result)
-                "installApk" -> installApk(result, call.argument<String>("path"))
-                "canInstallPackages" -> result.success(canInstallPackages())
-                "requestInstallPermission" -> {
-                    requestInstallPermission()
-                    result.success(null)
-                }
                 "openUrl" -> openUrl(result, call.argument<String>("uri"))
                 "shareAudio" -> shareAudio(
                     result,
@@ -510,133 +503,6 @@ class MainActivity : FlutterFragmentActivity() {
             startActivity(intent)
         } catch (e: Throwable) {
             android.util.Log.w("CorianderPlayer", "open app settings failed: ${e.message}")
-        }
-    }
-
-    /// 覆盖安装下载好的 APK（用于应用内检查更新）。
-    /// 先把 APK 复制到应用 cacheDir/update 下，再通过 PackageInstaller 会话提交安装：
-    /// 系统弹出确认界面后由用户点击更新，安装成功由 InstallResultReceiver 自动重新打开应用；
-    /// 若 PackageInstaller 不可用则回退为 FileProvider + ACTION_VIEW 交给系统安装程序。
-    private fun installApk(result: MethodChannel.Result, path: String?) {
-        if (path.isNullOrEmpty()) {
-            result.error("invalid", "安装包路径为空", null)
-            return
-        }
-        if (!canInstallPackages()) {
-            // 未授予「安装未知应用」权限：跳转到系统授权页，由用户开启后重试
-            requestInstallPermission()
-            result.error("permission", "请允许本应用安装未知应用后重试", null)
-            return
-        }
-        Thread {
-            try {
-                val src = File(path)
-                if (!src.exists() || !src.isFile) throw IOException("安装包文件不存在")
-                val updateDir = File(cacheDir, "update").apply { mkdirs() }
-                val apk = File(updateDir, "coriander_update.apk")
-                if (src.canonicalPath != apk.canonicalPath) {
-                    src.inputStream().use { ins ->
-                        apk.outputStream().use { outs -> ins.copyTo(outs) }
-                    }
-                }
-                runOnUiThread {
-                    try {
-                        commitInstallSession(apk)
-                        result.success(true)
-                    } catch (e: Throwable) {
-                        android.util.Log.w(
-                            "CorianderPlayer",
-                            "PackageInstaller failed, fallback to ACTION_VIEW: ${e.message}"
-                        )
-                        try {
-                            startLegacyInstall(apk)
-                            result.success(true)
-                        } catch (e2: Throwable) {
-                            android.util.Log.e("CorianderPlayer", "installApk failed: ${e2.message}")
-                            result.error("install_failed", e2.message ?: "无法启动安装程序", null)
-                        }
-                    }
-                }
-            } catch (e: Throwable) {
-                android.util.Log.e("CorianderPlayer", "installApk failed: ${e.message}")
-                runOnUiThread {
-                    result.error("install_failed", e.message ?: "无法启动安装程序", null)
-                }
-            }
-        }.start()
-    }
-
-    /// 通过 PackageInstaller 会话覆盖安装（保留应用数据）。
-    /// 安装结果通过 PendingIntent 广播给 InstallResultReceiver：
-    /// STATUS_PENDING_USER_ACTION 时启动系统确认界面，STATUS_SUCCESS 时自动重新打开应用。
-    private fun commitInstallSession(apk: File) {
-        val installer = packageManager.packageInstaller
-        val params = PackageInstaller.SessionParams(
-            PackageInstaller.SessionParams.MODE_FULL_INSTALL
-        ).apply {
-            setSize(apk.length())
-        }
-        val sessionId = installer.createSession(params)
-        try {
-            installer.openSession(sessionId).use { session ->
-                apk.inputStream().use { ins ->
-                    session.openWrite("base.apk", 0, apk.length()).use { outs ->
-                        ins.copyTo(outs)
-                        session.fsync(outs)
-                    }
-                }
-                val callback = Intent(this, InstallResultReceiver::class.java).apply {
-                    action = InstallResultReceiver.ACTION_INSTALL_RESULT
-                    setPackage(packageName)
-                }
-                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-                    (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        PendingIntent.FLAG_MUTABLE
-                    } else {
-                        0
-                    })
-                val pending = PendingIntent.getBroadcast(this, sessionId, callback, flags)
-                session.commit(pending.intentSender)
-            }
-        } catch (e: Throwable) {
-            try {
-                installer.abandonSession(sessionId)
-            } catch (_: Throwable) {
-            }
-            throw e
-        }
-    }
-
-    /// 兜底安装方式：通过 FileProvider 把 APK 交给系统安装程序（不自动重新打开应用）。
-    private fun startLegacyInstall(apk: File) {
-        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apk)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            clipData = android.content.ClipData.newRawUri("", uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        startActivity(intent)
-    }
-
-    /// 是否已允许安装未知来源应用（Android 8.0 以下默认允许）。
-    private fun canInstallPackages(): Boolean {
-        return Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
-            packageManager.canRequestPackageInstalls()
-    }
-
-    /// 跳转到「安装未知应用」授权页。
-    private fun requestInstallPermission() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        try {
-            startActivity(
-                Intent(
-                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:$packageName")
-                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        } catch (e: Throwable) {
-            android.util.Log.w("CorianderPlayer", "open install permission settings failed: ${e.message}")
         }
     }
 

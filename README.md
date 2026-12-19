@@ -40,7 +40,7 @@ Flutter 写界面，Rust 做标签与系统集成，BASS 负责解码输出；�
 - **Android 共享输出后端可切换**：AAudio（默认）、OpenSL ES、Direct（按源采样率请求系统 direct 输出，实验性）、AudioTrack。
 - **数字音量**：独占模式下支持解码端 10 ms 线性增益，与系统媒体音量双向同步；也可切到 DAC 硬件音量保持软件增益恒 1。
 - **Salt Player 风格移动端界面**：重绘播放页、高斯模糊侧边抽屉、悬浮迷你播放条、全屏歌曲操作页、睡眠定时。
-- **实用性功能**：歌曲搜索、记忆上次播放、正在播放高亮、音量平衡（ReplayGain / R128 + 后台分析）、自动写入响度标签（Windows）、应用内检查更新与覆盖安装。
+- **实用性功能**：歌曲搜索、记忆上次播放、正在播放高亮、音量平衡（ReplayGain / R128 + 后台分析）、自动写入响度标签（Windows）、应用内检查更新（Windows 静默覆盖安装，Android 交给系统浏览器下载安装）。
 - **Jellyfin**：登录、缓存曲库、原文件直连串流、封面与歌词缓存。
 - **发布链路**：Windows 安装包 / 便携版与 Android release / debug 双包，由 GitHub Actions 全自动构建与发布。
 
@@ -149,7 +149,7 @@ Flutter 写界面，Rust 做标签与系统集成，BASS 负责解码输出；�
   scoop install jin/coriander_player
   ```
 
-- 应用内「检查更新」指向本仓库 Releases，按版本号逐段比较；Windows 下载安装包后静默覆盖并自动重启，Android 下载 APK 后通过 `PackageInstaller` 调起系统安装（失败时回退 FileProvider）。
+- 应用内「检查更新」指向本仓库 Releases，按版本号逐段比较；Windows 下载安装包后静默覆盖并自动重启；Android 只用系统浏览器打开 APK 下载直链，由浏览器下载、用户在通知栏点击安装（应用自身不下载也不安装 APK，不申请 `REQUEST_INSTALL_PACKAGES`）。
 
 ---
 
@@ -343,7 +343,7 @@ lib/
   src/rust/                         flutter_rust_bridge 生成代码
 rust/src/api/                       Rust 侧：标签读取与索引、SMTC、系统主题、字体、日志
 android/
-  app/src/main/kotlin/...           MainActivity 平台桥、UsbExclusiveBridge、MediaPlaybackService、InstallResultReceiver
+  app/src/main/kotlin/...           MainActivity 平台桥、UsbExclusiveBridge、MediaPlaybackService
   app/src/main/cpp/usb/             USB 独占原生引擎（UAC 解析、等时 URB、环形缓冲、生产者线程）
   app/src/main/jniLibs/arm64-v8a/   Android 版 BASS 与插件
 installer/                          Inno Setup 脚本

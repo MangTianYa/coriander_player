@@ -390,8 +390,9 @@ class MediaPlaybackService : Service() {
                 val prefs = app.getSharedPreferences("coriander_player", Context.MODE_PRIVATE)
                 if (prefs.getBoolean("battery_opt_prompted", false)) return
                 prefs.edit().putBoolean("battery_opt_prompted", true).apply()
-                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-                    .setData(Uri.parse("package:${app.packageName}"))
+                // 不声明 REQUEST_IGNORE_BATTERY_OPTIMIZATIONS（Play Protect 敏感权限）：
+                // 改为打开系统「电池优化」列表页，由用户手动将本应用设为「不优化」。
+                val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 app.startActivity(intent)
             } catch (e: Throwable) {

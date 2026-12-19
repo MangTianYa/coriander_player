@@ -12,10 +12,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- 请求忽略电池优化（首次播放时提示，避免系统后台回收播放服务） -->
-    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <!-- 应用内检查更新：下载 APK 后调用系统安装程序 -->
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 注意：这里刻意不声明 REQUEST_INSTALL_PACKAGES 与
+         REQUEST_IGNORE_BATTERY_OPTIMIZATIONS：
+         - 安卓端「检查更新」改为打开系统浏览器下载 APK，由浏览器 / 系统文件管理器
+           完成安装，应用自身不再下载或安装安装包；
+         - 电池优化提示改为打开系统「电池优化」列表页由用户手动设置。
+         这两项权限是 Google Play 保护机制（Play Protect）判定侧载应用为
+         「有害应用」的高风险特征（应用内安装器 / 静默保活），必须保持移除。 -->
     <!-- USB 独占输出（位完美）：通过 OTG 接管 USB DAC（非必需，缺失不影响安装） -->
     <uses-feature
         android:name="android.hardware.usb.host"
@@ -61,15 +64,7 @@
             android:exported="false"
             android:stopWithTask="false"
             android:foregroundServiceType="mediaPlayback" />
-        <!-- 应用内更新：接收系统安装结果，启动确认界面并在覆盖安装成功后重新打开应用 -->
-        <receiver
-            android:name=".InstallResultReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="com.mangtianya.coriander_player.INSTALL_RESULT" />
-            </intent-filter>
-        </receiver>
-        <!-- 应用内更新：向系统安装程序共享下载好的 APK -->
+        <!-- 分享本地音频等：向系统文件管理器 / 分享面板授权读取 cache 目录文件 -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
