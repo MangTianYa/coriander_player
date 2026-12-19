@@ -264,8 +264,12 @@ class _DrawerBody extends StatelessWidget {
     }
     if (matches.length < 2) return false;
     final below = matches[matches.length - 2];
+    // 通过 router.push 打开的栏目根页面在 ShellRoute 的 matches 中以
+    // ImperativeRouteMatch 存储（其 matchedLocation 即目标 path），
+    // 因此只排除匹配出错（matches.isError）的条目，不能一律排除
+    // ImperativeRouteMatch，否则正常逐级进入后点抽屉会走 router.go 清空历史栈。
     return below is RouteMatch &&
-        below is! ImperativeRouteMatch &&
+        !(below is ImperativeRouteMatch && below.matches.isError) &&
         below.matchedLocation == path;
   }
 

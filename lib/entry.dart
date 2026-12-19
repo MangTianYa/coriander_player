@@ -42,17 +42,16 @@ import 'package:coriander_player/app_paths.dart' as app_paths;
 /// 安卓页面横向切换进度：0 表示上层页面完全覆盖，1 表示上层页面完全滑出屏幕右侧。
 ///
 /// - 预测性返回手势进行中按手指进度线性跟随，页面不会滞后于手指；
-/// - 正常进入（forward）快速滑入后柔和落位（easeInCubic 作用于剩余位移）；
-/// - 正常返回（reverse）首尾平滑滑出（easeInOutCubic）。
+/// - 正常进入 / 正常返回共用同一条曲线 [Curves.easeInCubic]（作用于剩余位移）：
+///   返回就是进入的时间反演，曲线只由 [animation.value] 决定，不按
+///   [AnimationStatus] 切换。这样进入动画中途被返回（或手势）打断时偏移量
+///   保持连续，不会从 easeInCubic 瞬间跳到 easeInOutCubic。
 double _androidPageOffsetFraction(
   Animation<double> animation,
   bool backGesture,
 ) {
   final raw = (1.0 - animation.value).clamp(0.0, 1.0);
   if (backGesture) return raw;
-  if (animation.status == AnimationStatus.reverse) {
-    return Curves.easeInOutCubic.transform(raw);
-  }
   return Curves.easeInCubic.transform(raw);
 }
 
@@ -409,15 +408,11 @@ class Entry extends StatelessWidget {
                 if (Platform.isAndroid && nowPlayingRouteActive.value) {
                   final s = secondaryAnimation.value;
                   if (s <= 0.0) return child!;
-                  // 与播放页转场进度保持同步：进入时用 easeOutCubic 放大复原，
-                  // 返回（含预测性返回手势）时用 easeInOutCubic 跟随播放页滑出，
-                  // 整段动画连续过渡，避免返回结束时画面突然跳变。
-                  final reversing =
-                      secondaryAnimation.status == AnimationStatus.reverse;
-                  final eased = reversing
-                      ? Curves.easeInOutCubic
-                          .transform((1.0 - s).clamp(0.0, 1.0))
-                      : 1.0 - Curves.easeOutCubic.transform(s.clamp(0.0, 1.0));
+                  // 与播放页转场进度保持同步：进入与返回共用同一个
+                  // 「1 - easeOutCubic(s)」映射（不按动画方向切换曲线），
+                  // 进入结束与返回起始在 s = 1 处取值一致，打断时画面不跳变。
+                  final eased =
+                      1.0 - Curves.easeOutCubic.transform(s.clamp(0.0, 1.0));
                   final scale = 0.94 + 0.06 * eased;
                   final dy = 10.0 * (1.0 - eased);
                   final dim = 0.40 * (1.0 - eased);

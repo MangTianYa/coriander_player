@@ -103,6 +103,9 @@ class _AppShell_SmallState extends State<_AppShell_Small> {
     // 系统预测性返回手势进行中（页面正在跟随手指退出），或本次滑动从返回
     // 手势边缘区域起手：不累计侧边栏手势。
     if (_drawerSwipeIgnored || predictiveBackInProgress.value) {
+      // 拖拽途中系统预测性返回接管时同样锁存为忽略，避免松手时又凭速度
+      // 触发侧边抽屉（与系统返回动画冲突）。
+      _drawerSwipeIgnored = true;
       _drawerSwipeDx = 0.0;
       return;
     }
@@ -119,8 +122,10 @@ class _AppShell_SmallState extends State<_AppShell_Small> {
     final distance = _drawerSwipeDx;
     _drawerSwipeDx = 0.0;
     if (_drawerSwipeIgnored || predictiveBackInProgress.value) return;
-    // 只判断水平向右的滑动，Y 轴方向与起始位置不做限制
-    if (distance > 56.0 || velocity > 400.0) {
+    // 仅响应水平向右滑动；起手点在左右边缘系统手势保护区内，或拖拽途中
+    // 被预测性返回接管的，已在 _drawerSwipeIgnored 锁存并直接返回。
+    // 速度判定同时要求最小正向位移，防止边缘误触的短促抖动打开抽屉。
+    if (distance > 56.0 || (distance > 16.0 && velocity > 400.0)) {
       final scaffold = _shellScaffoldKey.currentState;
       if (scaffold != null && !scaffold.isDrawerOpen) {
         scaffold.openDrawer();
