@@ -6,7 +6,8 @@ import 'package:flutter/services.dart';
 /// 安卓系统媒体音量（STREAM_MUSIC）桥接。
 ///
 /// Kotlin 侧监听系统音量变化（音量键 / 系统音量面板 / 其它应用修改）并推送；
-/// USB 独占 + 数字音量时，Dart 侧据此把手机音量键与数字音量双向同步。
+/// Android 共享输出与 USB 独占数字音量时，Dart 侧据此让音量键与应用音量滑块双向同步
+/// （共享输出下应用音量直接写入系统媒体音量生效）。
 class SystemVolumeBridge {
   SystemVolumeBridge._();
 

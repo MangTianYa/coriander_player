@@ -52,6 +52,10 @@ class PlaybackService extends ChangeNotifier {
       SystemVolumeBridge.instance.init();
       _systemVolumeSub =
           SystemVolumeBridge.instance.changes.listen(_onSystemVolumeChanged);
+      if (!_pref.androidUsbExclusive) {
+        // 共享输出下系统媒体音量就是实际响度：启动时同步到应用音量滑块
+        unawaited(_adoptSystemVolume());
+      }
     }
 
     _playerStateStreamSub = playerStateStream.listen((event) {
@@ -237,7 +241,9 @@ class PlaybackService extends ChangeNotifier {
       _pref.androidUsbExclusive = true;
       await AppPreference.instance.save();
       _applyVolumeBalance();
-      if (_player.usbHwVolumeSupported) {
+      // 数字音量模式下硬件音量由 usb_open 放到最大（软件增益在解码端控制）；
+      // 只有 DAC 硬件音量模式才把应用音量映射到 Feature Unit。
+      if (_player.usbHwVolumeSupported && !_player.usbUsesDigitalVolume) {
         _player.setUsbHwVolume(_player.volumeDsp);
       }
       _updateUsbStatus();
@@ -252,6 +258,9 @@ class PlaybackService extends ChangeNotifier {
     _pref.androidUsbExclusive = false;
     await AppPreference.instance.save();
     _applyVolumeBalance();
+    // 切回共享输出后系统媒体音量重新成为响度控制：对齐到应用音量，
+    // 避免独占期间（如硬件音量模式下按过音量键）系统音量与滑块不一致。
+    _pushSystemVolume(_player.volumeDsp);
     _updateUsbStatus();
   }
 
@@ -317,6 +326,8 @@ class PlaybackService extends ChangeNotifier {
     if (wantedExclusive && !_player.exclusiveMode) {
       _pref.androidUsbExclusive = false;
       AppPreference.instance.save();
+      // 已回退共享输出：系统媒体音量重新生效，对齐到应用音量避免二次衰减
+      _pushSystemVolume(_player.volumeDsp);
     }
     if (!_player.exclusiveMode && _usbBridge.isOpen) {
       _usbBridge.release();
@@ -324,10 +335,14 @@ class PlaybackService extends ChangeNotifier {
     _updateUsbStatus();
   }
 
-  /// 系统媒体音量变化（音量键 / 系统面板 / 其它应用）→ 独占数字音量。
+  /// 系统媒体音量变化（音量键 / 系统面板 / 其它应用）→ 同步应用音量。
+  ///
+  /// 共享输出下系统媒体音量直接决定响度；独占数字音量下用它换算解码端增益。
+  /// 两种模式都让应用音量跟随系统音量，保证音量键与滑块始终一致。
+  /// 独占硬件音量模式的响度由 DAC Feature Unit 决定，系统音量不影响输出，故忽略。
   void _onSystemVolumeChanged(double fraction) {
     if (!Platform.isAndroid) return;
-    if (!(_exclusiveMode.value && _player.usbUsesDigitalVolume)) return;
+    if (_exclusiveMode.value && !_player.usbUsesDigitalVolume) return;
     if ((fraction - _player.volumeDsp).abs() < 0.005) return;
     _player.setVolumeDsp(fraction);
     _pref.volumeDsp = fraction;
@@ -362,6 +377,8 @@ class PlaybackService extends ChangeNotifier {
       _pref.androidUsbExclusive = false;
       AppPreference.instance.save();
       _usbBridge.release();
+      // 已回退共享输出：系统媒体音量对齐到应用音量
+      _pushSystemVolume(_player.volumeDsp);
       showTextOnSnackBar("USB DAC 已断开，已切换为共享输出播放");
     }
   }
@@ -374,9 +391,27 @@ class PlaybackService extends ChangeNotifier {
   ValueNotifier<int> get sharedOutputRate => _sharedOutputRate;
 
   /// 预先读取系统输出设备信息（启动时在恢复播放前调用）。
+  ///
+  /// 若启动后处于共享输出（未恢复 USB 独占），系统媒体音量就是当前实际响度，
+  /// 同步到应用音量滑块，保证滑块显示、音量键与真实响度一致。
   Future<void> prepareSharedDirectOutput() async {
     if (!Platform.isAndroid) return;
     await _player.refreshSharedOutputInfo();
+    if (_player.exclusiveMode) return;
+    await _adoptSystemVolume();
+  }
+
+  /// 共享输出下把系统媒体音量同步为应用音量：
+  /// 系统媒体音量就是实际响度，让滑块显示与真实音量一致。
+  Future<void> _adoptSystemVolume() async {
+    final frac = await SystemVolumeBridge.instance.getVolume();
+    if (frac == null) return;
+    if (_player.exclusiveMode) return;
+    if ((frac - _player.volumeDsp).abs() < 0.001) return;
+    _player.setVolumeDsp(frac);
+    _pref.volumeDsp = frac;
+    notifyListeners();
+    AppPreference.instance.save();
   }
 
   /// 切换安卓音频输出后端（AAudio / OpenSL ES / AudioTrack）。
@@ -436,19 +471,21 @@ class PlaybackService extends ChangeNotifier {
 
   double get volumeDsp => _player.volumeDsp;
 
-  /// 修改解码时的音量（不影响 Windows 系统音量）
+  /// 设置音量。
   ///
-  /// 安卓 USB 独占时：数字音量走 BASS 软件增益，并与系统媒体音量（音量键）
-  /// 双向同步；硬件音量映射到 DAC Feature Unit。
+  /// - Windows：只改解码端软件音量（BASS_ATTRIB_VOLDSP），不影响系统音量；
+  /// - Android 共享输出：写入系统媒体音量（STREAM_MUSIC）生效，解码端不再重复衰减，
+  ///   与手机音量键双向同步；
+  /// - 安卓 USB 独占：数字音量模式换算为解码端增益并同步系统媒体音量；
+  ///   硬件音量模式映射到 DAC Feature Unit（位完美）。
   void setVolumeDsp(double volume) {
     _player.setVolumeDsp(volume);
     _pref.volumeDsp = volume;
-    if (Platform.isAndroid && _exclusiveMode.value) {
-      if (_player.usbUsesDigitalVolume) {
-        _pushSystemVolume(_player.volumeDsp);
-      } else {
-        _player.setUsbHwVolume(volume);
-      }
+    if (!Platform.isAndroid) return;
+    if (_exclusiveMode.value && !_player.usbUsesDigitalVolume) {
+      _player.setUsbHwVolume(volume);
+    } else {
+      _pushSystemVolume(_player.volumeDsp);
     }
   }
 

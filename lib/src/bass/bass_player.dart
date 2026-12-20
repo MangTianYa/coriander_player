@@ -1053,10 +1053,12 @@ class BassPlayer {
   }
 
   /// [BASS_ATTRIB_VOLDSP] attribute does have direct effect on decoding/recording channels.
-  /// 实际写入的是「用户音量 × 音量平衡增益」，支持大于 1 的放大（峰值已由调用方限制）。
   ///
-  /// 安卓 USB 独占：用户选择数字音量或 DAC 不支持硬件音量时写软件增益；
-  /// 否则强制 1.0 保持位完美，音量改由 DAC 硬件 Feature Unit 控制。
+  /// - Windows：写入「用户音量 × 音量平衡增益」，支持大于 1 的放大（峰值已由调用方限制）；
+  /// - Android 共享输出：只写音量平衡增益——用户音量已经由系统媒体音量（STREAM_MUSIC）
+  ///   生效，解码端再乘一次用户音量会与系统音量叠加衰减（退出 USB 独占后声音明显偏小）；
+  /// - 安卓 USB 独占：用户选择数字音量或 DAC 不支持硬件音量时写软件增益；
+  ///   否则强制 1.0 保持位完美，音量改由 DAC 硬件 Feature Unit 控制。
   void _applyVolume() {
     if (_fstream == null) return;
 
@@ -1073,6 +1075,10 @@ class BassPlayer {
               .toDouble()
           : 1.0;
       _usbExclusive?.setGain(gain);
+    } else if (Platform.isAndroid) {
+      // 共享输出：响度由系统媒体音量控制，解码端只保留音量平衡增益，
+      // 不再叠加用户音量，避免「应用音量 × 系统音量」双重衰减。
+      effective = _balanceGain.clamp(0.0, 16.0).toDouble();
     } else {
       effective = (_volumeDsp * _balanceGain).clamp(0.0, 16.0).toDouble();
     }

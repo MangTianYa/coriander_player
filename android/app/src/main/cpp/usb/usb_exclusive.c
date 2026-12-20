@@ -337,6 +337,15 @@ void usb_close(void) {
     uac_set_interface_ioctl(c->fd, c->alt.iface_num, 0);
   }
 
+  /* Reset the DAC Feature Unit volume to its maximum before handing the
+   * device back: exclusive hardware-volume mode may have left it low, which
+   * would otherwise make subsequent shared (system) playback sound tiny.
+   * Isochronous streaming has already stopped and alt 0 is selected here, so
+   * raising the hardware volume cannot cause an audible burst. */
+  if (c->fd >= 0 && c->profile.fu_id && c->profile.has_volume) {
+    uac_set_volume(c->fd, &c->profile, c->profile.vol_max_256db);
+  }
+
   iso_free(c);
   ring_free(&c->ring);
   free(c->float_buf);
