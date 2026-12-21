@@ -106,19 +106,26 @@ class AudioDetailPage extends StatelessWidget {
               /// artists
               _AudioDetailTile(
                 title: "艺术家",
-                detail: Wrap(
-                  spacing: 8.0,
-                  runSpacing: 8.0,
-                  children: List.generate(
-                    artists.length,
-                    (i) {
-                      return SizedBox(
-                        width: 300,
-                        child: ArtistTile(artist: artists[i]),
-                      );
-                    },
-                  ),
-                ),
+                detail: artists.isEmpty
+                    // 曲库聚合中找不到艺术家条目时（如远程曲目 / 索引缺失）
+                    // 回退显示标签里的原始艺术家文本，避免信息栏空白。
+                    ? Text(
+                        audio.artist.isEmpty ? "未知" : audio.artist,
+                        style: styleContent,
+                      )
+                    : Wrap(
+                        spacing: 8.0,
+                        runSpacing: 8.0,
+                        children: List.generate(
+                          artists.length,
+                          (i) {
+                            return SizedBox(
+                              width: 300,
+                              child: ArtistTile(artist: artists[i]),
+                            );
+                          },
+                        ),
+                      ),
               ),
 
               /// album

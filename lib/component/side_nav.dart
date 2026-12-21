@@ -45,21 +45,53 @@ class SideNav extends StatelessWidget {
       return const SaltAndroidSidebar();
     }
     final scheme = Theme.of(context).colorScheme;
-    final location = GoRouterState.of(context).uri.toString();
+    final location = GoRouterState.of(context).uri.path;
     int selected = destinations.indexWhere(
-      (desc) => location.startsWith(desc.desPath),
+      (desc) =>
+          location == desc.desPath || location.startsWith("${desc.desPath}/"),
     );
 
-    void onDestinationSelected(int value) {
-      if (value == selected) return;
+    /// 当前页面栈顶的下层页面是否就是 [path] 对应的栏目根页面。
+    /// 用于从栏目二级页面点击该栏目时优先返回根页面而不是重复入栈。
+    bool isPreviousPagePath(GoRouter router, String path) {
+      List<RouteMatchBase> matches =
+          router.routerDelegate.currentConfiguration.matches;
+      while (matches.isNotEmpty && matches.last is ShellRouteMatch) {
+        matches = (matches.last as ShellRouteMatch).matches;
+      }
+      if (matches.length < 2) return false;
+      final below = matches[matches.length - 2];
+      return below is RouteMatch &&
+          !(below is ImperativeRouteMatch && below.matches.isError) &&
+          below.matchedLocation == path;
+    }
 
-      final index = app_paths.START_PAGES.indexOf(destinations[value].desPath);
+    void onDestinationSelected(int value) {
+      final dest = destinations[value];
+      final router = GoRouter.of(context);
+      final currentPath = GoRouterState.of(context).uri.path;
+      final index = app_paths.START_PAGES.indexOf(dest.desPath);
       if (index != -1) AppPreference.instance.startPage = index;
 
-      context.push(destinations[value].desPath);
+      // 先关闭抽屉（若当前布局使用抽屉），再执行页面导航。
+      final scaffold = Scaffold.maybeOf(context);
+      if (scaffold?.hasDrawer ?? false) scaffold!.closeDrawer();
 
-      var scaffold = Scaffold.of(context);
-      if (scaffold.hasDrawer) scaffold.closeDrawer();
+      if (currentPath == dest.desPath) {
+        // 已在目标栏目根页面，无需重复入栈。
+        return;
+      }
+      if (currentPath.startsWith("${dest.desPath}/")) {
+        // 位于目标栏目的二级页面：返回该栏目根页面（如歌曲信息 -> 音乐列表），
+        // 避免因与当前高亮栏目相同而直接 return 导致点击无响应。
+        if (isPreviousPagePath(router, dest.desPath)) {
+          router.pop();
+        } else {
+          router.go(dest.desPath);
+        }
+        return;
+      }
+      router.push(dest.desPath);
     }
 
     return ResponsiveBuilder(

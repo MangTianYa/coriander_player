@@ -461,33 +461,43 @@ class _NowPlayingMoreAction extends StatelessWidget {
         SubmenuButton(
           menuChildren: List.generate(
             nowPlaying.splitedArtists.length,
-            (i) => MenuItemButton(
-              onPressed: () {
-                final Artist artist = AudioLibrary
-                    .instance.artistCollection[nowPlaying.splitedArtists[i]]!;
-                context.push(
-                  app_paths.ARTIST_DETAIL_PAGE,
-                  extra: artist,
-                );
-              },
-              leadingIcon: const Icon(Symbols.people),
-              child: Text(nowPlaying.splitedArtists[i]),
-            ),
+            (i) {
+              final name = nowPlaying.splitedArtists[i];
+              return MenuItemButton(
+                onPressed: () {
+                  final artist = AudioLibrary.instance.artistCollection[name];
+                  if (artist == null) {
+                    showTextOnSnackBar("本地音乐库中没有该艺术家");
+                    return;
+                  }
+                  // 播放页位于 Shell 之外，直接 push 栏目子路由会重复构建 Shell；
+                  // 使用 go 切换到艺术家详情页。
+                  context.go(app_paths.ARTIST_DETAIL_PAGE, extra: artist);
+                },
+                leadingIcon: const Icon(Symbols.people),
+                child: Text(name),
+              );
+            },
           ),
           child: const Text("艺术家"),
         ),
         MenuItemButton(
           onPressed: () {
-            final Album album =
-                AudioLibrary.instance.albumCollection[nowPlaying.album]!;
-            context.push(app_paths.ALBUM_DETAIL_PAGE, extra: album);
+            final album = AudioLibrary.instance.albumCollection[nowPlaying.album];
+            if (album == null) {
+              showTextOnSnackBar("本地音乐库中没有该专辑");
+              return;
+            }
+            context.go(app_paths.ALBUM_DETAIL_PAGE, extra: album);
           },
           leadingIcon: const Icon(Symbols.album),
           child: Text(nowPlaying.album),
         ),
         MenuItemButton(
           onPressed: () {
-            context.push(app_paths.AUDIO_DETAIL_PAGE, extra: nowPlaying);
+            // 使用播放页自己的子路由展示歌曲信息，返回时回到播放页；
+            // 不再 push 挂在主 Shell 下的 /audios/detail，避免重复 Shell 冲突。
+            context.push(app_paths.NOW_PLAYING_DETAIL_PAGE, extra: nowPlaying);
           },
           leadingIcon: const Icon(Symbols.info),
           child: const Text("详细信息"),

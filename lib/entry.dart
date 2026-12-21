@@ -373,6 +373,7 @@ class Entry extends StatelessWidget {
     routes: [
       ShellRoute(
         pageBuilder: (context, state, navigator) => CustomTransitionPage(
+          key: state.pageKey,
           transitionDuration: const Duration(milliseconds: 300),
           reverseTransitionDuration: const Duration(milliseconds: 300),
           transitionsBuilder: (context, animation, secondaryAnimation, child) {
@@ -458,14 +459,16 @@ class Entry extends StatelessWidget {
             pageBuilder: (context, state) {
               if (state.extra != null) {
                 return SlideTransitionPage(
+                    key: state.pageKey,
                     child: AudiosPage(locateTo: state.extra as Audio));
               }
-              return SlideTransitionPage(child: const AudiosPage());
+              return SlideTransitionPage(key: state.pageKey, child: const AudiosPage());
             },
             routes: [
               GoRoute(
                 path: "detail",
                 pageBuilder: (context, state) => SecondaryTransitionPage(
+                  key: state.pageKey,
                   child: AudioDetailPage(audio: state.extra as Audio),
                 ),
               ),
@@ -476,12 +479,14 @@ class Entry extends StatelessWidget {
           GoRoute(
             path: app_paths.ARTISTS_PAGE,
             pageBuilder: (context, state) => SlideTransitionPage(
+              key: state.pageKey,
               child: const ArtistsPage(),
             ),
             routes: [
               GoRoute(
                 path: "detail",
                 pageBuilder: (context, state) => SecondaryTransitionPage(
+                  key: state.pageKey,
                   child: ArtistDetailPage(artist: state.extra as Artist),
                 ),
               ),
@@ -492,12 +497,14 @@ class Entry extends StatelessWidget {
           GoRoute(
             path: app_paths.ALBUMS_PAGE,
             pageBuilder: (context, state) => SlideTransitionPage(
+              key: state.pageKey,
               child: const AlbumsPage(),
             ),
             routes: [
               GoRoute(
                 path: "detail",
                 pageBuilder: (context, state) => SecondaryTransitionPage(
+                  key: state.pageKey,
                   child: AlbumDetailPage(album: state.extra as Album),
                 ),
               ),
@@ -508,6 +515,7 @@ class Entry extends StatelessWidget {
           GoRoute(
             path: app_paths.FOLDERS_PAGE,
             pageBuilder: (context, state) => SlideTransitionPage(
+              key: state.pageKey,
               child: const FoldersPage(),
             ),
             routes: [
@@ -517,6 +525,7 @@ class Entry extends StatelessWidget {
                 pageBuilder: (context, state) {
                   final folder = state.extra as AudioFolder;
                   return SecondaryTransitionPage(
+                    key: state.pageKey,
                     child: FolderDetailPage(folder: folder),
                   );
                 },
@@ -528,6 +537,7 @@ class Entry extends StatelessWidget {
           GoRoute(
             path: app_paths.PLAYLISTS_PAGE,
             pageBuilder: (context, state) => SlideTransitionPage(
+              key: state.pageKey,
               child: const PlaylistsPage(),
             ),
             routes: [
@@ -536,6 +546,7 @@ class Entry extends StatelessWidget {
                 pageBuilder: (context, state) {
                   final playlist = state.extra as Playlist;
                   return SecondaryTransitionPage(
+                    key: state.pageKey,
                     child: PlaylistDetailPage(playlist: playlist),
                   );
                 },
@@ -547,6 +558,7 @@ class Entry extends StatelessWidget {
           GoRoute(
             path: app_paths.JELLYFIN_PAGE,
             pageBuilder: (context, state) => SlideTransitionPage(
+              key: state.pageKey,
               child: const JellyfinPage(),
             ),
           ),
@@ -555,6 +567,7 @@ class Entry extends StatelessWidget {
           GoRoute(
             path: app_paths.SEARCH_PAGE,
             pageBuilder: (context, state) => SlideTransitionPage(
+              key: state.pageKey,
               child: const SearchPage(),
             ),
             routes: [
@@ -563,6 +576,7 @@ class Entry extends StatelessWidget {
                 pageBuilder: (context, state) {
                   final result = state.extra as UnionSearchResult;
                   return SecondaryTransitionPage(
+                    key: state.pageKey,
                     child: SearchResultPage(searchResult: result),
                   );
                 },
@@ -574,18 +588,21 @@ class Entry extends StatelessWidget {
           GoRoute(
               path: app_paths.SETTINGS_PAGE,
               pageBuilder: (context, state) => SlideTransitionPage(
+                    key: state.pageKey,
                     child: const SettingsPage(),
                   ),
               routes: [
                 GoRoute(
                   path: "issue",
                   pageBuilder: (context, state) => SecondaryTransitionPage(
+                    key: state.pageKey,
                     child: const SettingsIssuePage(),
                   ),
                 ),
                 GoRoute(
                   path: "usb_exclusive",
                   pageBuilder: (context, state) => SecondaryTransitionPage(
+                    key: state.pageKey,
                     child: const UsbExclusiveSettingsPage(),
                   ),
                 ),
@@ -595,6 +612,7 @@ class Entry extends StatelessWidget {
           GoRoute(
             path: app_paths.HIDDEN_AUDIOS_PAGE,
             pageBuilder: (context, state) => SlideTransitionPage(
+              key: state.pageKey,
               child: const HiddenAudiosPage(),
             ),
           ),
@@ -659,6 +677,7 @@ class Entry extends StatelessWidget {
           GoRoute(
             path: "more",
             pageBuilder: (context, state) => CustomTransitionPage<void>(
+              key: state.pageKey,
               opaque: false,
               barrierDismissible: true,
               barrierColor: Colors.black.withValues(alpha: 0.42),
@@ -687,6 +706,7 @@ class Entry extends StatelessWidget {
           GoRoute(
             path: "detail",
             pageBuilder: (context, state) => CustomTransitionPage(
+              key: state.pageKey,
               transitionDuration: const Duration(milliseconds: 280),
               reverseTransitionDuration: const Duration(milliseconds: 240),
               transitionsBuilder:
@@ -720,6 +740,7 @@ class Entry extends StatelessWidget {
       GoRoute(
         path: app_paths.WELCOMING_PAGE,
         pageBuilder: (context, state) => SlideTransitionPage(
+          key: state.pageKey,
           child: const WelcomingPage(),
         ),
       ),
@@ -728,6 +749,7 @@ class Entry extends StatelessWidget {
       GoRoute(
         path: app_paths.UPDATING_DIALOG,
         pageBuilder: (context, state) => SlideTransitionPage(
+          key: state.pageKey,
           child: const UpdatingPage(),
         ),
       ),
