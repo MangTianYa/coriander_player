@@ -702,9 +702,21 @@ class BassPlayer {
   /// true: 切换成功；false: 切换失败（已回退/恢复原模式）
   ///
   /// [usbFd] 仅安卓 USB 独占使用：由 `PlaybackService` 通过 Kotlin 桥取得后传入。
-  bool useExclusiveMode(bool exclusive, {int? usbFd}) {
+  /// [onUsbClosed] 仅安卓退出 USB 独占时使用：在 native 引擎关闭（等时传输停止、
+  /// 接口切回 alt 0）之后、BASS 重新初始化共享输出之前调用。上层应在这里释放
+  /// Kotlin USB 连接并等待系统音频路由重新接管 USB 设备，避免 BASS 共享输出
+  /// 初始化在系统 USB 音频仍被独占占用 / 正在切换时完成。
+  Future<bool> useExclusiveMode(
+    bool exclusive, {
+    int? usbFd,
+    Future<void> Function()? onUsbClosed,
+  }) async {
     if (Platform.isAndroid) {
-      return _useAndroidUsbExclusiveMode(exclusive, usbFd: usbFd);
+      return _useAndroidUsbExclusiveMode(
+        exclusive,
+        usbFd: usbFd,
+        onUsbClosed: onUsbClosed,
+      );
     }
     // 独占模式仅支持 Windows（WASAPI 独占）与 Android（USB 独占）
     if (!Platform.isWindows) return false;
@@ -748,8 +760,13 @@ class BassPlayer {
   /// 安卓 USB 独占模式切换（与 Windows WASAPI 切换逻辑同构）。
   ///
   /// 开启时要求已持有 Kotlin 桥打开的 USB 设备 fd（[usbFd] 或上次缓存的 `_usbFd`）；
-  /// 切换过程中只关闭 native 引擎（`usb_close`），**不**释放 Kotlin 设备连接。
-  bool _useAndroidUsbExclusiveMode(bool exclusive, {int? usbFd}) {
+  /// 退出时在关闭 native 引擎后通过 [onUsbClosed] 把 USB 设备交还系统，
+  /// 等系统音频路由恢复（内核 snd-usb-audio 重新绑定）后才重新初始化 BASS 共享输出。
+  Future<bool> _useAndroidUsbExclusiveMode(
+    bool exclusive, {
+    int? usbFd,
+    Future<void> Function()? onUsbClosed,
+  }) async {
     final prevExclusive = exclusiveMode;
     if (prevExclusive == exclusive) {
       if (exclusive && usbFd != null) _usbFd = usbFd;
@@ -784,6 +801,7 @@ class BassPlayer {
       if (wasPlaying) start();
     }
 
+    var usbHandedBack = false;
     try {
       _positionUpdater?.cancel();
       _positionUpdater = null;
@@ -791,6 +809,18 @@ class BassPlayer {
       if (_fstream != null) {
         freeFStream();
         _fstream = null;
+      }
+      if (!exclusive && onUsbClosed != null) {
+        // 退出独占：native 引擎已停、接口已切回 alt 0，此时先把 USB 设备交还系统
+        // （释放 interface → 内核 snd-usb-audio 重新绑定 → AudioPolicy 恢复 USB 输出）。
+        // 必须等系统重新接管后再 BASS_Free / BASS_Init 共享输出，否则 AAudio 输出流
+        // 会创建在尚未恢复的 USB 音频输出上，切回共享后无声且只能重启应用恢复。
+        usbHandedBack = true;
+        try {
+          await onUsbClosed();
+        } catch (err, trace) {
+          LOGGER.w("[usb exclusive] onUsbClosed failed: $err", stackTrace: trace);
+        }
       }
       if (_bass.BASS_Free() == 0) {
         LOGGER.w(
@@ -805,6 +835,15 @@ class BassPlayer {
       return exclusiveMode == exclusive;
     } catch (err, trace) {
       LOGGER.e("[usb exclusive] switch failed: $err", stackTrace: trace);
+      if (!exclusive && usbHandedBack) {
+        // 已把 USB 设备交还系统：不再回退到独占，保持共享模式并交由上层清理状态
+        exclusiveMode = false;
+        _usbFd = null;
+        showTextOnSnackBar(
+          "已退出 USB 独占，但共享输出初始化失败：${err.toString().replaceFirst('FormatException: ', '')}",
+        );
+        return false;
+      }
       exclusiveMode = prevExclusive;
       _closeUsbOutput();
       try {

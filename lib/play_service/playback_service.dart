@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/library/jellyfin/jellyfin_source.dart';
+import 'package:coriander_player/play_service/audio_output_bridge.dart';
 import 'package:coriander_player/play_service/loudness_service.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/play_service/system_volume_bridge.dart';
@@ -209,7 +210,7 @@ class PlaybackService extends ChangeNotifier {
       await _useAndroidUsbExclusiveMode(exclusive);
       return;
     }
-    _player.useExclusiveMode(exclusive);
+    await _player.useExclusiveMode(exclusive);
     // 若独占启动失败自动回退到共享模式，同步真实状态
     _exclusiveMode.value = _player.exclusiveMode;
   }
@@ -227,7 +228,7 @@ class PlaybackService extends ChangeNotifier {
         _exclusiveMode.value = _player.exclusiveMode;
         return;
       }
-      final ok = _player.useExclusiveMode(true, usbFd: r.fd);
+      final ok = await _player.useExclusiveMode(true, usbFd: r.fd);
       _exclusiveMode.value = _player.exclusiveMode;
       if (!ok) {
         // 启动失败（已回退共享输出）：释放设备并清除偏好
@@ -250,11 +251,24 @@ class PlaybackService extends ChangeNotifier {
       return;
     }
 
-    // 关闭 USB 独占：先切回共享输出，再释放 Kotlin 设备连接
-    _player.useExclusiveMode(false);
+    // 关闭 USB 独占：BassPlayer 先关闭 native 引擎并切回 alt 0，再通过
+    // onUsbClosed 回调把 USB 设备交还系统（Kotlin 释放接口）并等待系统音频路由
+    // 重新接管；只有完成之后才 BASS_Free / BASS_Init 共享输出并续播。
+    // 旧流程先切回共享输出、后释放 Kotlin 连接，BASS 会在系统 USB 音频仍被
+    // 独占占用时初始化 AAudio 流，导致切回共享后无声且只能重启应用恢复。
+    await _player.useExclusiveMode(
+      false,
+      onUsbClosed: () async {
+        await _usbBridge.release();
+        await _waitUsbAudioRouteSettled();
+      },
+    );
     _exclusiveMode.value = _player.exclusiveMode;
     if (_exclusiveMode.value) return; // 切换失败保持独占
-    await _usbBridge.release();
+    if (_usbBridge.isOpen) {
+      // 兜底：极端情况下（BassPlayer 未进入退出流程）确保设备连接已释放
+      await _usbBridge.release();
+    }
     _pref.androidUsbExclusive = false;
     await AppPreference.instance.save();
     _applyVolumeBalance();
@@ -262,6 +276,39 @@ class PlaybackService extends ChangeNotifier {
     // 避免独占期间（如硬件音量模式下按过音量键）系统音量与滑块不一致。
     _pushSystemVolume(_player.volumeDsp);
     _updateUsbStatus();
+  }
+
+  /// 退出 USB 独占后等待系统音频路由重新接管 USB 音频设备。
+  ///
+  /// Kotlin 侧 releaseInterface 后，内核 snd-usb-audio 需要重新绑定、系统
+  /// AudioPolicy 需要重新挂载 USB 输出设备。若立刻初始化 BASS 共享输出，
+  /// AAudio 输出流可能建立在尚未恢复 / 正在切换的 USB 输出上，表现为无声。
+  /// 这里先留出最小切换窗口，再确认 USB 输出设备重新出现后返回。
+  Future<void> _waitUsbAudioRouteSettled() async {
+    if (!Platform.isAndroid) return;
+    // 最小切换窗口：给内核重新绑定与音频服务更新留出时间
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    final st = await _usbBridge.status();
+    var usbOutputSeen = false;
+    if (st.connected) {
+      // USB 设备仍连接：若独占期间 USB 输出曾从 AudioManager 设备列表消失，
+      // 轮询等待它重新出现（最多 800 ms）；若列表一直保留则直接进入稳定等待。
+      final deadline = DateTime.now().add(const Duration(milliseconds: 800));
+      while (DateTime.now().isBefore(deadline)) {
+        final info = await AudioOutputBridge.instance.getInfo();
+        if (info.usbConnected) {
+          usbOutputSeen = true;
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+      // 输出设备重新出现后再留一小段路由稳定时间
+      await Future<void>.delayed(
+        Duration(milliseconds: usbOutputSeen ? 60 : 0),
+      );
+      // 刷新共享输出信息（USB DAC 支持采样率 / 主混音率），供 Direct 模式选率
+      await _player.refreshSharedOutputInfo();
+    }
   }
 
   /// 启动时恢复上次的 USB 独占偏好（静默：仅在已连接且已授权时打开，不弹权限框）。
@@ -278,7 +325,7 @@ class PlaybackService extends ChangeNotifier {
       _updateUsbStatus();
       return;
     }
-    final ok = _player.useExclusiveMode(true, usbFd: r.fd);
+    final ok = await _player.useExclusiveMode(true, usbFd: r.fd);
     _exclusiveMode.value = _player.exclusiveMode;
     if (!ok) {
       await _usbBridge.release();
