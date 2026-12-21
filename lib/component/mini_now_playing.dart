@@ -38,6 +38,10 @@ class _MiniNowPlayingState extends State<MiniNowPlaying> {
   /// 安卓端：拖动多远（占屏幕高度比例）时播放页完全展开
   static const double _androidOpenExtentFactor = 0.62;
 
+  /// 安卓端：只有从播放栏顶部该高度范围内起手的上滑才进入播放页，
+  /// 避免在播放按钮 / 歌曲信息等区域竖向滑动时误触发。
+  static const double _androidTopSwipeZone = 44.0;
+
   /// 安卓端：松手时达到该进度（或上滑速度超过 [_androidOpenVelocity]）即展开播放页
   static const double _androidOpenThreshold = 0.24;
   static const double _androidOpenVelocity = -600.0;
@@ -89,10 +93,12 @@ class _MiniNowPlayingState extends State<MiniNowPlaying> {
   void _onVerticalDragStart(DragStartDetails details) {
     _upDragDistance = 0.0;
     if (Platform.isAndroid) {
-      // 安卓：整条播放栏上滑都可用于拖动展开播放页（跟手 sheet 转场）
+      // 安卓：仅播放栏顶部区域起手的上滑才用于拖动展开播放页（跟手 sheet 转场）
       _androidOpenDragDistance = 0.0;
-      _androidOpening = true;
-      NowPlayingSheetController.instance.beginOpenDrag(context);
+      _androidOpening = details.localPosition.dy <= _androidTopSwipeZone;
+      if (_androidOpening) {
+        NowPlayingSheetController.instance.beginOpenDrag(context);
+      }
       return;
     }
     _trackingTopSwipe = true;
