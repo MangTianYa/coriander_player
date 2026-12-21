@@ -9,6 +9,7 @@ import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/background_provider.dart';
 import 'package:coriander_player/component/pixel_ui.dart';
 import 'package:coriander_player/component/custom_background.dart';
+import 'package:coriander_player/component/now_playing_sheet.dart';
 import 'package:coriander_player/component/title_bar.dart';
 import 'package:coriander_player/component/wavy_progress_slider.dart';
 import 'package:coriander_player/salt_ui.dart';
@@ -71,6 +72,48 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
   ImageProvider<Object>? nowPlayingCover;
   Audio? _coverTrack;
 
+  /// 安卓端下滑关闭播放页手势状态
+  bool _androidClosing = false;
+  double _androidCloseDy = 0.0;
+  double _androidCloseStartValue = 1.0;
+
+  void _onAndroidCloseDragStart(DragStartDetails details) {
+    if (!Platform.isAndroid || _androidClosing) return;
+    if (!NowPlayingSheetController.instance.beginCloseDrag()) return;
+    _androidClosing = true;
+    _androidCloseDy = 0.0;
+    _androidCloseStartValue = NowPlayingSheetController.instance.activeProgress;
+  }
+
+  void _onAndroidCloseDragUpdate(DragUpdateDetails details) {
+    if (!_androidClosing) return;
+    _androidCloseDy += details.delta.dy;
+    final height = MediaQuery.sizeOf(context).height;
+    final progress = (_androidCloseStartValue - _androidCloseDy / height)
+        .clamp(0.0, 1.0)
+        .toDouble();
+    NowPlayingSheetController.instance.updateCloseDrag(progress);
+  }
+
+  void _onAndroidCloseDragEnd(DragEndDetails details) {
+    if (!_androidClosing) return;
+    _androidClosing = false;
+    final height = MediaQuery.sizeOf(context).height;
+    final dy = _androidCloseDy;
+    _androidCloseDy = 0.0;
+    final velocity = details.primaryVelocity ?? 0.0;
+    // 下滑超过屏幕高度 14% 或快速下滑即关闭，否则回弹
+    final shouldClose = dy > height * 0.14 || velocity > 700.0;
+    NowPlayingSheetController.instance.endCloseDrag(shouldClose: shouldClose);
+  }
+
+  void _onAndroidCloseDragCancel() {
+    if (!_androidClosing) return;
+    _androidClosing = false;
+    _androidCloseDy = 0.0;
+    NowPlayingSheetController.instance.endCloseDrag(shouldClose: false);
+  }
+
   void updateCover() {
     final np = playbackService.nowPlaying;
     // 仅曲目变化时刷新封面；音量等状态变化触发的 notifyListeners 不应重建封面
@@ -118,7 +161,7 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
     final brightness = theme.brightness;
     final scheme = theme.colorScheme;
 
-    return ListenableBuilder(
+    final Widget page = ListenableBuilder(
       listenable: BackgroundProvider.instance,
       builder: (context, _) {
         final bg = BackgroundProvider.instance;
@@ -258,6 +301,16 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
           ),
         );
       },
+    );
+    if (!Platform.isAndroid) return page;
+    // 安卓端下滑关闭播放页：竖向拖动实时驱动播放页 sheet 下滑露出主界面
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onVerticalDragStart: _onAndroidCloseDragStart,
+      onVerticalDragUpdate: _onAndroidCloseDragUpdate,
+      onVerticalDragEnd: _onAndroidCloseDragEnd,
+      onVerticalDragCancel: _onAndroidCloseDragCancel,
+      child: page,
     );
   }
 }
@@ -483,7 +536,8 @@ class _NowPlayingMoreAction extends StatelessWidget {
         ),
         MenuItemButton(
           onPressed: () {
-            final album = AudioLibrary.instance.albumCollection[nowPlaying.album];
+            final album =
+                AudioLibrary.instance.albumCollection[nowPlaying.album];
             if (album == null) {
               showTextOnSnackBar("本地音乐库中没有该专辑");
               return;

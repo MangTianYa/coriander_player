@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:coriander_player/app_paths.dart' as app_paths;
 import 'package:coriander_player/background_provider.dart';
 import 'package:coriander_player/component/custom_background.dart';
+import 'package:coriander_player/component/now_playing_sheet.dart';
 import 'package:coriander_player/component/pixel_ui.dart';
 import 'package:coriander_player/page/now_playing_page/page.dart';
 import 'package:coriander_player/play_service/play_service.dart';
@@ -23,36 +24,23 @@ class MiniNowPlaying extends StatefulWidget {
   State<MiniNowPlaying> createState() => _MiniNowPlayingState();
 }
 
-class _MiniNowPlayingState extends State<MiniNowPlaying>
-    with TickerProviderStateMixin {
-  /// 本次竖向拖拽向上累计的距离（像素），用于判断上滑手势
+class _MiniNowPlayingState extends State<MiniNowPlaying> {
+  /// 本次竖向拖拽向上累计的距离（像素），用于判断上滑手势（桌面端）
   double _upDragDistance = 0.0;
 
-  /// 上滑是否从播放栏顶部区域开始（安卓端仅从顶部上滑触发进入播放页）
+  /// 上滑是否有效（桌面端整条播放栏均可上滑）
   bool _trackingTopSwipe = false;
 
-  /// 拖拽多远时播放栏拉伸达到最大进度
-  static const double _stretchDistance = 120.0;
+  /// 安卓端上滑手势累计位移（向上为正）与拖动状态
+  double _androidOpenDragDistance = 0.0;
+  bool _androidOpening = false;
 
-  /// 安卓播放栏顶部可触发上滑进入播放页的区域高度
-  static const double _topSwipeZone = 44.0;
+  /// 安卓端：拖动多远（占屏幕高度比例）时播放页完全展开
+  static const double _androidOpenExtentFactor = 0.62;
 
-  /// 播放栏向上拉伸进度（0 = 原始形态，1 = 完全拉伸）
-  late final AnimationController _stretchController = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 160),
-  );
-
-  /// 松手进入播放页阶段：播放栏淡出进度（0 = 不透明，1 = 完全淡出）。
-  /// 使用独立控制器，保证无论拖拽是否已拉满，松手后都从当前不透明度
-  /// 平滑过渡到消失，不会出现亮度突跳。
-  late final AnimationController _fadeController = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 200),
-  );
-
-  /// 松手进入播放页阶段：拉伸同时淡出播放栏，衔接播放页进入动画
-  bool _fadingOut = false;
+  /// 安卓端：松手时达到该进度（或上滑速度超过 [_androidOpenVelocity]）即展开播放页
+  static const double _androidOpenThreshold = 0.24;
+  static const double _androidOpenVelocity = -600.0;
 
   final playbackService = PlayService.instance.playbackService;
 
@@ -70,8 +58,6 @@ class _MiniNowPlayingState extends State<MiniNowPlaying>
   @override
   void dispose() {
     playbackService.removeListener(_prewarmNowPlayingBackground);
-    _stretchController.dispose();
-    _fadeController.dispose();
     super.dispose();
   }
 
@@ -102,123 +88,69 @@ class _MiniNowPlayingState extends State<MiniNowPlaying>
 
   void _onVerticalDragStart(DragStartDetails details) {
     _upDragDistance = 0.0;
-    // 安卓端：只有从播放控件顶部区域起手才视为「上滑进入播放页」，
-    // 桌面端保持原有整条播放栏均可上滑的行为。
-    _trackingTopSwipe =
-        !Platform.isAndroid || details.localPosition.dy <= _topSwipeZone;
+    if (Platform.isAndroid) {
+      // 安卓：整条播放栏上滑都可用于拖动展开播放页（跟手 sheet 转场）
+      _androidOpenDragDistance = 0.0;
+      _androidOpening = true;
+      NowPlayingSheetController.instance.beginOpenDrag(context);
+      return;
+    }
+    _trackingTopSwipe = true;
   }
 
   void _onVerticalDragUpdate(DragUpdateDetails details) {
-    if (!_trackingTopSwipe) return;
-    // 向上滑动时 delta.dy 为负
-    _upDragDistance += -details.delta.dy;
     if (Platform.isAndroid) {
+      if (!_androidOpening) return;
+      // 向上滑动时 delta.dy 为负
+      _androidOpenDragDistance += -details.delta.dy;
+      final extent =
+          MediaQuery.sizeOf(context).height * _androidOpenExtentFactor;
       final progress =
-          (_upDragDistance / _stretchDistance).clamp(0.0, 1.0).toDouble();
-      if (progress != _stretchController.value) {
-        _stretchController.value = progress;
-      }
+          (_androidOpenDragDistance / extent).clamp(0.0, 1.0).toDouble();
+      NowPlayingSheetController.instance.updateOpenDrag(progress);
+      return;
     }
+    if (!_trackingTopSwipe) return;
+    _upDragDistance += -details.delta.dy;
   }
 
-  Future<void> _onVerticalDragEnd(DragEndDetails details) async {
+  void _onVerticalDragEnd(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0.0;
+    if (Platform.isAndroid) {
+      if (!_androidOpening) return;
+      _androidOpening = false;
+      final extent =
+          MediaQuery.sizeOf(context).height * _androidOpenExtentFactor;
+      final distance = _androidOpenDragDistance;
+      _androidOpenDragDistance = 0.0;
+      final progress = (distance / extent).clamp(0.0, 1.0).toDouble();
+      // 慢速拖过阈值或快速上滑都完成展开，否则回弹收起
+      final shouldOpen = distance > 0.0 &&
+          (progress >= _androidOpenThreshold ||
+              velocity <= _androidOpenVelocity);
+      NowPlayingSheetController.instance.endOpenDrag(shouldOpen: shouldOpen);
+      return;
+    }
     if (!_trackingTopSwipe) return;
     _trackingTopSwipe = false;
-    final velocity = details.primaryVelocity ?? 0.0;
     final distance = _upDragDistance;
     _upDragDistance = 0.0;
     // 慢速上滑超过 24 像素，或快速上滑（速度超过阈值）都进入播放页
     final shouldOpen = distance > 24.0 || velocity < -250.0;
-    if (!Platform.isAndroid) {
-      if (shouldOpen) _openNowPlaying();
-      return;
-    }
-    if (!shouldOpen) {
-      if (_stretchController.value > 0.0) {
-        _stretchController.animateBack(
-          0.0,
-          duration: const Duration(milliseconds: 140),
-          curve: Curves.easeOutCubic,
-        );
-      }
-      return;
-    }
-    // 松手后播放栏继续拉伸并平滑淡出，同时播放页自底滑入，二者衔接自然：
-    // - 拉伸（若拖拽未拉满则补间到 1.0）与淡出各自独立推进；
-    // - 立即推入播放页，避免松手到页面出现之间的迟滞感。
-    if (!_fadingOut) _fadingOut = true;
-    _fadeController.forward(from: 0.0);
-    if (_stretchController.value < 1.0) {
-      try {
-        await _stretchController.animateTo(
-          1.0,
-          duration: const Duration(milliseconds: 120),
-          curve: Curves.easeOutCubic,
-        );
-      } catch (_) {
-        // 动画被取消时忽略，继续按当前状态进入播放页
-      }
-      if (!mounted) return;
-    }
-    _openNowPlaying();
-    // 路由转场（260ms）完成后复位拉伸与淡出状态，避免返回主页面时播放栏
-    // 仍处于拉伸 / 透明形态
-    Future.delayed(const Duration(milliseconds: 340), () {
-      if (!mounted) return;
-      _stretchController.value = 0.0;
-      _fadeController.value = 0.0;
-      _fadingOut = false;
-    });
+    if (shouldOpen) _openNowPlaying();
   }
 
   void _onVerticalDragCancel() {
+    if (Platform.isAndroid) {
+      if (_androidOpening) {
+        _androidOpening = false;
+        _androidOpenDragDistance = 0.0;
+        NowPlayingSheetController.instance.endOpenDrag(shouldOpen: false);
+      }
+      return;
+    }
     _trackingTopSwipe = false;
     _upDragDistance = 0.0;
-    if (Platform.isAndroid && _stretchController.value > 0.0) {
-      _stretchController.animateBack(
-        0.0,
-        duration: const Duration(milliseconds: 140),
-        curve: Curves.easeOutCubic,
-      );
-    }
-    if (_fadingOut) {
-      _fadeController.value = 0.0;
-      _fadingOut = false;
-    }
-  }
-
-  /// 拖拽上滑时让播放控件随手指一点点向上拉伸。
-  ///
-  /// 注意：内容包在 RepaintBoundary 内，拖拽过程中只更新外层变换矩阵，
-  /// 不重绘播放栏内容；拖拽阶段不使用 Opacity，避免每帧 saveLayer 掉帧。
-  Widget _buildStretchWrapper(Widget child) {
-    return AnimatedBuilder(
-      animation: Listenable.merge([_stretchController, _fadeController]),
-      child: child,
-      builder: (context, child) {
-        final stretch = _stretchController.value.clamp(0.0, 1.0);
-        final fade = _fadeController.value.clamp(0.0, 1.0);
-        if (stretch <= 0.001 && fade <= 0.001) return child!;
-        final easedFade = Curves.easeOutCubic.transform(fade);
-        Widget result = child!;
-        if (fade > 0.001) {
-          result = Opacity(
-            opacity: (1.0 - 0.92 * easedFade).clamp(0.0, 1.0),
-            child: result,
-          );
-        }
-        return Transform.translate(
-          offset: Offset(0.0, -16.0 * stretch - 10.0 * easedFade),
-          child: Transform.scale(
-            scaleX: 1.0 - 0.02 * stretch,
-            scaleY: 1.0 + 0.40 * stretch,
-            // 以底部为锚点向上拉伸（底部固定，顶部向上延伸）
-            alignment: Alignment.bottomCenter,
-            child: result,
-          ),
-        );
-      },
-    );
   }
 
   @override
@@ -239,118 +171,116 @@ class _MiniNowPlayingState extends State<MiniNowPlaying>
       onVerticalDragCancel: _onVerticalDragCancel,
       // 播放栏背景保持透明：直接透出页面底色 / 自定义背景图，
       // 不再叠加黑色半透明底色（旧版浅/深色下会显得发黑）
-      child: _buildStretchWrapper(
-        RepaintBoundary(
-          child: Material(
-            color: Colors.transparent,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                // Pixel / 安卓 Salt 风格下迷你播放栏无顶部分割线
-                border: isPixelUi
-                    ? null
-                    : Border(
-                        top: BorderSide(
-                          color: scheme.outlineVariant.withValues(alpha: 0.45),
-                        ),
-                      ),
-              ),
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final maxWidth = constraints.maxWidth;
-                  // 手机竖屏极简播放栏（参考 Salt Player 主页播放控件）：
-                  // 圆角封面 + 歌名/副标题 + 播放/暂停 + 播放列表按钮
-                  if (maxWidth < 600.0) {
-                    if (!isAndroid) {
-                      // 桌面端窄窗口保持原布局：顶部细进度条 +
-                      // 封面信息 + 上一曲 / 播放 / 下一曲 / 播放列表
-                      return SizedBox(
-                        height: 84.0,
-                        child: Column(
-                          children: [
-                            const _MiniSeekBar(),
-                            Expanded(
-                              child: Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                    10.0, 0.0, 4.0, 0.0),
-                                child: Row(
-                                  children: const [
-                                    Expanded(
-                                      child:
-                                          _NowPlayingInfoSection(compact: true),
-                                    ),
-                                    _PreviousButton(),
-                                    _PlayPauseButton(compact: true),
-                                    _NextButton(),
-                                    _QueueButton(),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    }
-                    return Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        SizedBox(
-                          height: 68.0,
-                          child: Padding(
-                            padding:
-                                const EdgeInsets.fromLTRB(12.0, 0.0, 6.0, 0.0),
-                            child: Row(
-                              children: const [
-                                Expanded(
-                                  child: _NowPlayingInfoSection(compact: true),
-                                ),
-                                _PlayPauseButton(compact: true),
-                                _QueueButton(),
-                              ],
-                            ),
-                          ),
-                        ),
-                        // 系统手势导航栏安全区（背景色继续延伸，保持沉浸）
-                        SizedBox(height: bottomInset),
-                      ],
-                    );
-                  }
-                  final showVolumeSlider = maxWidth >= 860;
-                  final compactWide = maxWidth < 700;
-                  return SizedBox(
-                    height: 84.0,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12.0),
-                      child: Row(
-                        children: [
-                          const Expanded(
-                            flex: 3,
-                            child: _NowPlayingInfoSection(),
-                          ),
-                          Expanded(
-                            flex: compactWide ? 5 : 4,
-                            child: _NowPlayingCenterControls(
-                              compact: compactWide,
-                            ),
-                          ),
-                          if (showVolumeSlider)
-                            const Expanded(
-                              flex: 3,
-                              child: Align(
-                                alignment: Alignment.centerRight,
-                                child: _BottomBarVolume(showSlider: true),
-                              ),
-                            )
-                          else
-                            const Padding(
-                              padding: EdgeInsets.only(left: 4.0),
-                              child: _BottomBarVolume(showSlider: false),
-                            ),
-                        ],
+      child: RepaintBoundary(
+        child: Material(
+          color: Colors.transparent,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              // Pixel / 安卓 Salt 风格下迷你播放栏无顶部分割线
+              border: isPixelUi
+                  ? null
+                  : Border(
+                      top: BorderSide(
+                        color: scheme.outlineVariant.withValues(alpha: 0.45),
                       ),
                     ),
+            ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final maxWidth = constraints.maxWidth;
+                // 手机竖屏极简播放栏（参考 Salt Player 主页播放控件）：
+                // 圆角封面 + 歌名/副标题 + 播放/暂停 + 播放列表按钮
+                if (maxWidth < 600.0) {
+                  if (!isAndroid) {
+                    // 桌面端窄窗口保持原布局：顶部细进度条 +
+                    // 封面信息 + 上一曲 / 播放 / 下一曲 / 播放列表
+                    return SizedBox(
+                      height: 84.0,
+                      child: Column(
+                        children: [
+                          const _MiniSeekBar(),
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                  10.0, 0.0, 4.0, 0.0),
+                              child: Row(
+                                children: const [
+                                  Expanded(
+                                    child:
+                                        _NowPlayingInfoSection(compact: true),
+                                  ),
+                                  _PreviousButton(),
+                                  _PlayPauseButton(compact: true),
+                                  _NextButton(),
+                                  _QueueButton(),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        height: 68.0,
+                        child: Padding(
+                          padding:
+                              const EdgeInsets.fromLTRB(12.0, 0.0, 6.0, 0.0),
+                          child: Row(
+                            children: const [
+                              Expanded(
+                                child: _NowPlayingInfoSection(compact: true),
+                              ),
+                              _PlayPauseButton(compact: true),
+                              _QueueButton(),
+                            ],
+                          ),
+                        ),
+                      ),
+                      // 系统手势导航栏安全区（背景色继续延伸，保持沉浸）
+                      SizedBox(height: bottomInset),
+                    ],
                   );
-                },
-              ),
+                }
+                final showVolumeSlider = maxWidth >= 860;
+                final compactWide = maxWidth < 700;
+                return SizedBox(
+                  height: 84.0,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12.0),
+                    child: Row(
+                      children: [
+                        const Expanded(
+                          flex: 3,
+                          child: _NowPlayingInfoSection(),
+                        ),
+                        Expanded(
+                          flex: compactWide ? 5 : 4,
+                          child: _NowPlayingCenterControls(
+                            compact: compactWide,
+                          ),
+                        ),
+                        if (showVolumeSlider)
+                          const Expanded(
+                            flex: 3,
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: _BottomBarVolume(showSlider: true),
+                            ),
+                          )
+                        else
+                          const Padding(
+                            padding: EdgeInsets.only(left: 4.0),
+                            child: _BottomBarVolume(showSlider: false),
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              },
             ),
           ),
         ),

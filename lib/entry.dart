@@ -5,6 +5,7 @@ import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/component/custom_background.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/component/app_shell.dart';
+import 'package:coriander_player/component/now_playing_sheet.dart';
 import 'package:coriander_player/component/predictive_back_transition.dart';
 import 'package:coriander_player/page/album_detail_page.dart';
 import 'package:coriander_player/page/albums_page.dart';
@@ -124,6 +125,45 @@ Widget _androidTransitionsBuilder(
     },
   );
   return PredictiveBackTransition(child: transition);
+}
+
+/// 安卓歌曲信息页进入 / 退出转场：轻微上浮 + 缩放 + 淡入 / 淡出。
+///
+/// 替代原先仅 10% 宽度的横滑（进入时几乎瞬间覆盖、返回时滑到 10% 就突然消失的生硬感）：
+/// 歌曲信息页与播放页共用同一张模糊封面背景，缩放淡入淡出时背景自然衔接。
+Widget _androidDetailTransitionsBuilder(
+  BuildContext context,
+  Animation<double> animation,
+  Animation<double> secondaryAnimation,
+  Widget child,
+) {
+  final curved = CurvedAnimation(
+    parent: animation,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeInCubic,
+  );
+  final fade = CurvedAnimation(
+    parent: animation,
+    curve: Curves.easeOut,
+    reverseCurve: Curves.easeIn,
+  );
+  final slide = Tween(
+    begin: const Offset(0.0, 0.045),
+    end: Offset.zero,
+  ).animate(curved);
+  final scale = Tween(begin: 0.94, end: 1.0).animate(curved);
+  return PredictiveBackTransition(
+    child: FadeTransition(
+      opacity: fade,
+      child: SlideTransition(
+        position: slide,
+        child: ScaleTransition(
+          scale: scale,
+          child: RepaintBoundary(child: child),
+        ),
+      ),
+    ),
+  );
 }
 
 class SlideTransitionPage<T> extends CustomTransitionPage<T> {
@@ -391,6 +431,10 @@ class Entry extends StatelessWidget {
               opacity: fade,
               child: SlideTransition(position: slide, child: child),
             );
+            // 安卓端：播放页是通过底部滑入的 sheet 覆盖在主界面之上（见
+            // NowPlayingSheetRoute），主界面在播放页打开 / 下滑 / 上滑期间保持静止，
+            // 不做缩放、压暗或淡出，与 Salt Player 的下滑动画一致。
+            if (Platform.isAndroid) return animatedChild;
             // 打开播放页时主界面快速淡出隐藏，避免透过半透明播放页看到
             // 重影；关闭播放页时在末尾淡入恢复。
             // 预测性返回手势进行中保持主界面可见（播放页随手指下滑时露出主界面）。
@@ -462,7 +506,8 @@ class Entry extends StatelessWidget {
                     key: state.pageKey,
                     child: AudiosPage(locateTo: state.extra as Audio));
               }
-              return SlideTransitionPage(key: state.pageKey, child: const AudiosPage());
+              return SlideTransitionPage(
+                  key: state.pageKey, child: const AudiosPage());
             },
             routes: [
               GoRoute(
@@ -622,17 +667,21 @@ class Entry extends StatelessWidget {
       /// now playing page
       GoRoute(
         path: app_paths.NOW_PLAYING_PAGE,
-        pageBuilder: (context, state) => CustomTransitionPage(
-          maintainState: true,
-          transitionDuration: Platform.isAndroid
-              ? const Duration(milliseconds: 320)
-              : const Duration(milliseconds: 300),
-          reverseTransitionDuration: Platform.isAndroid
-              ? const Duration(milliseconds: 340)
-              : const Duration(milliseconds: 300),
-          transitionsBuilder: (context, animation, _, child) {
-            if (!Platform.isAndroid) {
-              // Windows 保持原有自底向上滑入转场
+        pageBuilder: (context, state) {
+          if (Platform.isAndroid) {
+            // 安卓：自定义可交互 sheet 路由——整页自底部滑入覆盖主界面，
+            // 支持主页播放栏上滑跟手展开、播放页下滑跟手关闭（见 NowPlayingSheetRoute）。
+            return NowPlayingSheetPage(
+              key: state.pageKey,
+              child: const NowPlayingPage(),
+            );
+          }
+          // Windows 保持原有自底向上滑入转场
+          return CustomTransitionPage(
+            maintainState: true,
+            transitionDuration: const Duration(milliseconds: 300),
+            reverseTransitionDuration: const Duration(milliseconds: 300),
+            transitionsBuilder: (context, animation, _, child) {
               final tween = Tween(
                 begin: const Offset(0, 1),
                 end: const Offset(0, 0),
@@ -648,31 +697,10 @@ class Entry extends StatelessWidget {
                   child: child,
                 ),
               );
-            }
-            // 安卓：与主页播放栏上滑衔接——播放栏拉伸淡出的同时，
-            // 播放页自底整页上移进入（easeOutCubic，响应迅速并柔和落位）；
-            // 返回时整页向下滑出屏幕（easeInOutCubic，首尾速度平滑），
-            // 避免只下滑一小段后路由结束造成的画面突切；
-            // 预测性返回手势时页面随手指近似线性跟随，可中途取消。
-            final curved = CurvedAnimation(
-              parent: animation,
-              curve: Curves.easeOutCubic,
-              reverseCurve: Curves.easeInOutCubic,
-            );
-            final slide = Tween(
-              begin: const Offset(0, 1),
-              end: Offset.zero,
-            ).animate(curved);
-
-            return PredictiveBackTransition(
-              child: SlideTransition(
-                position: slide,
-                child: RepaintBoundary(child: child),
-              ),
-            );
-          },
-          child: const NowPlayingPage(),
-        ),
+            },
+            child: const NowPlayingPage(),
+          );
+        },
         routes: [
           GoRoute(
             path: "more",
@@ -705,33 +733,48 @@ class Entry extends StatelessWidget {
           ),
           GoRoute(
             path: "detail",
-            pageBuilder: (context, state) => CustomTransitionPage(
-              key: state.pageKey,
-              transitionDuration: const Duration(milliseconds: 280),
-              reverseTransitionDuration: const Duration(milliseconds: 240),
-              transitionsBuilder:
-                  (context, animation, secondaryAnimation, child) {
-                // 歌曲信息页自带与播放页一致的模糊封面背景（不透明），
-                // 因此只做整页横向滑入/滑出，不做整页淡入，避免转场期间
-                // 透过半透明页面看到下方正在关闭的面板或播放页内容。
-                final curved = CurvedAnimation(
-                  parent: animation,
-                  curve: Curves.easeOutCubic,
-                  reverseCurve: Curves.easeInOutCubic,
+            pageBuilder: (context, state) {
+              final page = NowPlayingDetailPage(audio: state.extra as Audio);
+              if (Platform.isAndroid) {
+                // 安卓：歌曲信息页改为「轻微上浮 + 缩放 + 淡入」过渡，
+                // 消除原先 10% 横滑导致的生硬跳变；返回时反向淡出缩小。
+                return CustomTransitionPage(
+                  key: state.pageKey,
+                  transitionDuration: const Duration(milliseconds: 280),
+                  reverseTransitionDuration: const Duration(milliseconds: 220),
+                  transitionsBuilder: _androidDetailTransitionsBuilder,
+                  child: page,
                 );
-                final slide = Tween(
-                  begin: const Offset(0.10, 0),
-                  end: Offset.zero,
-                ).animate(curved);
-                return PredictiveBackTransition(
-                  child: SlideTransition(
-                    position: slide,
-                    child: RepaintBoundary(child: child),
-                  ),
-                );
-              },
-              child: NowPlayingDetailPage(audio: state.extra as Audio),
-            ),
+              }
+              // Windows 保持原有整页横向滑入/滑出转场
+              return CustomTransitionPage(
+                key: state.pageKey,
+                transitionDuration: const Duration(milliseconds: 280),
+                reverseTransitionDuration: const Duration(milliseconds: 240),
+                transitionsBuilder:
+                    (context, animation, secondaryAnimation, child) {
+                  // 歌曲信息页自带与播放页一致的模糊封面背景（不透明），
+                  // 因此只做整页横向滑入/滑出，不做整页淡入，避免转场期间
+                  // 透过半透明页面看到下方正在关闭的面板或播放页内容。
+                  final curved = CurvedAnimation(
+                    parent: animation,
+                    curve: Curves.easeOutCubic,
+                    reverseCurve: Curves.easeInOutCubic,
+                  );
+                  final slide = Tween(
+                    begin: const Offset(0.10, 0),
+                    end: Offset.zero,
+                  ).animate(curved);
+                  return PredictiveBackTransition(
+                    child: SlideTransition(
+                      position: slide,
+                      child: RepaintBoundary(child: child),
+                    ),
+                  );
+                },
+                child: page,
+              );
+            },
           ),
         ],
       ),
