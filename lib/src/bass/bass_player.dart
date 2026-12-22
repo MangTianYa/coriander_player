@@ -662,7 +662,12 @@ class BassPlayer {
       // load add-ons to avoid using os codec or support more format
       for (final plugin in BASS_PLUGINS) {
         final pluginPathP = plugin.toNativeUtf16() as ffi.Pointer<ffi.Char>;
-        final hplugin = _bass.BASS_PluginLoad(pluginPathP, BASS.BASS_UNICODE);
+        final int hplugin;
+        try {
+          hplugin = _bass.BASS_PluginLoad(pluginPathP, BASS.BASS_UNICODE);
+        } finally {
+          ffi.malloc.free(pluginPathP);
+        }
 
         if (hplugin == 0) {
           switch (_bass.BASS_ErrorGetCode()) {
@@ -1106,13 +1111,14 @@ class BassPlayer {
     if (usbExclusive) {
       // 独占模式：BASS 解码保持 1.0；数字音量由 native 生产者按 10ms 线性平滑
       // 施加到采样上（音量键/滑块连续调节无爆音、无电流音）；硬件音量模式下
-      // 软件增益同样为 1.0（位完美）。
+      // 非 duck 时软件增益为 1.0（位完美），收到短暂语音提示 duck 时临时叠加衰减。
       effective = 1.0;
-      final gain = usbUsesDigitalVolume
+      final baseGain = usbUsesDigitalVolume
           ? (usbDigitalGainFromVolume(_volumeDsp) * _balanceGain)
               .clamp(0.0, 1.0)
               .toDouble()
           : 1.0;
+      final gain = (baseGain * _duckGain).clamp(0.0, 1.0).toDouble();
       _usbExclusive?.setGain(gain);
     } else if (Platform.isAndroid) {
       // 共享输出：响度由系统媒体音量控制，解码端只保留音量平衡增益，
@@ -1140,6 +1146,16 @@ class BassPlayer {
 
   void setVolumeDsp(double volume) {
     _volumeDsp = volume.isFinite ? volume.clamp(0.0, 1.0).toDouble() : 1.0;
+    _applyVolume();
+  }
+
+  double _duckGain = 1.0;
+
+  /// 设置音频焦点短暂 duck（如导航/通知语音提示时压低 USB 独占输出音量）。
+  void setDucking(bool ducked) {
+    final target = ducked ? 0.25 : 1.0;
+    if ((_duckGain - target).abs() < 1e-6) return;
+    _duckGain = target;
     _applyVolume();
   }
 
@@ -1229,7 +1245,8 @@ class BassPlayer {
       final usb = _usbExclusive;
       if (usb != null && usb.hasHwVolume) {
         if (usbUsesDigitalVolume) {
-          // 数字音量：DAC 硬件音量放到最大（0 dB），避免与软件增益双重衰减
+          // 数字音量：DAC 硬件音量放到最大（0 dB）并解除静音，避免与软件增益双重衰减
+          usb.setHwMute(false);
           usb.setHwVolume(usb.hwVolumeMax);
         } else {
           // 硬件音量：软件增益已在 _applyVolume 复位为 1.0（位完美）
@@ -1239,13 +1256,14 @@ class BassPlayer {
     }
   }
 
-  /// 把应用音量（0.0–1.0）映射到 DAC 硬件音量。
+  /// 把应用音量（0.0–1.0）映射到 DAC 硬件音量；0% 时同时触发硬件静音防止漏音。
   void setUsbHwVolume(double volume) {
     if (!Platform.isAndroid || !exclusiveMode || !_usbExclusiveOpened) return;
     final usb = _usbExclusive;
     if (usb == null || !usb.hasHwVolume) return;
+    final v = volume.isFinite ? volume.clamp(0.0, 1.0).toDouble() : 1.0;
     final target = usbVolumeFromAppVolume(
-      volume,
+      v,
       usb.hwVolumeMin,
       usb.hwVolumeMax,
     );
@@ -1254,11 +1272,12 @@ class BassPlayer {
     if (r != 0) {
       LOGGER.w("[usb exclusive] set hardware volume failed: $r");
     }
+    usb.setHwMute(v <= 0.001);
   }
 
   /// 新解码通道创建后与 USB 引擎握手：
   /// - 引擎已打开且格式相同 → `setChannel` 切换（同步握手，生产者线程立即改读新句柄）；
-  /// - 格式不同 → 关闭引擎（保留 Kotlin 设备占用），由随后的 `start()` 重新 `usb_open`。
+  /// - 格式不同 → 关闭引擎（保留 Kotlin 设备占用与 DAC 硬件音量），由随后的 `start()` 重新 `usb_open`。
   void _attachUsbChannel(int handle) {
     if (!Platform.isAndroid || !exclusiveMode || !_usbExclusiveOpened) return;
     final usb = _usbExclusive;
@@ -1270,7 +1289,7 @@ class BassPlayer {
       final r = usb.setChannel(handle);
       if (r != 0) {
         LOGGER.w("[usb exclusive] setChannel failed: $r");
-        _closeUsbOutput();
+        _closeUsbOutput(handback: false);
       }
       return;
     }
@@ -1279,11 +1298,12 @@ class BassPlayer {
       "(${fmt.freq}Hz/${fmt.chans}ch/${fmt.bits}bit vs "
       "${_usbRate}Hz/${_usbChannels}ch/${_usbBitDepth}bit), reopening engine",
     );
-    _closeUsbOutput();
+    _closeUsbOutput(handback: false);
   }
 
   /// 关闭 USB 独占引擎（join native 线程、切 alt 0），但**不**释放 Kotlin 设备连接。
-  void _closeUsbOutput() {
+  /// [handback] 为 false 时（切歌重协商格式）保持 DAC 硬件音量不变，避免 0 dB 爆音风险。
+  void _closeUsbOutput({bool handback = true}) {
     if (_usbExclusiveOpened) {
       final usb = _usbExclusive;
       if (usb != null) {
@@ -1293,7 +1313,11 @@ class BassPlayer {
           LOGGER.w("[usb exclusive] detach channel failed: $err");
         }
         try {
-          usb.close();
+          if (handback) {
+            usb.close();
+          } else {
+            usb.closeKeepVolume();
+          }
         } catch (err) {
           LOGGER.w("[usb exclusive] close failed: $err");
         }
@@ -1319,6 +1343,18 @@ class BassPlayer {
       final fmt = _channelFormat(_fstream!);
       final freq = fmt.freq > 0 ? fmt.freq : 48000;
       final chans = fmt.chans > 0 ? fmt.chans : 2;
+      final digitalGain =
+          (usbDigitalGainFromVolume(_volumeDsp) * _balanceGain * _duckGain)
+              .clamp(0.0, 1.0)
+              .toDouble();
+      usb.setOpenVolumeHint(
+        preferDigital: _usbDigitalVolume,
+        digitalGain: digitalGain,
+        appVolume: _volumeDsp,
+      );
+      if (_usbDigitalVolume) {
+        usb.setGain(digitalGain);
+      }
       final code = usb.open(
         fd: fd,
         sourceRate: freq,
@@ -1338,20 +1374,11 @@ class BassPlayer {
         "${usb.pid.toRadixString(16)}) ${_usbRate}Hz/${_usbChannels}ch/"
         "${_usbBitDepth}bit hwVol=${usb.hasHwVolume}",
       );
-      // 打开后按实际 DAC 能力确定音量路径：
-      // - 数字音量：软件增益作用于解码通道，DAC 硬件音量放到最大（0 dB）；
-      // - 硬件音量：软件增益复位 1.0（位完美），把应用音量映射到 Feature Unit。
-      // 若用户选择硬件音量但 DAC 不支持而回退数字音量，usb_open 预填充的
-      // 缓冲仍是按 1.0 写入的，需清空让生产者按新增益重填，避免开头一小段全音量。
-      final fallbackDigital = !_usbDigitalVolume && !usb.hasHwVolume;
+      // usb_open 内部已在预填充前按实际 DAC 能力应用好硬件音量或回退数字增益，
+      // 这里再同步一次 Dart 状态，无需 flush（不丢弃曲首 120 ms）。
       _applyVolume();
-      if (usbUsesDigitalVolume) {
-        if (usb.hasHwVolume) usb.setHwVolume(usb.hwVolumeMax);
-      } else {
+      if (!usbUsesDigitalVolume) {
         setUsbHwVolume(_volumeDsp);
-      }
-      if (fallbackDigital && _volumeDsp < 0.999) {
-        usb.flush();
       }
       LOGGER.i(
         "[usb exclusive] volume: ${usbUsesDigitalVolume ? "digital" : "hardware"}",

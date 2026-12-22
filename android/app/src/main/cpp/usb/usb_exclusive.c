@@ -30,13 +30,18 @@
 #define LOGE(...) ((void)0)
 #endif
 
+static pthread_mutex_t g_lifecycle_lock = PTHREAD_MUTEX_INITIALIZER;
+
 usb_ctx_t g_usb = {
     .fd = -1,
     .cmd_lock = PTHREAD_MUTEX_INITIALIZER,
     .cmd_call_lock = PTHREAD_MUTEX_INITIALIZER,
     .prod_cond = PTHREAD_COND_INITIALIZER,
     .ack_cond = PTHREAD_COND_INITIALIZER,
-    .gain_milli = 1000,
+    .gain_ppm = 1000000,
+    .fallback_gain_ppm = 1000000,
+    .init_hw_vol_milli = -1,
+    .prefer_digital_vol = 1,
     .cur_gain = 1.0,
     .out_gain = 0.0,
 };
@@ -44,7 +49,18 @@ usb_ctx_t g_usb = {
 void usb_set_gain(double gain) {
   if (!(gain >= 0.0)) gain = 0.0;
   if (gain > 1.0) gain = 1.0;
-  atomic_store(&g_usb.gain_milli, (int)llrint(gain * 1000.0));
+  atomic_store(&g_usb.gain_ppm, (int)llrint(gain * 1000000.0));
+}
+
+void usb_set_open_volume_hint(int prefer_digital, double digital_gain,
+                              double app_volume) {
+  if (!(digital_gain >= 0.0)) digital_gain = 0.0;
+  if (digital_gain > 1.0) digital_gain = 1.0;
+  if (!(app_volume >= 0.0)) app_volume = 0.0;
+  if (app_volume > 1.0) app_volume = 1.0;
+  atomic_store(&g_usb.prefer_digital_vol, prefer_digital ? 1 : 0);
+  atomic_store(&g_usb.fallback_gain_ppm, (int)llrint(digital_gain * 1000000.0));
+  atomic_store(&g_usb.init_hw_vol_milli, (int)llrint(app_volume * 1000.0));
 }
 
 int64_t usb_now_ms(void) {
@@ -100,18 +116,42 @@ int usb_bass_resolve(usb_ctx_t *c) {
 /* Producer thread                                                     */
 /* ------------------------------------------------------------------ */
 
-static inline void write_sample(uint8_t *dst, float f, int sub) {
+static inline void write_sample(uint8_t *dst, float f, int sub, int bit_res) {
   if (f > 1.0f) f = 1.0f;
   else if (f < -1.0f) f = -1.0f;
-  int64_t v = llrintf(f * 2147483648.0f);
-  if (v > 2147483647LL) v = 2147483647LL;
-  if (v < -2147483648LL) v = -2147483648LL;
-  uint32_t u = (uint32_t)(int32_t)v;
-  /* sub=2 -> >>16 (16-bit), sub=3 -> >>8 (24-bit), sub=4 -> >>0 (32-bit).
-   * A 24-bit source in a 4-byte slot is left-aligned with a zero low byte. */
-  uint32_t s = u >> (32 - 8 * sub);
-  for (int k = 0; k < sub; k++) {
-    dst[k] = (uint8_t)((s >> (8 * k)) & 0xFFu);
+  if (sub == 2) {
+    int64_t v = llrint((double)f * 32768.0);
+    if (v > 32767LL) v = 32767LL;
+    if (v < -32768LL) v = -32768LL;
+    uint16_t s = (uint16_t)(int16_t)v;
+    dst[0] = (uint8_t)(s & 0xFFu);
+    dst[1] = (uint8_t)((s >> 8) & 0xFFu);
+  } else if (sub == 3) {
+    int64_t v = llrint((double)f * 8388608.0);
+    if (v > 8388607LL) v = 8388607LL;
+    if (v < -8388608LL) v = -8388608LL;
+    uint32_t s = (uint32_t)(int32_t)v;
+    dst[0] = (uint8_t)(s & 0xFFu);
+    dst[1] = (uint8_t)((s >> 8) & 0xFFu);
+    dst[2] = (uint8_t)((s >> 16) & 0xFFu);
+  } else {
+    uint32_t s;
+    if (bit_res > 0 && bit_res <= 24) {
+      /* 24-in-32: MSB-aligned with zero low byte per UAC2 Type I spec. */
+      int64_t v = llrint((double)f * 8388608.0);
+      if (v > 8388607LL) v = 8388607LL;
+      if (v < -8388608LL) v = -8388608LL;
+      s = ((uint32_t)(int32_t)v) << 8;
+    } else {
+      int64_t v = llrint((double)f * 2147483648.0);
+      if (v > 2147483647LL) v = 2147483647LL;
+      if (v < -2147483648LL) v = -2147483648LL;
+      s = (uint32_t)(int32_t)v;
+    }
+    dst[0] = (uint8_t)(s & 0xFFu);
+    dst[1] = (uint8_t)((s >> 8) & 0xFFu);
+    dst[2] = (uint8_t)((s >> 16) & 0xFFu);
+    dst[3] = (uint8_t)((s >> 24) & 0xFFu);
   }
 }
 
@@ -121,6 +161,7 @@ static size_t convert_frames(usb_ctx_t *c, size_t src_frames) {
   int sch = c->src_chans;
   int och = c->out_chans;
   int sub = c->subslot;
+  int bit_res = c->alt.bit_resolution;
   size_t frames = src_frames;
   if (frames > c->pcm_buf_frames) frames = c->pcm_buf_frames;
   if (frames == 0) return 0;
@@ -128,7 +169,7 @@ static size_t convert_frames(usb_ctx_t *c, size_t src_frames) {
   /* Digital volume: ramp linearly from the previous gain to the target over
    * this chunk (~10 ms) so rapid volume-key / slider changes don't click or
    * produce zipper noise.  At unity gain the multiply is skipped (bit-perfect). */
-  double target = (double)atomic_load(&c->gain_milli) / 1000.0;
+  double target = (double)atomic_load(&c->gain_ppm) / 1000000.0;
   double g = c->cur_gain;
   double step = (target - g) / (double)frames;
   const int unity = (target == 1.0 && g == 1.0);
@@ -137,14 +178,14 @@ static size_t convert_frames(usb_ctx_t *c, size_t src_frames) {
     float gain = unity ? 1.0f : (float)g;
     if (sch == 1 && och == 2) {
       float f = in[i] * gain;
-      write_sample(out, f, sub);
+      write_sample(out, f, sub, bit_res);
       out += sub;
-      write_sample(out, f, sub);
+      write_sample(out, f, sub, bit_res);
       out += sub;
     } else {
       for (int ch = 0; ch < och; ch++) {
         float f = ((ch < sch) ? in[i * (size_t)sch + (size_t)ch] : 0.0f) * gain;
-        write_sample(out, f, sub);
+        write_sample(out, f, sub, bit_res);
         out += sub;
       }
     }
@@ -318,7 +359,7 @@ int usb_producer_cmd(usb_ctx_t *c, usb_cmd_type_t type, uint32_t channel,
 /* Public API                                                          */
 /* ------------------------------------------------------------------ */
 
-void usb_close(void) {
+static void usb_close_locked(int reset_hw_vol) {
   usb_ctx_t *c = &g_usb;
   if (!c->opened) return;
 
@@ -333,16 +374,17 @@ void usb_close(void) {
   iso_stop_thread(c);
   usb_producer_stop(c);
 
-  if (c->fd >= 0 && c->alt.iface_num) {
+  if (c->fd >= 0 && c->alt_iface_valid) {
     uac_set_interface_ioctl(c->fd, c->alt.iface_num, 0);
   }
 
-  /* Reset the DAC Feature Unit volume to its maximum before handing the
-   * device back: exclusive hardware-volume mode may have left it low, which
-   * would otherwise make subsequent shared (system) playback sound tiny.
-   * Isochronous streaming has already stopped and alt 0 is selected here, so
-   * raising the hardware volume cannot cause an audible burst. */
-  if (c->fd >= 0 && c->profile.fu_id && c->profile.has_volume) {
+  /* Only restore DAC Feature Unit volume to max when explicitly handing the
+   * device back to Android shared audio (never during track format switches,
+   * where resetting to 0 dB could cause a full-volume blast on reopen). */
+  if (reset_hw_vol && c->fd >= 0 && c->profile.fu_id && c->profile.has_volume) {
+    if (c->profile.has_mute) {
+      uac_set_mute(c->fd, &c->profile, 0);
+    }
     uac_set_volume(c->fd, &c->profile, c->profile.vol_max_256db);
   }
 
@@ -357,6 +399,7 @@ void usb_close(void) {
   c->pcm_buf_frames = 0;
 
   c->opened = 0;
+  c->alt_iface_valid = 0;
   c->fd = -1;
   atomic_store(&c->channel, 0);
   atomic_store(&c->paused, 0);
@@ -365,26 +408,67 @@ void usb_close(void) {
   atomic_store(&c->state, USB_STATE_CLOSED);
 }
 
+void usb_close(void) {
+  pthread_mutex_lock(&g_lifecycle_lock);
+  usb_close_locked(1);
+  pthread_mutex_unlock(&g_lifecycle_lock);
+}
+
+void usb_close_keep_volume(void) {
+  pthread_mutex_lock(&g_lifecycle_lock);
+  usb_close_locked(0);
+  pthread_mutex_unlock(&g_lifecycle_lock);
+}
+
+static int16_t map_app_vol_to_hw_256db(double v, int16_t min_v, int16_t max_v) {
+  if (v < 0.0) v = 0.0;
+  if (v > 1.0) v = 1.0;
+  /* Clamp effective control window to top 60 dB so DACs reporting -128..0 dB
+   * don't turn the bottom 60% of the slider into dead silence. */
+  int32_t eff_min = min_v;
+  int32_t floor_60db = (int32_t)max_v - 60 * 256;
+  if (eff_min < floor_60db) eff_min = floor_60db;
+  if (v <= 0.0) return min_v;
+  int32_t val = eff_min + (int32_t)llrint((double)((int32_t)max_v - eff_min) * v);
+  if (val < min_v) val = min_v;
+  if (val > max_v) val = max_v;
+  return (int16_t)val;
+}
+
 int usb_open(int fd, int32_t src_rate, int32_t src_chans, int32_t src_bits,
              uint32_t bass_channel) {
+  pthread_mutex_lock(&g_lifecycle_lock);
   usb_ctx_t *c = &g_usb;
-  if (fd < 0) return USB_ERR_NO_FD;
-  if (c->opened) usb_close();
+  if (fd < 0) {
+    pthread_mutex_unlock(&g_lifecycle_lock);
+    return USB_ERR_NO_FD;
+  }
+  if (c->opened) usb_close_locked(0);
   if (src_rate <= 0 || src_chans <= 0 || src_chans > 2) {
+    pthread_mutex_unlock(&g_lifecycle_lock);
     return USB_ERR_UNSUPPORTED_FORMAT;
   }
   if (src_bits <= 16) src_bits = 16;
   else if (src_bits <= 24) src_bits = 24;
   else src_bits = 32;
 
-  if (usb_bass_resolve(c) != 0) return USB_ERR_LIB_UNAVAILABLE;
+  if (usb_bass_resolve(c) != 0) {
+    pthread_mutex_unlock(&g_lifecycle_lock);
+    return USB_ERR_LIB_UNAVAILABLE;
+  }
 
-  uint8_t desc[4096];
+  uint8_t *desc = (uint8_t *)malloc(16384);
+  if (!desc) {
+    pthread_mutex_unlock(&g_lifecycle_lock);
+    return USB_ERR_NO_MEMORY;
+  }
   size_t desc_len = 0;
   uint16_t vid = 0, pid = 0;
-  int r = uac_read_descriptors(fd, &vid, &pid, desc, sizeof(desc), &desc_len);
+  int r = uac_read_descriptors(fd, &vid, &pid, desc, 16384, &desc_len);
   if (r != 0) {
     LOGW("read descriptors failed: %d", r);
+    free(desc);
+    pthread_mutex_unlock(&g_lifecycle_lock);
     return USB_ERR_UNSUPPORTED_DEVICE;
   }
 
@@ -403,8 +487,11 @@ int usb_open(int fd, int32_t src_rate, int32_t src_chans, int32_t src_bits,
          r, desc_len, desc_len > 0 ? desc[0] : 0, desc_len > 1 ? desc[1] : 0,
          desc_len >= 4 ? (unsigned)(desc[2] | (desc[3] << 8)) : 0, speed_ok,
          hs);
+    free(desc);
+    pthread_mutex_unlock(&g_lifecycle_lock);
     return r;
   }
+  free(desc);
   c->profile.vid = vid;
   c->profile.pid = pid;
   snprintf(c->profile.name, sizeof(c->profile.name), "USB DAC %04X:%04X", vid,
@@ -424,6 +511,7 @@ int usb_open(int fd, int32_t src_rate, int32_t src_chans, int32_t src_bits,
                        (uint8_t)src_bits, &alt_index, &subslot);
   if (r != USB_OK) {
     LOGW("no matching alt for %dHz/%dch/%dbit", src_rate, src_chans, src_bits);
+    pthread_mutex_unlock(&g_lifecycle_lock);
     return r;
   }
   c->alt_index = alt_index;
@@ -444,24 +532,60 @@ int usb_open(int fd, int32_t src_rate, int32_t src_chans, int32_t src_bits,
     if (sr != 0) {
       LOGW("set rate %d failed: %d", src_rate, sr);
       if (!rate_known) {
+        pthread_mutex_unlock(&g_lifecycle_lock);
         return USB_ERR_SET_RATE_FAILED;
       }
     }
   }
   if (uac_set_interface_ioctl(fd, c->alt.iface_num, c->alt.alt_setting) != 0) {
     LOGW("set alt %u/%u failed", c->alt.iface_num, c->alt.alt_setting);
+    pthread_mutex_unlock(&g_lifecycle_lock);
     return USB_ERR_ALT_SETTING_FAILED;
   }
+  c->alt_iface_valid = 1;
 
-  /* Feature Unit hardware volume. */
+  /* Feature Unit hardware volume: probe and apply initial volume BEFORE
+   * prefilling or submitting any ISO URBs so there is zero full-volume blast
+   * and zero 120 ms flush skip on hardware->digital fallback. */
   c->hw_volume_256db = 0;
   if (c->profile.fu_id && c->profile.has_volume) {
-    if (uac_query_volume_range(fd, &c->profile) == 0) {
+    if (uac_query_volume_range(fd, &c->profile) == 0 &&
+        c->profile.vol_max_256db > c->profile.vol_min_256db) {
       int16_t v = 0;
       if (uac_get_volume(fd, &c->profile, &v) == 0) c->hw_volume_256db = v;
       else c->hw_volume_256db = c->profile.vol_max_256db;
     } else {
       c->profile.has_volume = 0;
+    }
+  }
+
+  int prefer_digital = atomic_load(&c->prefer_digital_vol);
+  int init_vol_milli = atomic_load(&c->init_hw_vol_milli);
+  if (prefer_digital || !c->profile.has_volume) {
+    /* Digital volume active (explicit or fallback): ensure gain_ppm is set
+     * BEFORE prefill starts; raise DAC hardware volume to 0 dB if present. */
+    if (!prefer_digital && !c->profile.has_volume) {
+      atomic_store(&c->gain_ppm, atomic_load(&c->fallback_gain_ppm));
+    }
+    if (c->profile.fu_id && c->profile.has_volume) {
+      if (c->profile.has_mute) uac_set_mute(fd, &c->profile, 0);
+      if (uac_set_volume(fd, &c->profile, c->profile.vol_max_256db) == 0) {
+        c->hw_volume_256db = c->profile.vol_max_256db;
+      }
+    }
+  } else {
+    /* Hardware volume mode: unity software gain + set DAC volume immediately. */
+    atomic_store(&c->gain_ppm, 1000000);
+    if (init_vol_milli >= 0) {
+      double app_v = (double)init_vol_milli / 1000.0;
+      int16_t target_hw = map_app_vol_to_hw_256db(
+          app_v, c->profile.vol_min_256db, c->profile.vol_max_256db);
+      if (uac_set_volume(fd, &c->profile, target_hw) == 0) {
+        c->hw_volume_256db = target_hw;
+      }
+      if (c->profile.has_mute) {
+        uac_set_mute(fd, &c->profile, init_vol_milli == 0 ? 1 : 0);
+      }
     }
   }
 
@@ -478,7 +602,16 @@ int usb_open(int fd, int32_t src_rate, int32_t src_chans, int32_t src_bits,
   c->src_bits = (uint8_t)src_bits;
   c->subslot = subslot;
   c->frame_bytes = (int64_t)c->out_chans * subslot;
-  c->uframes_per_sec = hs ? 8000 : 1000;
+  uint8_t iv = c->alt.out_interval > 0 ? c->alt.out_interval : 1;
+  int iv_shift = (int)iv - 1;
+  if (hs) {
+    if (iv_shift > 12) iv_shift = 12;
+    c->uframes_per_sec = 8000 >> iv_shift;
+  } else {
+    if (iv_shift > 9) iv_shift = 9;
+    c->uframes_per_sec = 1000 >> iv_shift;
+  }
+  if (c->uframes_per_sec < 1) c->uframes_per_sec = 1;
   c->frames_per_uframe = (double)src_rate / (double)c->uframes_per_sec;
   c->has_feedback = (c->alt.ep_feedback != 0);
   c->feedback_valid = 0;
@@ -502,6 +635,8 @@ int usb_open(int fd, int32_t src_rate, int32_t src_chans, int32_t src_bits,
   if (ring_frames < 4096) ring_frames = 4096;
   if (ring_init(&c->ring, ring_frames * (size_t)c->frame_bytes,
                 (size_t)c->frame_bytes) != 0) {
+    c->alt_iface_valid = 0;
+    pthread_mutex_unlock(&g_lifecycle_lock);
     return USB_ERR_NO_MEMORY;
   }
   c->opened = 1;
@@ -514,7 +649,8 @@ int usb_open(int fd, int32_t src_rate, int32_t src_chans, int32_t src_bits,
   c->float_buf = (uint8_t *)malloc(c->float_buf_cap);
   c->pcm_buf = (uint8_t *)malloc(c->pcm_buf_cap);
   if (!c->float_buf || !c->pcm_buf || iso_alloc(c) != USB_OK) {
-    usb_close();
+    usb_close_locked(0);
+    pthread_mutex_unlock(&g_lifecycle_lock);
     return USB_ERR_NO_MEMORY;
   }
 
@@ -528,7 +664,7 @@ int usb_open(int fd, int32_t src_rate, int32_t src_chans, int32_t src_bits,
   atomic_store(&c->frames_consumed, 0);
   /* Start from the current digital-volume target so the prefill is already
    * at the right level (no fade-in at track start). */
-  c->cur_gain = (double)atomic_load(&c->gain_milli) / 1000.0;
+  c->cur_gain = (double)atomic_load(&c->gain_ppm) / 1000000.0;
   /* Output fade always starts silent and fades in on usb_start(). */
   c->out_gain = 0.0;
   atomic_store(&c->eof, 0);
@@ -545,11 +681,13 @@ int usb_open(int fd, int32_t src_rate, int32_t src_chans, int32_t src_bits,
   atomic_store(&c->running, 1);
 
   if (usb_producer_start(c) != 0) {
-    usb_close();
+    usb_close_locked(0);
+    pthread_mutex_unlock(&g_lifecycle_lock);
     return USB_ERR_NO_MEMORY;
   }
   if (iso_start_thread(c) != 0) {
-    usb_close();
+    usb_close_locked(0);
+    pthread_mutex_unlock(&g_lifecycle_lock);
     return USB_ERR_NO_MEMORY;
   }
 
@@ -562,14 +700,22 @@ int usb_open(int fd, int32_t src_rate, int32_t src_chans, int32_t src_bits,
     usb_sleep_ms(1);
   }
 
+  pthread_mutex_unlock(&g_lifecycle_lock);
   return USB_OK;
 }
 
 int usb_start(void) {
+  pthread_mutex_lock(&g_lifecycle_lock);
   usb_ctx_t *c = &g_usb;
-  if (!c->opened) return USB_ERR_NO_FD;
+  if (!c->opened) {
+    pthread_mutex_unlock(&g_lifecycle_lock);
+    return USB_ERR_NO_FD;
+  }
   int err = atomic_load(&c->error_code);
-  if (err != 0) return err;
+  if (err != 0) {
+    pthread_mutex_unlock(&g_lifecycle_lock);
+    return err;
+  }
   atomic_store(&c->paused, 0);
   atomic_store(&c->started, 1);
   if (atomic_load(&c->state) != USB_STATE_ERROR) {
@@ -578,12 +724,17 @@ int usb_start(void) {
   pthread_mutex_lock(&c->cmd_lock);
   pthread_cond_broadcast(&c->prod_cond);
   pthread_mutex_unlock(&c->cmd_lock);
+  pthread_mutex_unlock(&g_lifecycle_lock);
   return 0;
 }
 
 int usb_pause(void) {
+  pthread_mutex_lock(&g_lifecycle_lock);
   usb_ctx_t *c = &g_usb;
-  if (!c->opened) return USB_ERR_NO_FD;
+  if (!c->opened) {
+    pthread_mutex_unlock(&g_lifecycle_lock);
+    return USB_ERR_NO_FD;
+  }
   atomic_store(&c->paused, 1);
   if (atomic_load(&c->state) != USB_STATE_ERROR) {
     atomic_store(&c->state, USB_STATE_PAUSED);
@@ -591,47 +742,75 @@ int usb_pause(void) {
   pthread_mutex_lock(&c->cmd_lock);
   pthread_cond_broadcast(&c->prod_cond);
   pthread_mutex_unlock(&c->cmd_lock);
+  pthread_mutex_unlock(&g_lifecycle_lock);
   return 0;
 }
 
 int usb_seek(double seconds) {
+  pthread_mutex_lock(&g_lifecycle_lock);
   usb_ctx_t *c = &g_usb;
-  if (!c->opened) return USB_ERR_NO_FD;
-  if (!(seconds >= 0.0) || !isfinite(seconds)) return -1;
-  return usb_producer_cmd(c, USB_CMD_SEEK, 0, seconds);
+  if (!c->opened) {
+    pthread_mutex_unlock(&g_lifecycle_lock);
+    return USB_ERR_NO_FD;
+  }
+  if (!(seconds >= 0.0) || !isfinite(seconds)) {
+    pthread_mutex_unlock(&g_lifecycle_lock);
+    return -1;
+  }
+  int r = usb_producer_cmd(c, USB_CMD_SEEK, 0, seconds);
+  pthread_mutex_unlock(&g_lifecycle_lock);
+  return r;
 }
 
 int usb_flush(void) {
+  pthread_mutex_lock(&g_lifecycle_lock);
   usb_ctx_t *c = &g_usb;
-  if (!c->opened) return USB_ERR_NO_FD;
-  return usb_producer_cmd(c, USB_CMD_FLUSH, 0, 0.0);
+  if (!c->opened) {
+    pthread_mutex_unlock(&g_lifecycle_lock);
+    return USB_ERR_NO_FD;
+  }
+  int r = usb_producer_cmd(c, USB_CMD_FLUSH, 0, 0.0);
+  pthread_mutex_unlock(&g_lifecycle_lock);
+  return r;
 }
 
 int usb_set_channel(uint32_t bass_channel) {
+  pthread_mutex_lock(&g_lifecycle_lock);
   usb_ctx_t *c = &g_usb;
-  if (!c->opened) return USB_ERR_NO_FD;
-  return usb_producer_cmd(c, USB_CMD_SET_CHANNEL, bass_channel, 0.0);
+  if (!c->opened) {
+    pthread_mutex_unlock(&g_lifecycle_lock);
+    return USB_ERR_NO_FD;
+  }
+  int r = usb_producer_cmd(c, USB_CMD_SET_CHANNEL, bass_channel, 0.0);
+  pthread_mutex_unlock(&g_lifecycle_lock);
+  return r;
 }
 
 int usb_is_started(void) {
+  if (pthread_mutex_trylock(&g_lifecycle_lock) != 0) return 0;
   usb_ctx_t *c = &g_usb;
-  if (!c->opened) return 0;
-  if (!atomic_load(&c->started)) return 0;
-  return atomic_load(&c->paused) ? 0 : 1;
+  int r = 0;
+  if (c->opened && atomic_load(&c->started) && !atomic_load(&c->paused)) r = 1;
+  pthread_mutex_unlock(&g_lifecycle_lock);
+  return r;
 }
 
 int usb_is_drained(void) {
+  if (pthread_mutex_trylock(&g_lifecycle_lock) != 0) return 0;
   usb_ctx_t *c = &g_usb;
-  if (!c->opened) return 0;
-  if (!atomic_load(&c->eof)) return 0;
-  if (ring_frames_avail(&c->ring) > 0) return 0;
+  if (!c->opened || !atomic_load(&c->eof) || ring_frames_avail(&c->ring) > 0) {
+    pthread_mutex_unlock(&g_lifecycle_lock);
+    return 0;
+  }
   int64_t now = usb_now_ms();
   int64_t dl = atomic_load(&c->drain_deadline_ms);
   if (dl == 0) {
     dl = now + USB_DRAIN_GUARD_MS;
     atomic_store(&c->drain_deadline_ms, dl);
   }
-  return now >= dl ? 1 : 0;
+  int done = now >= dl ? 1 : 0;
+  pthread_mutex_unlock(&g_lifecycle_lock);
+  return done;
 }
 
 int usb_get_state(void) {
@@ -671,14 +850,19 @@ int usb_get_dup_frames(void) {
 }
 
 int usb_get_buffered_frames(void) {
+  if (pthread_mutex_trylock(&g_lifecycle_lock) != 0) return 0;
   usb_ctx_t *c = &g_usb;
-  if (!c->opened) return 0;
-  return (int)ring_frames_avail(&c->ring);
+  int frames = c->opened ? (int)ring_frames_avail(&c->ring) : 0;
+  pthread_mutex_unlock(&g_lifecycle_lock);
+  return frames;
 }
 
 int usb_has_hw_volume(void) {
+  if (pthread_mutex_trylock(&g_lifecycle_lock) != 0) return 0;
   usb_ctx_t *c = &g_usb;
-  return (c->opened && c->profile.fu_id && c->profile.has_volume) ? 1 : 0;
+  int has = (c->opened && c->profile.fu_id && c->profile.has_volume) ? 1 : 0;
+  pthread_mutex_unlock(&g_lifecycle_lock);
+  return has;
 }
 
 int usb_get_volume(void) {
@@ -694,19 +878,30 @@ int usb_get_volume_max(void) {
 }
 
 int usb_set_volume(int vol_256db) {
+  pthread_mutex_lock(&g_lifecycle_lock);
   usb_ctx_t *c = &g_usb;
-  if (!c->opened || !c->profile.fu_id || !c->profile.has_volume) return -1;
+  if (!c->opened || !c->profile.fu_id || !c->profile.has_volume) {
+    pthread_mutex_unlock(&g_lifecycle_lock);
+    return -1;
+  }
   if (vol_256db < c->profile.vol_min_256db) vol_256db = c->profile.vol_min_256db;
   if (vol_256db > c->profile.vol_max_256db) vol_256db = c->profile.vol_max_256db;
   int r = uac_set_volume(c->fd, &c->profile, (int16_t)vol_256db);
   if (r == 0) c->hw_volume_256db = vol_256db;
+  pthread_mutex_unlock(&g_lifecycle_lock);
   return r;
 }
 
 int usb_set_mute(int mute) {
+  pthread_mutex_lock(&g_lifecycle_lock);
   usb_ctx_t *c = &g_usb;
-  if (!c->opened || !c->profile.fu_id || !c->profile.has_mute) return -1;
-  return uac_set_mute(c->fd, &c->profile, mute);
+  if (!c->opened || !c->profile.fu_id || !c->profile.has_mute) {
+    pthread_mutex_unlock(&g_lifecycle_lock);
+    return -1;
+  }
+  int r = uac_set_mute(c->fd, &c->profile, mute);
+  pthread_mutex_unlock(&g_lifecycle_lock);
+  return r;
 }
 
 void usb_enable_pcm_crc(int enable) {

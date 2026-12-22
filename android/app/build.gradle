@@ -131,6 +131,7 @@ tasks.register("buildUsbExclusiveNativeLib", Exec) {
                 "-Wall",
                 "-Wextra",
                 "-Wno-unused-parameter",
+                "-Wl,-z,max-page-size=16384",
                 "-Wl,-soname,libcoriander_usb.so",
                 "-o", outFile
         ] + srcs + ["-llog", "-ldl", "-lm"])

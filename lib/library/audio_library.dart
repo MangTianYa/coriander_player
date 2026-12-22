@@ -129,7 +129,7 @@ class AudioLibrary {
 
   /// must call [initFromIndex]
   static AudioLibrary get instance {
-    _instance ?? AudioLibrary._([]);
+    _instance ??= AudioLibrary._([]);
     return _instance!;
   }
 
@@ -361,7 +361,7 @@ class AudioLibrary {
         return false;
       }
     }
-    await hideAudio(audio);
+    await hideDeletedAudio(audio);
     return true;
   }
 
@@ -471,6 +471,22 @@ class Audio {
     return path;
   }
 
+  static List<String> _splitArtists(String artist) {
+    final separators = AppSettings.instance.artistSeparator
+        .where((s) => s.isNotEmpty)
+        .toList();
+    if (separators.isEmpty) {
+      final trimmed = artist.trim();
+      return trimmed.isEmpty ? const [] : [trimmed];
+    }
+    final pattern = separators.map(RegExp.escape).join("|");
+    return artist
+        .split(RegExp(pattern))
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+  }
+
   /// 以“、”和“/”分割艺术家，会把名称中带有这些符号的艺术家分割。
   /// 暂时想不到别的方法。
   Audio(
@@ -492,9 +508,7 @@ class Audio {
     this.replayGainTrackPeak,
     this.replayGainAlbumGain,
     this.replayGainAlbumPeak,
-  }) : splitedArtists = artist.split(
-          RegExp(AppSettings.instance.artistSplitPattern),
-        );
+  }) : splitedArtists = _splitArtists(artist);
 
   factory Audio.fromMap(Map map) => Audio(
         map["title"],
@@ -692,7 +706,8 @@ class Artist {
 
   /// 只能用在artist detail page
   /// 200*200
-  Future<ImageProvider?> get picture => works.first.mediumCover;
+  Future<ImageProvider?> get picture =>
+      works.isEmpty ? Future.value(null) : works.first.mediumCover;
 
   Artist({required this.name});
 }
@@ -708,7 +723,8 @@ class Album {
 
   /// 只能用在album detail page
   /// 200*200
-  Future<ImageProvider?> get cover => works.first.mediumCover;
+  Future<ImageProvider?> get cover =>
+      works.isEmpty ? Future.value(null) : works.first.mediumCover;
 
   Album({required this.name});
 }

@@ -62,6 +62,7 @@ class _LyricHorizontalScrollAreaState
   final scrollController = ScrollController();
   final lyricService = PlayService.instance.lyricService;
   late StreamSubscription lyricLineStreamSubscription;
+  Timer? _scrollDelayTimer;
 
   var currContent = "Enjoy Music";
 
@@ -80,7 +81,7 @@ class _LyricHorizontalScrollAreaState
     }
 
     lyricLineStreamSubscription = lyricService.lyricLineStream.listen((line) {
-      if (widget.lyric.lines.isEmpty) return;
+      if (line < 0 || line >= widget.lyric.lines.length) return;
       final currLine = widget.lyric.lines[line];
 
       setState(() {
@@ -94,22 +95,24 @@ class _LyricHorizontalScrollAreaState
       });
 
       /// 减去启动延时和滚动结束停留时间
-      late final Duration lastTime;
+      Duration lastTime = Duration.zero;
       if (currLine is LrcLine) {
         lastTime = currLine.length - waitFor - waitFor;
       } else if (currLine is SyncLyricLine) {
         lastTime = currLine.length - waitFor - waitFor;
       }
 
+      _scrollDelayTimer?.cancel();
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!scrollController.hasClients) return;
+        if (!mounted || !scrollController.hasClients) return;
 
         scrollController.jumpTo(0);
         if (scrollController.position.maxScrollExtent > 0) {
-          if (lastTime.isNegative) return;
+          if (lastTime.isNegative || lastTime == Duration.zero) return;
 
-          Future.delayed(waitFor, () {
-            if (!scrollController.hasClients) return;
+          _scrollDelayTimer?.cancel();
+          _scrollDelayTimer = Timer(waitFor, () {
+            if (!mounted || !scrollController.hasClients) return;
 
             scrollController.animateTo(
               scrollController.position.maxScrollExtent,
@@ -144,8 +147,9 @@ class _LyricHorizontalScrollAreaState
 
   @override
   void dispose() {
-    super.dispose();
+    _scrollDelayTimer?.cancel();
     lyricLineStreamSubscription.cancel();
     scrollController.dispose();
+    super.dispose();
   }
 }

@@ -151,10 +151,14 @@ class PlaybackService extends ChangeNotifier {
     _applyVolumeBalance();
   }
 
+  /// 当前音量平衡是否因 USB 独占硬件音量（位完美）模式而被旁路。
+  bool get volumeBalanceBypassedByExclusive =>
+      Platform.isAndroid && _exclusiveMode.value && !_player.usbUsesDigitalVolume;
+
   /// 计算并应用当前曲目的音量平衡增益；若尚无数据则请求后台分析（当前曲目优先）。
   void _applyVolumeBalance() {
-    // USB 独占（位完美）期间旁路音量平衡：任何软件增益都会破坏位完美
-    if (Platform.isAndroid && _exclusiveMode.value) {
+    // USB 独占硬件音量（位完美）期间旁路音量平衡；数字音量模式允许叠加平衡增益。
+    if (volumeBalanceBypassedByExclusive) {
       balanceAnalyzing.value = false;
       _setBalanceGain(null);
       return;
@@ -393,7 +397,7 @@ class PlaybackService extends ChangeNotifier {
     if ((fraction - _player.volumeDsp).abs() < 0.005) return;
     _player.setVolumeDsp(fraction);
     _pref.volumeDsp = fraction;
-    notifyListeners();
+    volumeDspNotifier.value = _player.volumeDsp;
     AppPreference.instance.save();
   }
 
@@ -417,6 +421,8 @@ class PlaybackService extends ChangeNotifier {
     usbDevicesRevision.value++;
     if (!event.isDetached) return;
     final wasExclusive = _exclusiveMode.value || _player.exclusiveMode;
+    // 若当前处于独占模式但拔出的不是当前独占的设备（例如 USB Hub 上另接的麦克风），忽略之
+    if (wasExclusive && !event.isActiveDevice) return;
     _player.onUsbDeviceDetached();
     _exclusiveMode.value = _player.exclusiveMode;
     usbStatus.value = null;
@@ -424,6 +430,7 @@ class PlaybackService extends ChangeNotifier {
       _pref.androidUsbExclusive = false;
       AppPreference.instance.save();
       _usbBridge.release();
+      _applyVolumeBalance();
       // 已回退共享输出：系统媒体音量对齐到应用音量
       _pushSystemVolume(_player.volumeDsp);
       showTextOnSnackBar("USB DAC 已断开，已切换为共享输出播放");
@@ -457,7 +464,7 @@ class PlaybackService extends ChangeNotifier {
     if ((frac - _player.volumeDsp).abs() < 0.001) return;
     _player.setVolumeDsp(frac);
     _pref.volumeDsp = frac;
-    notifyListeners();
+    volumeDspNotifier.value = _player.volumeDsp;
     AppPreference.instance.save();
   }
 
@@ -516,7 +523,17 @@ class PlaybackService extends ChangeNotifier {
 
   PlayerState get playerState => _player.playerState;
 
+  /// 独立的音量通知器：底栏滑块、播放页滑块与系统音量键同步共用，
+  /// 避免调音量时触发整个 PlaybackService 的 notifyListeners()（防止列表自动滚回）。
+  late final ValueNotifier<double> volumeDspNotifier =
+      ValueNotifier(_player.volumeDsp);
+
   double get volumeDsp => _player.volumeDsp;
+
+  /// 设置音频焦点短暂 duck（USB 独占下收到导航/通知提示时压低输出音量）。
+  void setAudioFocusDucking(bool ducked) {
+    _player.setDucking(ducked);
+  }
 
   /// 设置音量。
   ///
@@ -525,13 +542,18 @@ class PlaybackService extends ChangeNotifier {
   ///   与手机音量键双向同步；
   /// - 安卓 USB 独占：数字音量模式换算为解码端增益并同步系统媒体音量；
   ///   硬件音量模式映射到 DAC Feature Unit（位完美）。
-  void setVolumeDsp(double volume) {
-    _player.setVolumeDsp(volume);
-    _pref.volumeDsp = volume;
+  void setVolumeDsp(double volume, {bool save = false, bool pushSystem = true}) {
+    final clamped = volume.isFinite ? volume.clamp(0.0, 1.0).toDouble() : 1.0;
+    _player.setVolumeDsp(clamped);
+    _pref.volumeDsp = _player.volumeDsp;
+    volumeDspNotifier.value = _player.volumeDsp;
+    if (save) {
+      AppPreference.instance.save();
+    }
     if (!Platform.isAndroid) return;
     if (_exclusiveMode.value && !_player.usbUsesDigitalVolume) {
-      _player.setUsbHwVolume(volume);
-    } else {
+      _player.setUsbHwVolume(_player.volumeDsp);
+    } else if (pushSystem) {
       _pushSystemVolume(_player.volumeDsp);
     }
   }
@@ -555,6 +577,7 @@ class PlaybackService extends ChangeNotifier {
     _player.setUsbDigitalVolume(enabled);
     _usbSystemVolumeSynced = false;
     if (Platform.isAndroid && _exclusiveMode.value) {
+      _applyVolumeBalance();
       if (_player.usbUsesDigitalVolume) {
         _syncSystemVolumeFromApp();
       } else {
@@ -620,7 +643,10 @@ class PlaybackService extends ChangeNotifier {
     bool resumePlay = false,
   }) {
     try {
-      setVolumeDsp(AppPreference.instance.playbackPref.volumeDsp);
+      setVolumeDsp(
+        AppPreference.instance.playbackPref.volumeDsp,
+        pushSystem: false,
+      );
       _applyVolumeBalance();
 
       final restoring = resumePosition != null;
@@ -819,6 +845,42 @@ class PlaybackService extends ChangeNotifier {
     _pref.lastPlayedPlaylistBackupPaths = const [];
     _pref.lastPlayedShuffle = false;
     _pref.lastPlayedPlaying = false;
+  }
+
+  /// 从当前播放队列（含随机备份队列）移除已隐藏或已删除的曲目；
+  /// 若该曲目正在播放，则在更新后的队列中切换到下一首，队列为空时暂停。
+  void removeAudioFromQueue(Audio audio) {
+    final wasPlayingThis = nowPlaying?.path == audio.path;
+    final wasPlaying = playerState == PlayerState.playing;
+    final current = List<Audio>.from(playlist.value);
+    final removedIdx = current.indexWhere((a) => a.path == audio.path);
+    current.removeWhere((a) => a.path == audio.path);
+    _playlistBackup.removeWhere((a) => a.path == audio.path);
+
+    if (removedIdx < 0 && !wasPlayingThis) return;
+
+    playlist.value = current;
+    if (current.isEmpty) {
+      _playlistIndex = 0;
+      pause();
+      nowPlaying = null;
+      balanceAnalyzing.value = false;
+      _setBalanceGain(null);
+      notifyListeners();
+      return;
+    }
+
+    if (wasPlayingThis) {
+      final nextIdx =
+          removedIdx >= 0 ? removedIdx % current.length : 0;
+      _loadAndPlay(nextIdx, current);
+      if (!wasPlaying) pause();
+    } else if (removedIdx >= 0 && removedIdx < playlistIndex) {
+      _playlistIndex = playlistIndex - 1;
+      notifyListeners();
+    } else {
+      notifyListeners();
+    }
   }
 
   /// 把当前播放的乐曲、进度、播放列表与播放状态记录到偏好设置中，

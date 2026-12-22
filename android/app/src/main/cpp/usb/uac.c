@@ -123,7 +123,10 @@ int uac_parse_config(const uint8_t *cfg, size_t len, uint8_t speed,
                cur_subclass == USB_SUBCLASS_AUDIOCONTROL);
       in_as = (cur_class == USB_CLASS_AUDIO &&
                cur_subclass == USB_SUBCLASS_AUDIOSTREAMING);
-      if (in_ac && out->ac_iface == 0) out->ac_iface = cur_iface;
+      if (in_ac && !out->ac_iface_set) {
+        out->ac_iface = cur_iface;
+        out->ac_iface_set = 1;
+      }
       if (in_as) {
         pending_active = 1;
         pending.iface_num = cur_iface;
@@ -135,8 +138,8 @@ int uac_parse_config(const uint8_t *cfg, size_t len, uint8_t speed,
       if (in_ac) {
         if (subtype == UAC_AC_HEADER && blen >= 5) {
           uint16_t bcd = uac_rd16(cfg + pos + 3);
-          if (bcd == 0x0200) out->uac_version = 2;
-          else if (bcd == 0x0100) out->uac_version = 1;
+          if (bcd >= 0x0200) out->uac_version = 2;
+          else if (bcd >= 0x0100) out->uac_version = 1;
         } else if (subtype == UAC_AC_CLOCK_SOURCE && blen >= 8) {
           if (out->uac_version >= 2 && clock_count < 4) {
             clocks[clock_count].id = cfg[pos + 3];
@@ -155,18 +158,68 @@ int uac_parse_config(const uint8_t *cfg, size_t len, uint8_t speed,
         } else if (subtype == UAC_AC_FEATURE_UNIT && blen >= 6) {
           uint8_t unit_id = cfg[pos + 3];
           uint8_t has_mute = 0, has_volume = 0;
+          uint8_t vol_per_ch = 0, mute_per_ch = 0, vol_ch = 2;
           if (out->uac_version >= 2) {
-            if (blen >= 9) {
+            /* UAC2 Feature Unit: bmaControls[] are 4 bytes each, starting at
+             * offset 5 (master = [0], ch1 = [1], ch2 = [2], ...).
+             * D1..D0 = Mute (0x03 = RW), D3..D2 = Volume (0x0C = RW). */
+            int num_ctrl = (blen >= 6) ? (int)((blen - 6) / 4) : 0;
+            if (num_ctrl >= 1 && pos + 5 + 4 <= total) {
               uint32_t master = uac_rd32(cfg + pos + 5);
-              has_mute = (master & 0x01) ? 1 : 0;
-              has_volume = (master & 0x02) ? 1 : 0;
+              if ((master & 0x03u) == 0x03u) has_mute = 1;
+              if ((master & 0x0Cu) == 0x0Cu) has_volume = 1;
+            }
+            if ((!has_volume || !has_mute) && num_ctrl >= 2) {
+              int ch_count = num_ctrl - 1;
+              if (ch_count > 2) ch_count = 2;
+              uint8_t ch_vol = 0, ch_mute = 0;
+              for (int ch = 1; ch <= ch_count; ch++) {
+                size_t off = pos + 5 + (size_t)ch * 4;
+                if (off + 4 <= total) {
+                  uint32_t ctrl = uac_rd32(cfg + off);
+                  if ((ctrl & 0x0Cu) == 0x0Cu) ch_vol = 1;
+                  if ((ctrl & 0x03u) == 0x03u) ch_mute = 1;
+                }
+              }
+              if (!has_volume && ch_vol) {
+                has_volume = 1;
+                vol_per_ch = 1;
+                vol_ch = (uint8_t)ch_count;
+              }
+              if (!has_mute && ch_mute) {
+                has_mute = 1;
+                mute_per_ch = 1;
+              }
             }
           } else {
             uint8_t csize = cfg[pos + 5];
             if (csize >= 1 && blen >= (uint8_t)(6 + csize)) {
               uint8_t master = cfg[pos + 6];
-              has_mute = (master & 0x01) ? 1 : 0;
-              has_volume = (master & 0x02) ? 1 : 0;
+              has_mute = (master & 0x01u) ? 1 : 0;
+              has_volume = (master & 0x02u) ? 1 : 0;
+              int num_ctrl = (int)((blen - 7) / csize);
+              if ((!has_volume || !has_mute) && num_ctrl >= 2) {
+                int ch_count = num_ctrl - 1;
+                if (ch_count > 2) ch_count = 2;
+                uint8_t ch_vol = 0, ch_mute = 0;
+                for (int ch = 1; ch <= ch_count; ch++) {
+                  size_t off = pos + 6 + (size_t)ch * csize;
+                  if (off < pos + blen) {
+                    uint8_t ctrl = cfg[off];
+                    if (ctrl & 0x02u) ch_vol = 1;
+                    if (ctrl & 0x01u) ch_mute = 1;
+                  }
+                }
+                if (!has_volume && ch_vol) {
+                  has_volume = 1;
+                  vol_per_ch = 1;
+                  vol_ch = (uint8_t)ch_count;
+                }
+                if (!has_mute && ch_mute) {
+                  has_mute = 1;
+                  mute_per_ch = 1;
+                }
+              }
             }
           }
           /* Prefer the first feature unit that exposes volume control. */
@@ -174,9 +227,14 @@ int uac_parse_config(const uint8_t *cfg, size_t len, uint8_t speed,
             out->fu_id = unit_id;
             out->has_volume = 1;
             out->has_mute = has_mute;
+            out->vol_per_channel = vol_per_ch;
+            out->mute_per_channel = mute_per_ch;
+            out->vol_channels = vol_ch;
           } else if (out->fu_id == 0) {
             out->fu_id = unit_id;
             out->has_mute = has_mute;
+            out->mute_per_channel = mute_per_ch;
+            out->vol_channels = vol_ch;
           }
         }
       } else if (in_as) {
@@ -323,6 +381,27 @@ int uac_match_format(const uac_profile_t *p, uint32_t rate, uint8_t channels,
     }
     if (!rate_ok) continue;
 
+    /* Verify endpoint max packet bandwidth can carry this sample rate. */
+    if (a->max_packet_size > 0) {
+      uint8_t iv = a->out_interval > 0 ? a->out_interval : 1;
+      int shift = iv - 1;
+      uint32_t pkts_per_sec;
+      if (p->speed) {
+        if (shift > 12) shift = 12;
+        pkts_per_sec = 8000u >> shift;
+      } else {
+        if (shift > 9) shift = 9;
+        pkts_per_sec = 1000u >> shift;
+      }
+      if (pkts_per_sec < 1) pkts_per_sec = 1;
+      uint64_t min_frames = ((uint64_t)rate + pkts_per_sec - 1u) / pkts_per_sec;
+      uint64_t needed_bytes =
+          min_frames * (uint64_t)a->channels * (uint64_t)a->subslot_bytes;
+      uint64_t cap_bytes = (uint64_t)a->max_packet_size *
+                           (uint64_t)(a->txn_per_uframe > 0 ? a->txn_per_uframe : 1);
+      if (needed_bytes > cap_bytes) continue;
+    }
+
     int score = (int)a->bit_resolution * 100 + (int)a->subslot_bytes * 10 +
                 (a->channels != channels ? 1 : 0);
     if (score < best_score) {
@@ -351,21 +430,52 @@ int uac_read_descriptors(int fd, uint16_t *vid, uint16_t *pid, uint8_t *buf,
   if (r < 0) return r;
   if (vid) *vid = uac_rd16(dev + 8);
   if (pid) *pid = uac_rd16(dev + 10);
+  uint8_t num_cfgs = (r >= 18 && dev[17] > 0) ? dev[17] : 1;
+  if (num_cfgs > 8) num_cfgs = 8;
 
-  uint8_t hdr[9];
-  memset(hdr, 0, sizeof(hdr));
-  r = usb_ctrl(fd, 0x80, 0x06, 0x0200, 0, hdr, sizeof(hdr), 1000);
-  if (r < 9) return r < 0 ? r : -1;
-  if (hdr[1] != USB_DT_CONFIG) return -1;
-  size_t total = uac_rd16(hdr + 2);
-  if (total < 9) return -1;
-  if (total > buf_cap) total = buf_cap;
+  /* Scan configurations to find one containing a USB Audio interface (falls
+   * back to config 0 if none matched or only 1 configuration exists). */
+  int last_err = -1;
+  for (uint8_t cfg_idx = 0; cfg_idx < num_cfgs; cfg_idx++) {
+    uint16_t wval = (uint16_t)(0x0200u | cfg_idx);
+    uint8_t hdr[9];
+    memset(hdr, 0, sizeof(hdr));
+    r = usb_ctrl(fd, 0x80, 0x06, wval, 0, hdr, sizeof(hdr), 1000);
+    if (r < 9 || hdr[1] != USB_DT_CONFIG) {
+      last_err = r < 0 ? r : -1;
+      continue;
+    }
+    size_t total = uac_rd16(hdr + 2);
+    if (total < 9) continue;
+    if (total > buf_cap) total = buf_cap;
 
-  memset(buf, 0, total);
-  r = usb_ctrl(fd, 0x80, 0x06, 0x0200, 0, buf, (uint16_t)total, 2000);
-  if (r < 9) return r < 0 ? r : -1;
-  *out_len = (size_t)r;
-  return 0;
+    memset(buf, 0, total);
+    r = usb_ctrl(fd, 0x80, 0x06, wval, 0, buf, (uint16_t)total, 2000);
+    if (r < 9) {
+      last_err = r < 0 ? r : -1;
+      continue;
+    }
+    *out_len = (size_t)r;
+    if (num_cfgs == 1) return 0;
+
+    /* Check if this configuration contains any Audio class interface. */
+    size_t pos = 0;
+    size_t len = (size_t)r;
+    int has_audio = 0;
+    while (pos + 2 <= len) {
+      uint8_t blen = buf[pos];
+      uint8_t btype = buf[pos + 1];
+      if (blen < 2 || pos + blen > len) break;
+      if (btype == USB_DT_INTERFACE && blen >= 9 &&
+          buf[pos + 5] == USB_CLASS_AUDIO) {
+        has_audio = 1;
+        break;
+      }
+      pos += blen;
+    }
+    if (has_audio || cfg_idx == num_cfgs - 1) return 0;
+  }
+  return last_err;
 }
 
 int uac_get_speed(int fd, uint8_t *speed_hs) {
@@ -465,16 +575,13 @@ int uac_query_rates(int fd, uac_profile_t *p) {
   return 0;
 }
 
-int uac_query_volume_range(int fd, uac_profile_t *p) {
-  if (!p || p->fu_id == 0) return -1;
-  p->vol_min_256db = 0;
-  p->vol_max_256db = 0;
-  p->vol_res_256db = 1;
+static int uac_query_volume_range_ch(int fd, uac_profile_t *p, uint8_t ch) {
   uint16_t index = (uint16_t)(((uint16_t)p->fu_id << 8) | p->ac_iface);
+  uint16_t wval = (uint16_t)(0x0200u | ch);
   if (p->uac_version >= 2) {
     uint8_t buf[2 + 16 * 6];
     memset(buf, 0, sizeof(buf));
-    int r = usb_ctrl(fd, 0xA1, 0x02, 0x0200, index, buf, sizeof(buf), 1000);
+    int r = usb_ctrl(fd, 0xA1, 0x02, wval, index, buf, sizeof(buf), 1000);
     if (r < 8) return -1;
     int n = uac_rd16(buf);
     if (n <= 0) return -1;
@@ -486,12 +593,12 @@ int uac_query_volume_range(int fd, uac_profile_t *p) {
   }
   uint8_t v[2];
   memset(v, 0, sizeof(v));
-  int r = usb_ctrl(fd, 0xA1, 0x82, 0x0200, index, v, 2, 1000);
+  int r = usb_ctrl(fd, 0xA1, 0x82, wval, index, v, 2, 1000);
   if (r < 2) return -1;
   p->vol_min_256db = (int16_t)uac_rd16(v);
-  r = usb_ctrl(fd, 0xA1, 0x83, 0x0200, index, v, 2, 1000);
+  r = usb_ctrl(fd, 0xA1, 0x83, wval, index, v, 2, 1000);
   if (r >= 2) p->vol_max_256db = (int16_t)uac_rd16(v);
-  r = usb_ctrl(fd, 0xA1, 0x84, 0x0200, index, v, 2, 1000);
+  r = usb_ctrl(fd, 0xA1, 0x84, wval, index, v, 2, 1000);
   if (r >= 2) {
     int16_t res = (int16_t)uac_rd16(v);
     p->vol_res_256db = res > 0 ? res : 1;
@@ -499,12 +606,32 @@ int uac_query_volume_range(int fd, uac_profile_t *p) {
   return 0;
 }
 
+int uac_query_volume_range(int fd, uac_profile_t *p) {
+  if (!p || p->fu_id == 0) return -1;
+  p->vol_min_256db = 0;
+  p->vol_max_256db = 0;
+  p->vol_res_256db = 1;
+  if (p->vol_per_channel) {
+    return uac_query_volume_range_ch(fd, p, 1);
+  }
+  if (uac_query_volume_range_ch(fd, p, 0) == 0) return 0;
+  /* Fallback: some DACs only expose per-channel (L/R) volume controls even
+   * when descriptor parsing flagged master. */
+  if (uac_query_volume_range_ch(fd, p, 1) == 0) {
+    p->vol_per_channel = 1;
+    if (p->vol_channels == 0) p->vol_channels = 2;
+    return 0;
+  }
+  return -1;
+}
+
 int uac_get_volume(int fd, const uac_profile_t *p, int16_t *vol_256db) {
   if (!p || !vol_256db || p->fu_id == 0) return -1;
   uint16_t index = (uint16_t)(((uint16_t)p->fu_id << 8) | p->ac_iface);
+  uint16_t wval = (uint16_t)(0x0200u | (p->vol_per_channel ? 1u : 0u));
   uint8_t v[2];
   memset(v, 0, sizeof(v));
-  int r = usb_ctrl(fd, 0xA1, 0x01, 0x0200, index, v, 2, 1000);
+  int r = usb_ctrl(fd, 0xA1, 0x01, wval, index, v, 2, 1000);
   if (r < 2) return -1;
   *vol_256db = (int16_t)uac_rd16(v);
   return 0;
@@ -516,6 +643,15 @@ int uac_set_volume(int fd, const uac_profile_t *p, int16_t vol_256db) {
   uint8_t v[2];
   v[0] = (uint8_t)((uint16_t)vol_256db & 0xFF);
   v[1] = (uint8_t)(((uint16_t)vol_256db >> 8) & 0xFF);
+  if (p->vol_per_channel) {
+    uint8_t chs = p->vol_channels > 0 ? p->vol_channels : 2;
+    int last_err = 0;
+    for (uint8_t ch = 1; ch <= chs; ch++) {
+      int r = usb_ctrl(fd, 0x21, 0x01, (uint16_t)(0x0200u | ch), index, v, 2, 1000);
+      if (r < 0) last_err = r;
+    }
+    return last_err;
+  }
   int r = usb_ctrl(fd, 0x21, 0x01, 0x0200, index, v, 2, 1000);
   return r < 0 ? r : 0;
 }
@@ -524,6 +660,15 @@ int uac_set_mute(int fd, const uac_profile_t *p, int mute) {
   if (!p || p->fu_id == 0) return -1;
   uint16_t index = (uint16_t)(((uint16_t)p->fu_id << 8) | p->ac_iface);
   uint8_t v = mute ? 1 : 0;
+  if (p->mute_per_channel) {
+    uint8_t chs = p->vol_channels > 0 ? p->vol_channels : 2;
+    int last_err = 0;
+    for (uint8_t ch = 1; ch <= chs; ch++) {
+      int r = usb_ctrl(fd, 0x21, 0x01, (uint16_t)(0x0100u | ch), index, &v, 1, 1000);
+      if (r < 0) last_err = r;
+    }
+    return last_err;
+  }
   int r = usb_ctrl(fd, 0x21, 0x01, 0x0100, index, &v, 1, 1000);
   return r < 0 ? r : 0;
 }

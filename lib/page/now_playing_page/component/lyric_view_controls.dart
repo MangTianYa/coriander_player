@@ -33,6 +33,7 @@ class LyricViewController extends ChangeNotifier {
 
     nowPlayingPagePref.lyricTextAlign = lyricTextAlign;
     notifyListeners();
+    AppPreference.instance.save();
   }
 
   void increaseFontSize() {
@@ -42,6 +43,7 @@ class LyricViewController extends ChangeNotifier {
     nowPlayingPagePref.lyricFontSize = lyricFontSize;
     nowPlayingPagePref.translationFontSize = translationFontSize;
     notifyListeners();
+    AppPreference.instance.save();
   }
 
   void decreaseFontSize() {
@@ -53,6 +55,7 @@ class LyricViewController extends ChangeNotifier {
     nowPlayingPagePref.lyricFontSize = lyricFontSize;
     nowPlayingPagePref.translationFontSize = translationFontSize;
     notifyListeners();
+    AppPreference.instance.save();
   }
 }
 

@@ -101,6 +101,7 @@ class _UniDetailPageState<P, S, T> extends State<UniDetailPage<P, S, T>> {
       widget.pref.sortMethod = widget.sortMethods?.indexOf(sortMethod) ?? 0;
       currSortMethod?.method(widget.secondaryContent, currSortOrder);
     });
+    AppPreference.instance.save();
   }
 
   void setSortOrder(SortOrder sortOrder) {
@@ -109,6 +110,7 @@ class _UniDetailPageState<P, S, T> extends State<UniDetailPage<P, S, T>> {
       widget.pref.sortOrder = sortOrder;
       currSortMethod?.method(widget.secondaryContent, currSortOrder);
     });
+    AppPreference.instance.save();
   }
 
   void setContentView(ContentView contentView) {
@@ -116,6 +118,7 @@ class _UniDetailPageState<P, S, T> extends State<UniDetailPage<P, S, T>> {
       currContentView = contentView;
       widget.pref.contentView = contentView;
     });
+    AppPreference.instance.save();
   }
 
   @override

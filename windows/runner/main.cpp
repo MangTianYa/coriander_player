@@ -13,7 +13,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
       nullptr, TRUE, L"Local\\CorianderPlayer_SingleInstance");
   if (single_instance_mutex != nullptr &&
       ::GetLastError() == ERROR_ALREADY_EXISTS) {
-    HWND existing = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", nullptr);
+    HWND existing = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"coriander_player");
     if (existing != nullptr) {
       if (::IsIconic(existing)) {
         ::ShowWindow(existing, SW_RESTORE);

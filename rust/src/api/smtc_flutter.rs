@@ -1,11 +1,16 @@
 #[cfg(target_os = "windows")]
+use std::sync::{
+    atomic::{AtomicU32, Ordering},
+    Mutex,
+};
+#[cfg(target_os = "windows")]
 use std::time::Duration;
 
 use flutter_rust_bridge::frb;
 #[cfg(target_os = "windows")]
 use windows::{
     core::HSTRING,
-    Foundation::{TimeSpan, TypedEventHandler},
+    Foundation::{EventRegistrationToken, TimeSpan, TypedEventHandler},
     Media::{
         MediaPlaybackStatus, MediaPlaybackType, Playback::MediaPlayer,
         SystemMediaTransportControls, SystemMediaTransportControlsButton,
@@ -26,8 +31,10 @@ use super::{logger::log_to_dart, tag_reader};
 
 #[cfg(target_os = "windows")]
 pub struct SMTCFlutter {
-    _smtc: SystemMediaTransportControls,
-    _player: MediaPlayer,
+    _smtc: Option<SystemMediaTransportControls>,
+    _player: Option<MediaPlayer>,
+    _button_token: Mutex<Option<i64>>,
+    _duration_ms: AtomicU32,
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -52,7 +59,18 @@ impl SMTCFlutter {
     pub fn new() -> Self {
         #[cfg(target_os = "windows")]
         {
-            Self::_new().unwrap()
+            match Self::_new() {
+                Ok(v) => v,
+                Err(err) => {
+                    log_to_dart(format!("SMTC unavailable, running without SMTC: {}", err));
+                    Self {
+                        _smtc: None,
+                        _player: None,
+                        _button_token: Mutex::new(None),
+                        _duration_ms: AtomicU32::new(0),
+                    }
+                }
+            }
         }
         #[cfg(not(target_os = "windows"))]
         {
@@ -63,24 +81,40 @@ impl SMTCFlutter {
     pub fn subscribe_to_control_events(&self, sink: StreamSink<SMTCControlEvent>) {
         #[cfg(target_os = "windows")]
         {
-            self._smtc
-                .ButtonPressed(&TypedEventHandler::<
-                    SystemMediaTransportControls,
-                    SystemMediaTransportControlsButtonPressedEventArgs,
-                >::new(move |_, event| {
-                    let event = event.as_ref().unwrap().Button().unwrap();
-                    let event = match event {
-                        SystemMediaTransportControlsButton::Play => SMTCControlEvent::Play,
-                        SystemMediaTransportControlsButton::Pause => SMTCControlEvent::Pause,
-                        SystemMediaTransportControlsButton::Next => SMTCControlEvent::Next,
-                        SystemMediaTransportControlsButton::Previous => SMTCControlEvent::Previous,
-                        _ => SMTCControlEvent::Unknown,
-                    };
-                    sink.add(event).unwrap();
-
-                    Ok(())
-                }))
-                .unwrap();
+            let Some(smtc) = self._smtc.as_ref() else {
+                return;
+            };
+            match smtc.ButtonPressed(&TypedEventHandler::<
+                SystemMediaTransportControls,
+                SystemMediaTransportControlsButtonPressedEventArgs,
+            >::new(move |_, event| {
+                let Some(args) = event.as_ref() else {
+                    return Ok(());
+                };
+                let Ok(button) = args.Button() else {
+                    return Ok(());
+                };
+                let mapped = match button {
+                    SystemMediaTransportControlsButton::Play => SMTCControlEvent::Play,
+                    SystemMediaTransportControlsButton::Pause => SMTCControlEvent::Pause,
+                    SystemMediaTransportControlsButton::Next => SMTCControlEvent::Next,
+                    SystemMediaTransportControlsButton::Previous => SMTCControlEvent::Previous,
+                    _ => SMTCControlEvent::Unknown,
+                };
+                let _ = sink.add(mapped);
+                Ok(())
+            })) {
+                Ok(token) => {
+                    if let Ok(mut guard) = self._button_token.lock() {
+                        if let Some(old) = guard.replace(token.Value) {
+                            let _ = smtc.RemoveButtonPressed(EventRegistrationToken { Value: old });
+                        }
+                    }
+                }
+                Err(err) => {
+                    log_to_dart(format!("fail to subscribe SMTC button events: {}", err));
+                }
+            }
         }
         #[cfg(not(target_os = "windows"))]
         {
@@ -145,7 +179,16 @@ impl SMTCFlutter {
     pub fn close(self) {
         #[cfg(target_os = "windows")]
         {
-            self._player.Close().unwrap();
+            if let Some(smtc) = self._smtc.as_ref() {
+                if let Ok(mut guard) = self._button_token.lock() {
+                    if let Some(tok) = guard.take() {
+                        let _ = smtc.RemoveButtonPressed(EventRegistrationToken { Value: tok });
+                    }
+                }
+            }
+            if let Some(player) = self._player.as_ref() {
+                let _ = player.Close();
+            }
         }
     }
 }
@@ -172,24 +215,47 @@ impl SMTCFlutter {
         let _smtc = _player.SystemMediaTransportControls()?;
         Self::_init_controls(&_smtc)?;
 
-        Ok(Self { _smtc, _player })
+        Ok(Self {
+            _smtc: Some(_smtc),
+            _player: Some(_player),
+            _button_token: Mutex::new(None),
+            _duration_ms: AtomicU32::new(0),
+        })
     }
 
     fn _update_state(&self, state: SMTCState) -> Result<(), windows::core::Error> {
+        let Some(smtc) = self._smtc.as_ref() else {
+            return Ok(());
+        };
         let state = match state {
             SMTCState::Playing => MediaPlaybackStatus::Playing,
             SMTCState::Paused => MediaPlaybackStatus::Paused,
         };
-        self._smtc.SetPlaybackStatus(state)?;
+        smtc.SetPlaybackStatus(state)?;
 
         Ok(())
     }
 
     /// progress, duration: ms
     fn _update_time_properties(&self, progress: u32) -> Result<(), windows::core::Error> {
+        let Some(smtc) = self._smtc.as_ref() else {
+            return Ok(());
+        };
+        let duration = self._duration_ms.load(Ordering::Relaxed);
+        let clamped_progress = if duration > 0 && progress > duration {
+            duration
+        } else {
+            progress
+        };
         let time_properties = SystemMediaTransportControlsTimelineProperties::new()?;
-        time_properties.SetPosition(TimeSpan::from(Duration::from_millis(progress.into())))?;
-        self._smtc.UpdateTimelineProperties(&time_properties)?;
+        time_properties.SetStartTime(TimeSpan { Duration: 0 })?;
+        time_properties.SetMinSeekTime(TimeSpan { Duration: 0 })?;
+        time_properties.SetEndTime(TimeSpan::from(Duration::from_millis(duration.into())))?;
+        time_properties.SetMaxSeekTime(TimeSpan::from(Duration::from_millis(duration.into())))?;
+        time_properties.SetPosition(TimeSpan::from(Duration::from_millis(
+            clamped_progress.into(),
+        )))?;
+        smtc.UpdateTimelineProperties(&time_properties)?;
 
         Ok(())
     }
@@ -213,6 +279,25 @@ impl SMTCFlutter {
         Ok(RandomAccessStreamReference::CreateFromStream(&stream)?)
     }
 
+    fn _load_thumbnail(path: &HSTRING) -> Option<RandomAccessStreamReference> {
+        let path_str = path.to_string();
+        if path_str.is_empty() {
+            return None;
+        }
+        if let Some(pic_data) = tag_reader::get_picture_from_path(path_str.clone(), 256, 256) {
+            if let Ok(stream_ref) = Self::_ras_ref_from_pic_data(&pic_data) {
+                return Some(stream_ref);
+            }
+        }
+        let file = StorageFile::GetFileFromPathAsync(path).ok()?.get().ok()?;
+        let thumbnail = file
+            .GetThumbnailAsyncOverloadDefaultSizeDefaultOptions(ThumbnailMode::MusicView)
+            .ok()?
+            .get()
+            .ok()?;
+        RandomAccessStreamReference::CreateFromStream(&thumbnail).ok()
+    }
+
     fn _update_display(
         &self,
         title: HSTRING,
@@ -221,7 +306,11 @@ impl SMTCFlutter {
         duration: u32,
         path: HSTRING,
     ) -> Result<(), windows::core::Error> {
-        let updater = self._smtc.DisplayUpdater()?;
+        let Some(smtc) = self._smtc.as_ref() else {
+            return Ok(());
+        };
+        self._duration_ms.store(duration, Ordering::Relaxed);
+        let updater = smtc.DisplayUpdater()?;
         updater.SetType(MediaPlaybackType::Music)?;
 
         let time_properties = SystemMediaTransportControlsTimelineProperties::new()?;
@@ -229,34 +318,21 @@ impl SMTCFlutter {
         time_properties.SetEndTime(TimeSpan::from(Duration::from_millis(duration.into())))?;
         time_properties.SetMinSeekTime(TimeSpan { Duration: 0 })?;
         time_properties.SetMaxSeekTime(TimeSpan::from(Duration::from_millis(duration.into())))?;
-        self._smtc.UpdateTimelineProperties(&time_properties)?;
+        smtc.UpdateTimelineProperties(&time_properties)?;
 
         let music_properties = updater.MusicProperties()?;
         music_properties.SetTitle(&title)?;
         music_properties.SetArtist(&artist)?;
         music_properties.SetAlbumTitle(&album)?;
 
-        let pic_stream_ref =
-            if let Some(pic_data) = tag_reader::get_picture_from_path(path.to_string(), 256, 256) {
-                Self::_ras_ref_from_pic_data(&pic_data)?
-            } else {
-                log_to_dart(format!(
-                    "no embedded picture found for file: {}",
-                    path.to_string()
-                ));
-                let file = StorageFile::GetFileFromPathAsync(&path)?.get()?;
-                let thumbnail = file
-                    .GetThumbnailAsyncOverloadDefaultSizeDefaultOptions(ThumbnailMode::MusicView)?
-                    .get()?;
-                RandomAccessStreamReference::CreateFromStream(&thumbnail)?
-            };
-
-        updater.SetThumbnail(&pic_stream_ref)?;
+        if let Some(pic_stream_ref) = Self::_load_thumbnail(&path) {
+            let _ = updater.SetThumbnail(&pic_stream_ref);
+        }
 
         updater.Update()?;
 
-        if !(self._smtc.IsEnabled()?) {
-            self._smtc.SetIsEnabled(true)?;
+        if !(smtc.IsEnabled()?) {
+            smtc.SetIsEnabled(true)?;
         }
 
         Ok(())

@@ -42,19 +42,32 @@ class __ArtistSeparatorEditDialogState
   Map<String, Widget> children = {};
   final currEditController = TextEditingController();
   bool editing = false;
+  bool _hotkeysPaused = false;
+
+  @override
+  void dispose() {
+    if (_hotkeysPaused) HotkeysHelper.resumeHotKeys();
+    currEditController.dispose();
+    super.dispose();
+  }
 
   void _addArtistSeparator() {
-    if (currEditController.text.isEmpty) return;
+    final sep = currEditController.text;
+    if (sep.isEmpty) return;
+    currEditController.clear();
     setState(
       () {
         children.remove("");
-        children[currEditController.text] = ListTile(
-          title: Text(currEditController.text),
+        if (!separators.contains(sep)) {
+          separators.add(sep);
+        }
+        children[sep] = ListTile(
+          title: Text(sep),
           trailing: IconButton(
             onPressed: () {
-              separators.remove(currEditController.text);
+              separators.remove(sep);
               setState(() {
-                children.remove(currEditController.text);
+                children.remove(sep);
               });
             },
             icon: const Icon(Symbols.remove),
@@ -123,7 +136,10 @@ class __ArtistSeparatorEditDialogState
                         editing = true;
                         children[""] = ListTile(
                           title: Focus(
-                            onFocusChange: HotkeysHelper.onFocusChanges,
+                            onFocusChange: (focused) {
+                              _hotkeysPaused = focused;
+                              HotkeysHelper.onFocusChanges(focused);
+                            },
                             child: TextField(
                               controller: currEditController,
                               autofocus: true,

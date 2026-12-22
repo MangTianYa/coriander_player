@@ -190,6 +190,12 @@ class MediaPlaybackService : Service() {
             artwork = null
             pausedByFocusLoss = false
             focusPausePending = false
+            duckedByFocus = false
+            if (remoteVolumeActive) {
+                remoteVolumeActive = false
+                remoteVolumeProvider = null
+                session?.setPlaybackToLocal(audioAttributes())
+            }
             mainHandler.removeCallbacks(notifyRunnable)
             pendingNotifyContext = null
             releaseWakeLock()
@@ -258,6 +264,63 @@ class MediaPlaybackService : Service() {
                 .build()
         }
 
+        private var duckedByFocus: Boolean = false
+        private var remoteVolumeProvider: android.media.VolumeProvider? = null
+        private var remoteVolumeActive: Boolean = false
+
+        /// USB 独占硬件音量模式下切换到远程音量控制，使锁屏/后台按机身音量键
+        /// 仍可直接步进调节 DAC 硬件音量（无需依赖闲置的 STREAM_MUSIC）。
+        fun setRemoteVolumeMode(context: Context, remote: Boolean, fraction: Double) {
+            val s = session ?: if (remote) ensureSession(context.applicationContext) else return
+            val clamped = fraction.coerceIn(0.0, 1.0)
+            val volInt = kotlin.math.round(clamped * 100.0).toInt().coerceIn(0, 100)
+            if (remote) {
+                val existing = remoteVolumeProvider
+                if (remoteVolumeActive && existing != null) {
+                    if (existing.currentVolume != volInt) {
+                        existing.currentVolume = volInt
+                    }
+                    return
+                }
+                val provider = object : android.media.VolumeProvider(
+                    android.media.VolumeProvider.VOLUME_CONTROL_ABSOLUTE,
+                    100,
+                    volInt
+                ) {
+                    override fun onSetVolumeTo(volume: Int) {
+                        val v = volume.coerceIn(0, 100)
+                        currentVolume = v
+                        channel?.invokeMethod(
+                            "mediaAction",
+                            mapOf("action" to "setVolume", "fraction" to v / 100.0)
+                        )
+                    }
+
+                    override fun onAdjustVolume(direction: Int) {
+                        val step = when {
+                            direction > 0 -> 5
+                            direction < 0 -> -5
+                            else -> 0
+                        }
+                        if (step == 0) return
+                        val next = (currentVolume + step).coerceIn(0, 100)
+                        currentVolume = next
+                        channel?.invokeMethod(
+                            "mediaAction",
+                            mapOf("action" to "setVolume", "fraction" to next / 100.0)
+                        )
+                    }
+                }
+                remoteVolumeProvider = provider
+                remoteVolumeActive = true
+                s.setPlaybackToRemote(provider)
+            } else if (remoteVolumeActive) {
+                remoteVolumeActive = false
+                remoteVolumeProvider = null
+                s.setPlaybackToLocal(audioAttributes())
+            }
+        }
+
         private fun ensureFocusListener(): AudioManager.OnAudioFocusChangeListener {
             focusListener?.let { return it }
             val listener = object : AudioManager.OnAudioFocusChangeListener {
@@ -265,6 +328,10 @@ class MediaPlaybackService : Service() {
                     when (focusChange) {
                         AudioManager.AUDIOFOCUS_GAIN -> {
                             hasAudioFocus = true
+                            if (duckedByFocus) {
+                                duckedByFocus = false
+                                sendAction("unduck")
+                            }
                             if (pausedByFocusLoss) {
                                 pausedByFocusLoss = false
                                 focusPausePending = false
@@ -273,8 +340,10 @@ class MediaPlaybackService : Service() {
                         }
                         AudioManager.AUDIOFOCUS_LOSS -> {
                             hasAudioFocus = false
+                            duckedByFocus = false
                             pausedByFocusLoss = false
                             focusPausePending = false
+                            sendAction("unduck")
                             sendAction("pause")
                         }
                         AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
@@ -286,8 +355,10 @@ class MediaPlaybackService : Service() {
                             }
                         }
                         AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                            // 通知音等短暂提示只要求「降低音量」（可 duck），不应暂停或打断音乐。
-                            // 保持播放与焦点状态不变，等待系统在提示结束后恢复原音量即可。
+                            // 通知音等短暂提示只要求降低音量：共享输出由系统 AudioFlinger 处理，
+                            // USB 独占输出绕过了系统音频栈，通知 Dart 侧临时叠加 duck 增益。
+                            duckedByFocus = true
+                            sendAction("duck")
                         }
                     }
                 }

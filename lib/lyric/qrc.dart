@@ -5,7 +5,7 @@ class Qrc extends Lyric {
 
   static Qrc fromQrcText(String qrc, [String? transRawStr]) {
     final List<QrcLine> lines = [];
-    final splited = qrc.split("\n");
+    final splited = qrc.split(RegExp(r'\r\n|\r|\n'));
     for (final item in splited) {
       final qrcLine = QrcLine.fromLine(item);
 
@@ -14,26 +14,40 @@ class Qrc extends Lyric {
       lines.add(qrcLine);
     }
 
-    if (transRawStr != null) {
-      int lineIt = 0;
-      final splitedTrans = transRawStr.split("\n");
-      for (var transLine in splitedTrans) {
-        if (lineIt > lines.length - 1) {
-          break;
-        }
+    if (transRawStr != null && lines.isNotEmpty) {
+      final tsRegex = RegExp(r'^\[(\d+):(\d+(?:\.\d+)?)\](.*)$');
+      int fallbackIt = 0;
+      final splitedTrans = transRawStr.split(RegExp(r'\r\n|\r|\n'));
+      for (final rawTrans in splitedTrans) {
+        final match = tsRegex.firstMatch(rawTrans.trim());
+        if (match == null) continue;
+        final minute = int.tryParse(match.group(1)!);
+        final second = double.tryParse(match.group(2)!);
+        if (minute == null || second == null) continue;
+        final t = match
+            .group(3)!
+            .replaceAll(RegExp(r"\[\d+:\d+\.\d+\]"), "")
+            .trim();
+        if (t.isEmpty || t == "//") continue;
 
-        final timeStr = transLine.substring(
-          transLine.indexOf("[") + 1,
-          transLine.indexOf("]"),
-        );
-        // 如果是翻译行就加到歌词去
-        if (int.tryParse(timeStr.split(":").first) != null) {
-          final t =
-              transLine.replaceAll(RegExp(r"\[\d{2}:\d{2}\.\d{2,}\]"), "");
-          if (t.isNotEmpty) {
-            lines[lineIt].translation = t;
-            lineIt += 1;
+        final transMs = ((minute * 60 + second) * 1000).round();
+        // 优先按时间戳对齐到最接近的原歌词行（容差 500ms），避免间奏/空行导致整段错位
+        int bestIdx = -1;
+        int bestDiff = 501;
+        for (int i = 0; i < lines.length; i++) {
+          if (lines[i].translation != null) continue;
+          final diff = (lines[i].start.inMilliseconds - transMs).abs();
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            bestIdx = i;
           }
+        }
+        if (bestIdx >= 0) {
+          lines[bestIdx].translation = t;
+          fallbackIt = bestIdx + 1;
+        } else if (fallbackIt < lines.length) {
+          lines[fallbackIt].translation = t;
+          fallbackIt += 1;
         }
       }
     }
@@ -69,28 +83,33 @@ class Qrc extends Lyric {
 class QrcLine extends SyncLyricLine {
   QrcLine(super.start, super.length, super.words, [super.translation]);
 
+  static final _wordPattern = RegExp(r'(.*?)\((\d+),(\d+)\)');
+
   static QrcLine? fromLine(String line, [String? translation]) {
-    final splitedLine = line.split("]");
-    final from = splitedLine[0].indexOf("[") + 1;
-    final splitedTime = splitedLine[0].substring(from).split(",");
+    final left = line.indexOf("[");
+    final right = line.indexOf("]");
+    if (left == -1 || right <= left) return null;
+    final splitedTime = line.substring(left + 1, right).split(",");
 
     if (splitedTime.length != 2) return null;
+    final startMs = int.tryParse(splitedTime[0].trim());
+    final lengthMs = int.tryParse(splitedTime[1].trim());
+    if (startMs == null || lengthMs == null) return null;
 
-    final Duration start = Duration(
-      milliseconds: int.tryParse(splitedTime[0]) ?? 0,
-    );
-    final Duration length = Duration(
-      milliseconds: int.tryParse(splitedTime[1]) ?? 0,
-    );
+    final Duration start = Duration(milliseconds: startMs);
+    final Duration length = Duration(milliseconds: lengthMs);
 
-    final splitedContent = splitedLine[1].split(")");
+    final body = line.substring(right + 1);
     final List<QrcWord> words = [];
-    for (final item in splitedContent) {
-      final qrcWord = QrcWord.fromWord(item);
-
-      if (qrcWord == null) continue;
-
-      words.add(qrcWord);
+    for (final m in _wordPattern.allMatches(body)) {
+      final text = m.group(1) ?? "";
+      final wStart = int.tryParse(m.group(2)!) ?? 0;
+      final wLen = int.tryParse(m.group(3)!) ?? 0;
+      words.add(QrcWord(
+        Duration(milliseconds: wStart),
+        Duration(milliseconds: wLen),
+        text,
+      ));
     }
 
     return QrcLine(start, length, words, translation);

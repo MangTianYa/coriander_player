@@ -31,6 +31,9 @@ class AndroidMediaSession with WidgetsBindingObserver {
     _channel.setMethodCallHandler(_handleNativeCall);
     final ps = PlayService.instance.playbackService;
     ps.addListener(_onServiceChanged);
+    ps.exclusiveMode.addListener(_syncRemoteVolumeMode);
+    ps.usbStatus.addListener(_syncRemoteVolumeMode);
+    ps.volumeDspNotifier.addListener(_syncRemoteVolumeMode);
     _stateSub = ps.playerStateStream.listen((_) {
       _pushState(force: true);
     });
@@ -38,6 +41,7 @@ class AndroidMediaSession with WidgetsBindingObserver {
       _pushState();
     });
     _onServiceChanged();
+    _syncRemoteVolumeMode();
     _pushState(force: true);
   }
 
@@ -45,9 +49,22 @@ class AndroidMediaSession with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _stateSub?.cancel();
     _positionSub?.cancel();
-    PlayService.instance.playbackService.removeListener(_onServiceChanged);
+    final ps = PlayService.instance.playbackService;
+    ps.removeListener(_onServiceChanged);
+    ps.exclusiveMode.removeListener(_syncRemoteVolumeMode);
+    ps.usbStatus.removeListener(_syncRemoteVolumeMode);
+    ps.volumeDspNotifier.removeListener(_syncRemoteVolumeMode);
     _channel.setMethodCallHandler(null);
     _inited = false;
+  }
+
+  void _syncRemoteVolumeMode() {
+    final ps = PlayService.instance.playbackService;
+    final remote = ps.exclusiveMode.value && !ps.usbUsesDigitalVolume;
+    _channel.invokeMethod("setRemoteVolumeMode", {
+      "remote": remote,
+      "fraction": ps.volumeDsp,
+    }).catchError((_) {});
   }
 
   @override
@@ -172,6 +189,18 @@ class AndroidMediaSession with WidgetsBindingObserver {
         final position = (extra?["position"] as num?)?.toDouble();
         if (position != null && position >= 0) {
           ps.seek(position / 1000.0);
+        }
+        break;
+      case "duck":
+        ps.setAudioFocusDucking(true);
+        break;
+      case "unduck":
+        ps.setAudioFocusDucking(false);
+        break;
+      case "setVolume":
+        final frac = (extra?["fraction"] as num?)?.toDouble();
+        if (frac != null) {
+          ps.setVolumeDsp(frac, save: true, pushSystem: false);
         }
         break;
     }

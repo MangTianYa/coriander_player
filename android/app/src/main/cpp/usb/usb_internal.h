@@ -56,6 +56,7 @@ typedef struct {
 typedef struct usb_ctx {
   int fd;
   int opened;
+  int alt_iface_valid;
   int speed_hs;
   uac_profile_t profile;
   int alt_index;
@@ -97,10 +98,18 @@ typedef struct usb_ctx {
   _Atomic uint64_t dup_frames;
   _Atomic uint64_t frames_consumed;
 
-  /* Digital volume (0..1000 = 0.0..1.0) applied by the producer in
+  /* Digital volume (0..1000000 ppm = 0.0..1.0) applied by the producer in
    * convert_frames with a per-chunk linear ramp (click-free).  Stored in
    * g_usb and read on usb_open, so it can be set before the engine opens. */
-  _Atomic int gain_milli;
+  _Atomic int gain_ppm;
+  /* Fallback digital gain (ppm) applied immediately inside usb_open() if the
+   * user prefers hardware volume but the DAC has no Feature Unit volume,
+   * preventing 120 ms of full-scale prefill or flush-skipping track start. */
+  _Atomic int fallback_gain_ppm;
+  /* Optional initial hardware volume (0.0..1.0 normalized, <0 = unset) to
+   * apply inside usb_open() before starting the isochronous stream. */
+  _Atomic int init_hw_vol_milli;
+  _Atomic int prefer_digital_vol;
   double cur_gain;
 
   /* Output-side fade gain (0..1) owned by the I/O thread: ramps to 0 on

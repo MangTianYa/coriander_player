@@ -125,11 +125,18 @@ class UsbBridgeStatus {
 
 /// USB 设备接入 / 拔出事件。
 class UsbDeviceEvent {
-  const UsbDeviceEvent({required this.type, required this.device});
+  const UsbDeviceEvent({
+    required this.type,
+    required this.device,
+    this.isActiveDevice = false,
+  });
 
   /// "attached" 或 "detached"。
   final String type;
   final UsbDeviceInfo device;
+
+  /// 该事件是否命中当前已打开的 USB 设备（避免拔出无关 USB 设备误断当前 DAC）。
+  final bool isActiveDevice;
 
   bool get isAttached => type == "attached";
   bool get isDetached => type == "detached";
@@ -150,6 +157,7 @@ class UsbExclusiveBridge {
 
   bool _inited = false;
   int? _fd;
+  int? _deviceId;
   String _name = "";
   int _vid = 0;
   int _pid = 0;
@@ -162,6 +170,9 @@ class UsbExclusiveBridge {
 
   /// 当前打开的 fd（未打开返回 null）。
   int? get fd => _fd;
+
+  /// 当前打开的设备 ID（未打开返回 null）。
+  int? get deviceId => _deviceId;
 
   String get name => _name;
   int get vid => _vid;
@@ -190,12 +201,17 @@ class UsbExclusiveBridge {
     final device = deviceMap is Map
         ? UsbDeviceInfo.fromMap(deviceMap)
         : const UsbDeviceInfo(id: 0, name: "", vid: 0, pid: 0, hasPermission: false);
-    if (type == "detached" && _fd != null) {
-      // 设备已物理拔出：fd 立即失效，等待 Dart 侧调用 release() 清理连接
+    final isActive =
+        _fd != null && (_deviceId == null || device.id == 0 || device.id == _deviceId);
+    if (type == "detached" && isActive) {
+      // 当前独占设备已物理拔出：fd 立即失效，等待 Dart 侧调用 release() 清理连接
       _fd = null;
+      _deviceId = null;
     }
     if (!_events.isClosed) {
-      _events.add(UsbDeviceEvent(type: type, device: device));
+      _events.add(
+        UsbDeviceEvent(type: type, device: device, isActiveDevice: isActive),
+      );
     }
     return null;
   }
@@ -239,6 +255,7 @@ class UsbExclusiveBridge {
       final res = UsbOpenResult.fromMap(raw);
       if (res.ok && res.fd >= 0) {
         _fd = res.fd;
+        _deviceId = res.deviceId != 0 ? res.deviceId : null;
         _name = res.name;
         _vid = res.vid;
         _pid = res.pid;
@@ -267,6 +284,7 @@ class UsbExclusiveBridge {
   /// 释放设备（Kotlin 侧先 nativeCloseUsb 再 releaseInterface + close）。
   Future<void> release() async {
     _fd = null;
+    _deviceId = null;
     if (!Platform.isAndroid) return;
     try {
       await _channel.invokeMethod("release");

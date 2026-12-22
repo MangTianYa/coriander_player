@@ -101,6 +101,7 @@ class _NowPlayingMorePageState extends State<NowPlayingMorePage> {
     }
     await AudioLibrary.instance.hideAudio(audio);
     saltLibraryRefreshTick.value++;
+    PlayService.instance.playbackService.removeAudioFromQueue(audio);
     if (!mounted) return;
     showTextOnSnackBar("已隐藏歌曲“${audio.title}”");
     _close();
@@ -165,14 +166,7 @@ class _NowPlayingMorePageState extends State<NowPlayingMorePage> {
     await savePlaylists();
     saltLibraryRefreshTick.value++;
 
-    final playbackService = PlayService.instance.playbackService;
-    if (playbackService.nowPlaying?.path == audio.path) {
-      if (playbackService.playlist.value.length > 1) {
-        playbackService.nextAudio();
-      } else {
-        playbackService.pause();
-      }
-    }
+    PlayService.instance.playbackService.removeAudioFromQueue(audio);
     if (!mounted) return;
     showTextOnSnackBar("已永久删除“${audio.title}”");
     _close();

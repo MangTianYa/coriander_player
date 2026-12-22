@@ -48,7 +48,7 @@ uint32_t usb_crc32_update(uint32_t crc, const uint8_t *data, size_t len) {
 /* ------------------------------------------------------------------ */
 
 int iso_alloc(usb_ctx_t *c) {
-  int total = USB_OUT_URB_COUNT + USB_FB_URB_COUNT;
+  int total = USB_OUT_URB_COUNT + (c->has_feedback ? USB_FB_URB_COUNT : 0);
   c->urb_count = 0;
   size_t max_bytes = (size_t)c->max_frame_bytes * USB_URBS_PER_URB;
   if (max_bytes == 0) max_bytes = 4096;
@@ -177,7 +177,10 @@ static void fade_pcm(uint8_t *buf, size_t frames, int chans, int subslot,
       } else if (subslot == 4) {
         int32_t v;
         memcpy(&v, p, 4);
-        int32_t o = (int32_t)llrint((double)v * g);
+        int64_t o64 = llrint((double)v * g);
+        if (o64 > 2147483647LL) o64 = 2147483647LL;
+        if (o64 < -2147483648LL) o64 = -2147483648LL;
+        int32_t o = (int32_t)o64;
         memcpy(p, &o, 4);
       }
     }
@@ -271,6 +274,7 @@ int iso_submit_all(usb_ctx_t *c) {
   for (int i = 0; i < c->urb_count; i++) {
     usb_urb_t *u = &c->urbs[i];
     if (u->is_feedback) {
+      if (!c->has_feedback || c->alt.ep_feedback == 0) continue;
       u->urb->iso_frame_desc[0].length = (uint32_t)u->feedback_len;
       u->urb->iso_frame_desc[0].actual_length = 0;
       u->urb->iso_frame_desc[0].status = 0;

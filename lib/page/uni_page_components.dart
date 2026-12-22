@@ -183,14 +183,23 @@ class AddAllToPlaylist extends StatelessWidget {
             ),
           ),
           onPressed: () {
+            var addedCount = 0;
             for (var item in multiSelectController.selected) {
               if (!PLAYLISTS[i].audios.containsKey(item.path)) {
                 PLAYLISTS[i].audios[item.path] = item;
+                addedCount++;
               }
             }
-            showTextOnSnackBar(
-              "成功将${multiSelectController.selected.length}首添加到歌单“${PLAYLISTS[i].name}”",
-            );
+            if (addedCount > 0) {
+              savePlaylists();
+              showTextOnSnackBar(
+                "成功将$addedCount首添加到歌单“${PLAYLISTS[i].name}”",
+              );
+            } else {
+              showTextOnSnackBar("所选歌曲均已存在于歌单“${PLAYLISTS[i].name}”");
+            }
+            multiSelectController.clear();
+            multiSelectController.useMultiSelectView(false);
           },
           child: Text(PLAYLISTS[i].name),
         ),

@@ -40,7 +40,9 @@ class AlbumTile extends StatelessWidget {
                       child: Row(
                         children: [
                           FutureBuilder(
-                            future: album.works.first.cover,
+                            future: album.works.isEmpty
+                                ? Future.value(null)
+                                : album.works.first.cover,
                             builder: (context, snapshot) {
                               if (snapshot.data == null) {
                                 return Icon(
@@ -94,7 +96,9 @@ class AlbumTile extends StatelessWidget {
                 child: Row(
                   children: [
                     FutureBuilder(
-                      future: album.works.first.cover,
+                      future: album.works.isEmpty
+                          ? Future.value(null)
+                          : album.works.first.cover,
                       builder: (context, snapshot) {
                         if (snapshot.data == null) {
                           return placeholder;

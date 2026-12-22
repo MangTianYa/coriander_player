@@ -56,6 +56,7 @@ object UsbExclusiveBridge {
 
     private data class PendingOpen(val deviceId: Int?, val result: MethodChannel.Result)
     private val pendingOpens = mutableListOf<PendingOpen>()
+    private var requestingPermissionDeviceId: Int? = null
     private var permissionTimeout: Runnable? = null
 
     private external fun nativeCloseUsb()
@@ -112,6 +113,7 @@ object UsbExclusiveBridge {
         synchronized(lock) {
             pending = pendingOpens.toList()
             pendingOpens.clear()
+            requestingPermissionDeviceId = null
         }
         for (p in pending) {
             try {
@@ -192,12 +194,16 @@ object UsbExclusiveBridge {
             result.success(errMap("no_context"))
             return
         }
-        val alreadyWaiting: Boolean
+        val alreadyWaitingSameDevice: Boolean
         synchronized(lock) {
-            alreadyWaiting = pendingOpens.isNotEmpty()
+            alreadyWaitingSameDevice =
+                pendingOpens.isNotEmpty() && requestingPermissionDeviceId == device.deviceId
             pendingOpens.add(PendingOpen(device.deviceId, result))
+            if (!alreadyWaitingSameDevice) {
+                requestingPermissionDeviceId = device.deviceId
+            }
         }
-        if (alreadyWaiting) return
+        if (alreadyWaitingSameDevice) return
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or
             (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 PendingIntent.FLAG_MUTABLE
@@ -205,7 +211,7 @@ object UsbExclusiveBridge {
                 0
             })
         val intent = Intent(ACTION_USB_PERMISSION).setPackage(ctx.packageName)
-        val pendingIntent = PendingIntent.getBroadcast(ctx, 0, intent, flags)
+        val pendingIntent = PendingIntent.getBroadcast(ctx, device.deviceId, intent, flags)
         try {
             manager.requestPermission(device, pendingIntent)
             schedulePermissionTimeout()
@@ -213,8 +219,11 @@ object UsbExclusiveBridge {
             Log.w(TAG, "requestPermission failed: ${e.message}")
             val pending: List<PendingOpen>
             synchronized(lock) {
-                pending = pendingOpens.toList()
-                pendingOpens.clear()
+                pending = pendingOpens.filter { it.deviceId == device.deviceId }
+                pendingOpens.removeAll { it.deviceId == device.deviceId }
+                if (requestingPermissionDeviceId == device.deviceId) {
+                    requestingPermissionDeviceId = null
+                }
             }
             for (p in pending) p.result.success(errMap("permission_request_failed"))
         }
@@ -299,8 +308,17 @@ object UsbExclusiveBridge {
         cancelPermissionTimeout()
         val pending: List<PendingOpen>
         synchronized(lock) {
-            pending = pendingOpens.toList()
-            pendingOpens.clear()
+            if (extraDevice != null) {
+                pending = pendingOpens.filter { it.deviceId == null || it.deviceId == extraDevice.deviceId }
+                pendingOpens.removeAll { it.deviceId == null || it.deviceId == extraDevice.deviceId }
+                if (requestingPermissionDeviceId == extraDevice.deviceId) {
+                    requestingPermissionDeviceId = null
+                }
+            } else {
+                pending = pendingOpens.toList()
+                pendingOpens.clear()
+                requestingPermissionDeviceId = null
+            }
         }
         if (pending.isEmpty()) return
         if (!granted) {
@@ -354,7 +372,8 @@ object UsbExclusiveBridge {
                 }
                 if (fd >= 0) return openResult(device, fd)
             }
-            // 换设备：先释放旧设备（native 侧已由 Dart 先 usb_close）
+            // 换设备：先关闭 native 线程再释放旧设备，避免 I/O 线程操作已关闭 fd
+            closeNative()
             releaseDeviceLocked()
         }
         val conn = try {
@@ -470,6 +489,7 @@ object UsbExclusiveBridge {
             synchronized(lock) {
                 pending = pendingOpens.toList()
                 pendingOpens.clear()
+                requestingPermissionDeviceId = null
             }
             for (p in pending) {
                 try {

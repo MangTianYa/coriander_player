@@ -118,13 +118,23 @@ class SaltAudioActionsPage extends StatelessWidget {
     Navigator.of(context).maybePop();
   }
 
+  void _pushFromShell(BuildContext context, String location, Object extra) {
+    // SaltAudioActionsPage 挂在 rootNavigator 上，位于 ShellRoute 内层 Navigator 之上；
+    // 必须先关闭当前全屏动作页，再由 GoRouter 推入详情页，否则目标页会被压在底层不可见。
+    final router = GoRouter.of(context);
+    Navigator.of(context).pop();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      router.push(location, extra: extra);
+    });
+  }
+
   void _viewAlbum(BuildContext context) {
     final album = AudioLibrary.instance.albumCollection[audio.album];
     if (album == null) {
       showTextOnSnackBar("本地音乐库中没有该专辑");
       return;
     }
-    context.push(app_paths.ALBUM_DETAIL_PAGE, extra: album);
+    _pushFromShell(context, app_paths.ALBUM_DETAIL_PAGE, album);
   }
 
   void _viewArtist(BuildContext context) {
@@ -136,11 +146,11 @@ class SaltAudioActionsPage extends StatelessWidget {
       showTextOnSnackBar("本地音乐库中没有该艺术家");
       return;
     }
-    context.push(app_paths.ARTIST_DETAIL_PAGE, extra: artist);
+    _pushFromShell(context, app_paths.ARTIST_DETAIL_PAGE, artist);
   }
 
   void _viewDetails(BuildContext context) {
-    context.push(app_paths.AUDIO_DETAIL_PAGE, extra: audio);
+    _pushFromShell(context, app_paths.AUDIO_DETAIL_PAGE, audio);
   }
 
   @override

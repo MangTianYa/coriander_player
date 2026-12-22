@@ -315,35 +315,49 @@ class Lrc extends Lyric {
     final hasEnhanced = lines.any((e) => e is EnhancedLrcLine);
 
     if (!hasEnhanced) {
-      for (var i = 0; i < lines.length - 1; i++) {
-        (lines[i] as LrcLine).length = lines[i + 1].start - lines[i].start;
-      }
-      if (lines.isNotEmpty) {
-        (lines.last as LrcLine).length = Duration.zero;
-      }
-
       final result = Lrc(lines, source);
       result._sort();
+
+      final sorted = result.lines;
+      for (var i = 0; i < sorted.length - 1; i++) {
+        final diff = sorted[i + 1].start - sorted[i].start;
+        (sorted[i] as LrcLine).length =
+            diff.isNegative ? Duration.zero : diff;
+      }
+      if (sorted.isNotEmpty) {
+        (sorted.last as LrcLine).length = Duration.zero;
+      }
 
       if (separator == null) {
         return result;
       }
 
-      return result._combineLrcLine(separator);
-    }
-
-    // 普通 LRC 行（若混入）按下一行开始时间计算长度
-    for (var i = 0; i < lines.length; i++) {
-      final line = lines[i];
-      if (line is LrcLine) {
-        line.length = i + 1 < lines.length
-            ? lines[i + 1].start - line.start
-            : Duration.zero;
+      final combined = result._combineLrcLine(separator);
+      // 合并同时间戳行后重新计算相邻行间距，避免原译文同时间戳行 length 为 0
+      for (var i = 0; i < combined.lines.length - 1; i++) {
+        final diff = combined.lines[i + 1].start - combined.lines[i].start;
+        (combined.lines[i] as LrcLine).length =
+            diff.isNegative ? Duration.zero : diff;
       }
+      if (combined.lines.isNotEmpty) {
+        (combined.lines.last as LrcLine).length = Duration.zero;
+      }
+      return combined;
     }
 
     final result = Lrc(lines, source);
     result._sort();
+
+    // 排序后再为混入的普通 LRC 行按下一行开始时间计算长度，避免双语分块出现负时长
+    for (var i = 0; i < result.lines.length; i++) {
+      final line = result.lines[i];
+      if (line is LrcLine) {
+        final diff = i + 1 < result.lines.length
+            ? result.lines[i + 1].start - line.start
+            : Duration.zero;
+        line.length = diff.isNegative ? Duration.zero : diff;
+      }
+    }
 
     // 混入的普通行若时间戳相同，仍按 separator 合并
     if (separator != null) {

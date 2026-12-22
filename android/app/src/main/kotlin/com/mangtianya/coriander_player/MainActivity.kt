@@ -3,9 +3,11 @@ package com.mangtianya.coriander_player
 import android.Manifest
 import android.app.Activity
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.graphics.Color
@@ -44,6 +46,7 @@ class MainActivity : FlutterFragmentActivity() {
     private val volumeChannelName = "coriander_player/volume"
     private var volumeChannel: MethodChannel? = null
     private var volumeObserver: ContentObserver? = null
+    private var volumeReceiver: BroadcastReceiver? = null
     private val audioOutputChannelName = "coriander_player/audio_output"
     private var audioOutputChannel: MethodChannel? = null
 
@@ -261,6 +264,12 @@ class MainActivity : FlutterFragmentActivity() {
                     MediaPlaybackService.clear(applicationContext)
                     result.success(null)
                 }
+                "setRemoteVolumeMode" -> {
+                    val remote = call.argument<Boolean>("remote") ?: false
+                    val fraction = (call.argument<Number>("fraction") ?: 1.0).toDouble()
+                    MediaPlaybackService.setRemoteVolumeMode(applicationContext, remote, fraction)
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -308,21 +317,24 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+        fun dispatchVolumeChange() {
+            val snap = musicVolumeSnapshot(am)
+            val frac = (snap["fraction"] as Number).toDouble()
+            // 仅当 STREAM_MUSIC 相对上次上报确实发生变化时才处理，
+            // 避免自动亮度/旋转等无关 Settings.System 回调过早清除防回声标记。
+            if (programmaticVolumeFraction >= 0.0 &&
+                kotlin.math.abs(frac - programmaticVolumeFraction) < 1e-6
+            ) {
+                return
+            }
+            if (kotlin.math.abs(frac - lastEmittedVolumeFraction) < 1e-6) return
+            programmaticVolumeFraction = -1.0
+            lastEmittedVolumeFraction = frac
+            volumeChannel?.invokeMethod("volumeChanged", snap)
+        }
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
-                val snap = musicVolumeSnapshot(am)
-                val frac = (snap["fraction"] as Number).toDouble()
-                // 本应用写入引起的回声：忽略
-                if (programmaticVolumeFraction >= 0.0 &&
-                    kotlin.math.abs(frac - programmaticVolumeFraction) < 1e-6
-                ) {
-                    return
-                }
-                programmaticVolumeFraction = -1.0
-                // 非 STREAM_MUSIC 的系统设置变更：忽略
-                if (kotlin.math.abs(frac - lastEmittedVolumeFraction) < 1e-6) return
-                lastEmittedVolumeFraction = frac
-                volumeChannel?.invokeMethod("volumeChanged", snap)
+                dispatchVolumeChange()
             }
         }
         try {
@@ -333,6 +345,30 @@ class MainActivity : FlutterFragmentActivity() {
         } catch (e: Throwable) {
             android.util.Log.w(
                 "CorianderPlayer", "register volume observer failed: ${e.message}"
+            )
+        }
+        // 补充监听 VOLUME_CHANGED_ACTION 广播，覆盖部分 OEM ROM 息屏/特殊路由下
+        // ContentObserver 不回调的问题。
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != "android.media.VOLUME_CHANGED_ACTION") return
+                val stream = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1)
+                if (stream == AudioManager.STREAM_MUSIC) {
+                    dispatchVolumeChange()
+                }
+            }
+        }
+        try {
+            val filter = IntentFilter("android.media.VOLUME_CHANGED_ACTION")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                applicationContext.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                applicationContext.registerReceiver(receiver, filter)
+            }
+            volumeReceiver = receiver
+        } catch (e: Throwable) {
+            android.util.Log.w(
+                "CorianderPlayer", "register volume receiver failed: ${e.message}"
             )
         }
     }
@@ -397,6 +433,13 @@ class MainActivity : FlutterFragmentActivity() {
             }
         }
         volumeObserver = null
+        volumeReceiver?.let {
+            try {
+                applicationContext.unregisterReceiver(it)
+            } catch (_: Throwable) {
+            }
+        }
+        volumeReceiver = null
         // 先销毁 FlutterEngine（终止 Dart isolate），再释放进程级全局的 BASS 资源，
         // 避免 Dart 侧在 BASS 释放期间并发调用原生接口。
         super.onDestroy()

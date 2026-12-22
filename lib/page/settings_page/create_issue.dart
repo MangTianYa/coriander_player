@@ -40,8 +40,27 @@ class _SettingsIssuePageState extends State<SettingsIssuePage> {
   final descEditingController = TextEditingController();
   final logEditingController = TextEditingController();
   final submitBtnController = WidgetStatesController();
+  bool _hotkeysPaused = false;
+
+  @override
+  void dispose() {
+    if (_hotkeysPaused) HotkeysHelper.resumeHotKeys();
+    titleEditingController.dispose();
+    descEditingController.dispose();
+    logEditingController.dispose();
+    submitBtnController.dispose();
+    super.dispose();
+  }
 
   Future<void> createIssue() async {
+    if (CPFEEDBACK_KEY.trim().isEmpty) {
+      showTextOnSnackBar("当前版本未配置反馈令牌，请前往项目主页提交 Issue");
+      return;
+    }
+    if (titleEditingController.text.trim().isEmpty) {
+      showTextOnSnackBar("请输入问题标题");
+      return;
+    }
     submitBtnController.update(WidgetState.disabled, true);
     final cpfeedback = GitHub(
       auth: const Authentication.withToken(CPFEEDBACK_KEY),
@@ -56,7 +75,7 @@ class _SettingsIssuePageState extends State<SettingsIssuePage> {
       ..writeln("```");
 
     final issue = IssueRequest(
-      title: titleEditingController.text,
+      title: titleEditingController.text.trim(),
       body: issueBodyBuilder.toString(),
     );
 
@@ -69,14 +88,16 @@ class _SettingsIssuePageState extends State<SettingsIssuePage> {
         issue,
       );
 
-      showTextOnSnackBar("创建成功");
+      if (mounted) showTextOnSnackBar("创建成功");
     } catch (err, trace) {
-      showTextOnSnackBar(err.toString());
+      if (mounted) showTextOnSnackBar(err.toString());
       LOGGER.e(err, stackTrace: trace);
+    } finally {
+      if (mounted) {
+        submitBtnController.update(WidgetState.disabled, false);
+      }
+      cpfeedback.dispose();
     }
-
-    submitBtnController.update(WidgetState.disabled, false);
-    cpfeedback.dispose();
   }
 
   @override
@@ -94,7 +115,12 @@ class _SettingsIssuePageState extends State<SettingsIssuePage> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return ColoredBox(
+    void onFocus(bool focused) {
+      _hotkeysPaused = focused;
+      HotkeysHelper.onFocusChanges(focused);
+    }
+
+    return Material(
       color: scheme.surface,
       child: Padding(
         padding: const EdgeInsets.all(16.0),
@@ -108,7 +134,7 @@ class _SettingsIssuePageState extends State<SettingsIssuePage> {
                 ],
                 Expanded(
                   child: Focus(
-                    onFocusChange: HotkeysHelper.onFocusChanges,
+                    onFocusChange: onFocus,
                     child: TextField(
                       controller: titleEditingController,
                       autofocus: true,
@@ -132,7 +158,7 @@ class _SettingsIssuePageState extends State<SettingsIssuePage> {
             const SizedBox(height: 8),
             Expanded(
               child: Focus(
-                onFocusChange: HotkeysHelper.onFocusChanges,
+                onFocusChange: onFocus,
                 child: TextField(
                   controller: descEditingController,
                   textAlignVertical: const TextAlignVertical(y: -1),
@@ -148,7 +174,7 @@ class _SettingsIssuePageState extends State<SettingsIssuePage> {
             const SizedBox(height: 8),
             Expanded(
               child: Focus(
-                onFocusChange: HotkeysHelper.onFocusChanges,
+                onFocusChange: onFocus,
                 child: TextField(
                   controller: logEditingController,
                   textAlignVertical: const TextAlignVertical(y: -1),

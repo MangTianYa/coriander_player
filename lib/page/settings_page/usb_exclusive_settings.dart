@@ -746,8 +746,8 @@ class _OptionTile extends StatelessWidget {
             ),
             const SizedBox(width: 4.0),
             Icon(
-              Symbols.expand_more,
-              size: 20.0,
+              Symbols.info,
+              size: 18.0,
               color: scheme.onSurfaceVariant,
             ),
           ],

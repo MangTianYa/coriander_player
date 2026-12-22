@@ -26,6 +26,15 @@ class _SearchResultPageState extends State<SearchResultPage> {
   late final searchBarController = TextEditingController(
     text: widget.searchResult.query,
   );
+  bool _hotkeysPaused = false;
+
+  @override
+  void dispose() {
+    if (_hotkeysPaused) HotkeysHelper.resumeHotKeys();
+    searchResult.dispose();
+    searchBarController.dispose();
+    super.dispose();
+  }
 
   List<_SearchResultPageBody> buildContent(UnionSearchResult result) {
     return [
@@ -57,7 +66,10 @@ class _SearchResultPageState extends State<SearchResultPage> {
                     ],
                     Expanded(
                       child: Focus(
-                        onFocusChange: HotkeysHelper.onFocusChanges,
+                        onFocusChange: (focused) {
+                          _hotkeysPaused = focused;
+                          HotkeysHelper.onFocusChanges(focused);
+                        },
                         child: Hero(
                           tag: SEARCH_BAR_KEY,
                           child: TextField(
@@ -156,8 +168,8 @@ class _SearchResultPageBody extends StatelessWidget {
         itemBuilder: (context, i) {
           final item = result.audios[i];
           return AudioTile(
-            audioIndex: 0,
-            playlist: [item],
+            audioIndex: i,
+            playlist: result.audios,
             action: IconButton(
               onPressed: () {
                 context.push(app_paths.AUDIOS_PAGE, extra: item);

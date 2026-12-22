@@ -462,9 +462,8 @@ class JellyfinSource {
       final storedToken = map["accessToken"] as String?;
       if (storedToken != null && storedToken.isNotEmpty) {
         accessToken = Dpapi.instance.unprotect(storedToken);
-        // 若读取到的是旧版明文（没有 dpapi 前缀），重新以密文写回
-        if (accessToken != null &&
-            !storedToken.startsWith(Dpapi.prefix)) {
+        // 若读取到的是旧版明文（未按当前平台格式保存），重新写回
+        if (accessToken != null && !Dpapi.isStoredFormat(storedToken)) {
           await saveConfig();
         }
       } else {
@@ -495,7 +494,11 @@ class JellyfinSource {
         "deviceId": deviceId,
       };
       await file.create(recursive: true);
-      file.writeAsStringSync(json.encode(map));
+      final tmp = File(
+        "${file.path}.${DateTime.now().microsecondsSinceEpoch}.tmp",
+      );
+      await tmp.writeAsString(json.encode(map));
+      await tmp.rename(file.path);
     } catch (err, trace) {
       LOGGER.e(err, stackTrace: trace);
     }

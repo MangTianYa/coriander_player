@@ -73,6 +73,10 @@ class Dpapi {
   /// 非 Windows 平台的占位前缀（仅 Base64 编码，非真正加密）
   static const String _plainPrefix = "b64:";
 
+  /// 检查已保存字符串是否已按当前平台格式编码/加密（避免非 Windows 每次启动无意义重写配置）。
+  static bool isStoredFormat(String stored) =>
+      Platform.isWindows ? stored.startsWith(prefix) : stored.startsWith(_plainPrefix);
+
   static const int _cryptprotectUiForbidden = 0x1;
 
   late final ffi.DynamicLibrary _crypt32 =

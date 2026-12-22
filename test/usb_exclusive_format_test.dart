@@ -36,16 +36,23 @@ void main() {
   });
 
   group('usbVolumeFromAppVolume', () {
-    test('线性映射到 [min, max] 并夹紧', () {
+    test('宽范围 DAC 夹紧在顶部 60 dB 控制窗口，避免低段大面积死区', () {
       // 常见 DAC：-127 dB .. 0 dB（1/256 dB 单位）
       const min = -127 * 256;
       const max = 0;
       expect(usbVolumeFromAppVolume(0.0, min, max), min);
       expect(usbVolumeFromAppVolume(1.0, min, max), max);
-      expect(usbVolumeFromAppVolume(0.5, min, max), min + ((max - min) * 0.5).round());
+      // 顶部 60 dB 窗口的中点为 -30 dB
+      expect(usbVolumeFromAppVolume(0.5, min, max), -30 * 256);
       expect(usbVolumeFromAppVolume(-1.0, min, max), min);
       expect(usbVolumeFromAppVolume(2.0, min, max), max);
       expect(usbVolumeFromAppVolume(double.nan, min, max), min);
+    });
+
+    test('窄范围 DAC（<= 60 dB）保持全区间线性映射', () {
+      const min = -40 * 256;
+      const max = 0;
+      expect(usbVolumeFromAppVolume(0.5, min, max), -20 * 256);
     });
 
     test('非法范围返回 null', () {
@@ -62,6 +69,28 @@ void main() {
     test('usbVolumeToDb 换算', () {
       expect(usbVolumeToDb(-256 * 12), -12.0);
       expect(usbVolumeToDb(0), 0.0);
+    });
+  });
+
+  group('usbDigitalGainFromVolume', () {
+    test('边界值严格精确（0.0 静音，1.0 位完美单位增益）', () {
+      expect(usbDigitalGainFromVolume(0.0), 0.0);
+      expect(usbDigitalGainFromVolume(-0.5), 0.0);
+      expect(usbDigitalGainFromVolume(double.nan), 0.0);
+      expect(usbDigitalGainFromVolume(1.0), 1.0);
+      expect(usbDigitalGainFromVolume(1.5), 1.0);
+    });
+
+    test('感知对数曲线单调递增且中点为 -27 dB', () {
+      final low = usbDigitalGainFromVolume(0.1);
+      final mid = usbDigitalGainFromVolume(0.5);
+      final high = usbDigitalGainFromVolume(0.9);
+      expect(low, greaterThan(0.0));
+      expect(low, lessThan(mid));
+      expect(mid, lessThan(high));
+      expect(high, lessThan(1.0));
+      // 54 dB 深度下，v = 0.5 对应 -27 dB ≈ 0.04467
+      expect(mid, closeTo(0.04467, 0.001));
     });
   });
 

@@ -72,22 +72,39 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
   ImageProvider<Object>? nowPlayingCover;
   Audio? _coverTrack;
 
-  /// 安卓端下滑关闭播放页手势状态
+  /// 安卓端下滑关闭播放页手势状态（延迟到明确向下滑动时再接管路由，避免向上滑误触关闭手势）
   bool _androidClosing = false;
+  bool _androidDragArmed = false;
   double _androidCloseDy = 0.0;
   double _androidCloseStartValue = 1.0;
 
   void _onAndroidCloseDragStart(DragStartDetails details) {
     if (!Platform.isAndroid || _androidClosing) return;
-    if (!NowPlayingSheetController.instance.beginCloseDrag()) return;
-    _androidClosing = true;
+    _androidDragArmed = true;
     _androidCloseDy = 0.0;
-    _androidCloseStartValue = NowPlayingSheetController.instance.activeProgress;
   }
 
   void _onAndroidCloseDragUpdate(DragUpdateDetails details) {
-    if (!_androidClosing) return;
-    _androidCloseDy += details.delta.dy;
+    if (!Platform.isAndroid) return;
+    if (!_androidClosing) {
+      if (!_androidDragArmed) return;
+      _androidCloseDy += details.delta.dy;
+      // 向上滑直接放弃本次关闭判定，避免劫持路由返回手势
+      if (_androidCloseDy < -8.0) {
+        _androidDragArmed = false;
+        _androidCloseDy = 0.0;
+        return;
+      }
+      if (_androidCloseDy <= 6.0) return;
+      if (!NowPlayingSheetController.instance.beginCloseDrag()) {
+        _androidDragArmed = false;
+        return;
+      }
+      _androidClosing = true;
+      _androidCloseStartValue = NowPlayingSheetController.instance.activeProgress;
+    } else {
+      _androidCloseDy += details.delta.dy;
+    }
     final height = MediaQuery.sizeOf(context).height;
     final progress = (_androidCloseStartValue - _androidCloseDy / height)
         .clamp(0.0, 1.0)
@@ -96,7 +113,11 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
   }
 
   void _onAndroidCloseDragEnd(DragEndDetails details) {
-    if (!_androidClosing) return;
+    _androidDragArmed = false;
+    if (!_androidClosing) {
+      _androidCloseDy = 0.0;
+      return;
+    }
     _androidClosing = false;
     final height = MediaQuery.sizeOf(context).height;
     final dy = _androidCloseDy;
@@ -108,7 +129,11 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
   }
 
   void _onAndroidCloseDragCancel() {
-    if (!_androidClosing) return;
+    _androidDragArmed = false;
+    if (!_androidClosing) {
+      _androidCloseDy = 0.0;
+      return;
+    }
     _androidClosing = false;
     _androidCloseDy = 0.0;
     NowPlayingSheetController.instance.endCloseDrag(shouldClose: false);
@@ -633,10 +658,14 @@ class _NowPlayingVolDspSlider extends StatefulWidget {
 
 class _NowPlayingVolDspSliderState extends State<_NowPlayingVolDspSlider> {
   final playbackService = PlayService.instance.playbackService;
-  final dragVolDsp = ValueNotifier(
-    AppPreference.instance.playbackPref.volumeDsp,
-  );
+  late final dragVolDsp = ValueNotifier(playbackService.volumeDsp);
   bool isDragging = false;
+
+  @override
+  void dispose() {
+    dragVolDsp.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -655,31 +684,40 @@ class _NowPlayingVolDspSliderState extends State<_NowPlayingVolDspSlider> {
             data: const SliderThemeData(
               showValueIndicator: ShowValueIndicator.always,
             ),
-            child: ValueListenableBuilder(
-              valueListenable: dragVolDsp,
-              builder: (context, dragVolDspValue, _) => Slider(
-                thumbColor: scheme.primary,
-                activeColor: scheme.primary,
-                inactiveColor: scheme.outline,
-                min: 0.0,
-                max: 1.0,
-                value: isDragging ? dragVolDspValue : playbackService.volumeDsp,
-                label: "${(dragVolDspValue * 100).toInt()}",
-                onChangeStart: (value) {
-                  isDragging = true;
-                  dragVolDsp.value = value;
-                  playbackService.setVolumeDsp(value);
-                },
-                onChanged: (value) {
-                  dragVolDsp.value = value;
-                  playbackService.setVolumeDsp(value);
-                },
-                onChangeEnd: (value) {
-                  isDragging = false;
-                  dragVolDsp.value = value;
-                  playbackService.setVolumeDsp(value);
-                },
-              ),
+            child: ListenableBuilder(
+              listenable: Listenable.merge([
+                dragVolDsp,
+                playbackService.volumeDspNotifier,
+              ]),
+              builder: (context, _) {
+                final displayVol = (isDragging
+                        ? dragVolDsp.value
+                        : playbackService.volumeDspNotifier.value)
+                    .clamp(0.0, 1.0);
+                return Slider(
+                  thumbColor: scheme.primary,
+                  activeColor: scheme.primary,
+                  inactiveColor: scheme.outline,
+                  min: 0.0,
+                  max: 1.0,
+                  value: displayVol,
+                  label: "${(displayVol * 100).round()}",
+                  onChangeStart: (value) {
+                    isDragging = true;
+                    dragVolDsp.value = value;
+                    playbackService.setVolumeDsp(value);
+                  },
+                  onChanged: (value) {
+                    dragVolDsp.value = value;
+                    playbackService.setVolumeDsp(value);
+                  },
+                  onChangeEnd: (value) {
+                    isDragging = false;
+                    dragVolDsp.value = value;
+                    playbackService.setVolumeDsp(value, save: true);
+                  },
+                );
+              },
             ),
           ),
         ),
@@ -1839,16 +1877,21 @@ class _SaltBalanceButton extends StatelessWidget {
     return ListenableBuilder(
       listenable: Listenable.merge([
         playbackService,
+        playbackService.exclusiveMode,
+        playbackService.usbStatus,
         playbackService.balanceGainDb,
         playbackService.balanceAnalyzing,
       ]),
       builder: (context, _) {
         final enabled = playbackService.volumeBalanceEnabled;
+        final bypassed = playbackService.volumeBalanceBypassedByExclusive;
         final gain = playbackService.balanceGainDb.value;
         final analyzing = playbackService.balanceAnalyzing.value;
         String status = "禁用";
         if (enabled) {
-          if (analyzing) {
+          if (bypassed) {
+            status = "已开启（USB 独占硬件音量/位完美期间旁路）";
+          } else if (analyzing) {
             status = "启用（分析中…）";
           } else if (gain != null) {
             final sign = gain >= 0 ? "+" : "";
@@ -1859,9 +1902,9 @@ class _SaltBalanceButton extends StatelessWidget {
         }
         return SaltIconButton(
           tooltip: "音量平衡；现在：$status",
-          active: enabled,
+          active: enabled && !bypassed,
           icon: Symbols.graphic_eq,
-          iconFill: enabled ? 1.0 : 0.0,
+          iconFill: (enabled && !bypassed) ? 1.0 : 0.0,
           onPressed: () async {
             playbackService.setVolumeBalance(!enabled);
             await AppPreference.instance.save();

@@ -46,8 +46,21 @@ class UnionSearchResult {
 
 final SEARCH_BAR_KEY = GlobalKey();
 
-class SearchPage extends StatelessWidget {
+class SearchPage extends StatefulWidget {
   const SearchPage({super.key});
+
+  @override
+  State<SearchPage> createState() => _SearchPageState();
+}
+
+class _SearchPageState extends State<SearchPage> {
+  bool _hotkeysPaused = false;
+
+  @override
+  void dispose() {
+    if (_hotkeysPaused) HotkeysHelper.resumeHotKeys();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -74,7 +87,10 @@ class SearchPage extends StatelessWidget {
               SizedBox(
                 width: 400,
                 child: Focus(
-                  onFocusChange: HotkeysHelper.onFocusChanges,
+                  onFocusChange: (focused) {
+                    _hotkeysPaused = focused;
+                    HotkeysHelper.onFocusChanges(focused);
+                  },
                   child: Hero(
                     tag: SEARCH_BAR_KEY,
                     child: TextField(

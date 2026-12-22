@@ -17,29 +17,49 @@ class PlaylistsPage extends StatefulWidget {
 }
 
 class _PlaylistsPageState extends State<PlaylistsPage> {
-  void newPlaylist(BuildContext context) async {
+  Future<void> newPlaylist(BuildContext context) async {
     final name = await showDialog<String>(
       context: context,
-      builder: (context) => const _NewPlaylistDialog(),
+      builder: (context) => const _PlaylistNameDialog(
+        title: "新建歌单",
+        labelText: "歌单名称",
+        confirmLabel: "创建",
+      ),
     );
-    if (name == null) return;
+    final trimmed = name?.trim() ?? "";
+    if (trimmed.isEmpty || !mounted) return;
     setState(() {
-      PLAYLISTS.add(Playlist(name, {}));
+      PLAYLISTS.add(Playlist(trimmed, {}));
     });
+    await savePlaylists();
   }
 
-  void editPlaylist(
+  Future<void> editPlaylist(
     BuildContext context,
     Playlist playlist,
   ) async {
     final name = await showDialog<String>(
       context: context,
-      builder: (context) => const _EditPlaylistDialog(),
+      builder: (context) => _PlaylistNameDialog(
+        title: "修改歌单",
+        labelText: "新歌单名称",
+        confirmLabel: "保存",
+        initialName: playlist.name,
+      ),
     );
-    if (name == null) return;
+    final trimmed = name?.trim() ?? "";
+    if (trimmed.isEmpty || !mounted) return;
     setState(() {
-      playlist.name = name;
+      playlist.name = trimmed;
     });
+    await savePlaylists();
+  }
+
+  Future<void> _deletePlaylist(Playlist playlist) async {
+    setState(() {
+      PLAYLISTS.remove(playlist);
+    });
+    await savePlaylists();
   }
 
   @override
@@ -76,9 +96,7 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
                 const SizedBox(width: 8.0),
                 IconButton(
                   tooltip: "删除",
-                  onPressed: () => setState(() {
-                    PLAYLISTS.remove(playlist);
-                  }),
+                  onPressed: () => _deletePlaylist(playlist),
                   color: scheme.error,
                   icon: const Icon(Symbols.delete),
                 ),
@@ -162,9 +180,7 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
                       ),
                       IconButton(
                         tooltip: "删除",
-                        onPressed: () => setState(() {
-                          PLAYLISTS.remove(playlist);
-                        }),
+                        onPressed: () => _deletePlaylist(playlist),
                         color: scheme.error,
                         icon: const Icon(Symbols.delete),
                       ),
@@ -261,86 +277,45 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
   }
 }
 
-class _NewPlaylistDialog extends StatelessWidget {
-  const _NewPlaylistDialog();
+class _PlaylistNameDialog extends StatefulWidget {
+  const _PlaylistNameDialog({
+    required this.title,
+    required this.labelText,
+    required this.confirmLabel,
+    this.initialName = "",
+  });
+
+  final String title;
+  final String labelText;
+  final String confirmLabel;
+  final String initialName;
 
   @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final editingController = TextEditingController();
-
-    return Dialog(
-      insetPadding: isPixelUi
-          ? const EdgeInsets.symmetric(horizontal: 24.0, vertical: 24.0)
-          : EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(isPixelUi ? 28.0 : 12.0),
-      ),
-      child: SizedBox(
-        width: 350.0,
-        child: Padding(
-          padding: const EdgeInsets.all(16.0),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(bottom: 16.0),
-                child: Text(
-                  "新建歌单",
-                  style: TextStyle(
-                    color: scheme.onSurface,
-                    fontSize: 18.0,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-              Focus(
-                onFocusChange: HotkeysHelper.onFocusChanges,
-                child: TextField(
-                  autofocus: true,
-                  controller: editingController,
-                  onSubmitted: (value) {
-                    Navigator.pop(context, value);
-                  },
-                  decoration: InputDecoration(
-                    labelText: "歌单名称",
-                    border: isPixelUi ? null : const OutlineInputBorder(),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16.0),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text("取消"),
-                  ),
-                  const SizedBox(width: 8.0),
-                  TextButton(
-                    onPressed: () {
-                      Navigator.pop(context, editingController.text);
-                    },
-                    child: const Text("创建"),
-                  ),
-                ],
-              )
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  State<_PlaylistNameDialog> createState() => _PlaylistNameDialogState();
 }
 
-class _EditPlaylistDialog extends StatelessWidget {
-  const _EditPlaylistDialog();
+class _PlaylistNameDialogState extends State<_PlaylistNameDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialName,
+  );
+  bool _hotkeysPaused = false;
+
+  @override
+  void dispose() {
+    if (_hotkeysPaused) HotkeysHelper.resumeHotKeys();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final trimmed = _controller.text.trim();
+    if (trimmed.isEmpty) return;
+    Navigator.pop(context, trimmed);
+  }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final editingController = TextEditingController();
 
     return Dialog(
       insetPadding: isPixelUi
@@ -360,7 +335,7 @@ class _EditPlaylistDialog extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(bottom: 16.0),
                 child: Text(
-                  "修改歌单",
+                  widget.title,
                   style: TextStyle(
                     color: scheme.onSurface,
                     fontSize: 18.0,
@@ -369,15 +344,16 @@ class _EditPlaylistDialog extends StatelessWidget {
                 ),
               ),
               Focus(
-                onFocusChange: HotkeysHelper.onFocusChanges,
+                onFocusChange: (focused) {
+                  _hotkeysPaused = focused;
+                  HotkeysHelper.onFocusChanges(focused);
+                },
                 child: TextField(
                   autofocus: true,
-                  controller: editingController,
-                  onSubmitted: (value) {
-                    Navigator.pop(context, value);
-                  },
+                  controller: _controller,
+                  onSubmitted: (_) => _submit(),
                   decoration: InputDecoration(
-                    labelText: "新歌单名称",
+                    labelText: widget.labelText,
                     border: isPixelUi ? null : const OutlineInputBorder(),
                   ),
                 ),
@@ -391,14 +367,15 @@ class _EditPlaylistDialog extends StatelessWidget {
                     child: const Text("取消"),
                   ),
                   const SizedBox(width: 8.0),
-                  TextButton(
-                    onPressed: () {
-                      Navigator.pop(context, editingController.text);
-                    },
-                    child: const Text("创建"),
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: _controller,
+                    builder: (context, value, _) => TextButton(
+                      onPressed: value.text.trim().isEmpty ? null : _submit,
+                      child: Text(widget.confirmLabel),
+                    ),
                   ),
                 ],
-              )
+              ),
             ],
           ),
         ),

@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/component/pixel_ui.dart';
 import 'package:coriander_player/page/uni_page_components.dart';
@@ -208,18 +206,20 @@ class _UniPageState<T> extends State<UniPage<T>> {
     if (widget.locateTo == null) return;
 
     int targetAt = widget.contentList.indexOf(widget.locateTo as T);
+    if (targetAt < 0) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || !scrollController.hasClients) return;
+      final maxExtent = scrollController.position.maxScrollExtent;
       if (currContentView == ContentView.list) {
-        scrollController.jumpTo(targetAt * 64);
+        scrollController.jumpTo((targetAt * 64.0).clamp(0.0, maxExtent));
       } else {
         final renderObject = context.findRenderObject();
         if (renderObject is RenderBox) {
-          final ratio =
-              PlatformDispatcher.instance.views.first.devicePixelRatio;
-          final width = renderObject.size.width - 32;
-          final crossAxisCount = (width * ratio / 300).floor();
-          final offset = (targetAt ~/ crossAxisCount) * (64.0 + 8.0);
+          final width = (renderObject.size.width - 32.0).clamp(1.0, double.infinity);
+          final crossAxisCount = (width / 300.0).ceil().clamp(1, 100);
+          final offset = ((targetAt ~/ crossAxisCount) * (64.0 + 8.0))
+              .clamp(0.0, maxExtent)
+              .toDouble();
           scrollController.jumpTo(offset);
         }
       }
@@ -283,6 +283,7 @@ class _UniPageState<T> extends State<UniPage<T>> {
       widget.pref.sortMethod = widget.sortMethods?.indexOf(sortMethod) ?? 0;
       currSortMethod?.method(widget.contentList, currSortOrder);
     });
+    AppPreference.instance.save();
   }
 
   void setSortOrder(SortOrder sortOrder) {
@@ -291,6 +292,7 @@ class _UniPageState<T> extends State<UniPage<T>> {
       widget.pref.sortOrder = sortOrder;
       currSortMethod?.method(widget.contentList, currSortOrder);
     });
+    AppPreference.instance.save();
   }
 
   void setContentView(ContentView contentView) {
@@ -298,6 +300,7 @@ class _UniPageState<T> extends State<UniPage<T>> {
       currContentView = contentView;
       widget.pref.contentView = contentView;
     });
+    AppPreference.instance.save();
   }
 
   @override

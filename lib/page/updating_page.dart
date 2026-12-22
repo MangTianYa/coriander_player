@@ -95,8 +95,17 @@ class _UpdatingStateViewState extends State<UpdatingStateView> {
       (action) {
         LOGGER.i("[update index] ${action.progress}: ${action.message}");
       },
+      onError: (err, trace) {
+        LOGGER.e("[update index] $err", stackTrace: trace);
+      },
       onDone: whenIndexUpdated,
     );
+  }
+
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    super.dispose();
   }
 
   @override

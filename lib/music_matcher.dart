@@ -13,6 +13,7 @@ enum ResultSource { qq, kugou, netease }
 
 double _computeScore(Audio audio, String title, String artists, String album) {
   int maxScore = audio.title.length + audio.artist.length + audio.album.length;
+  if (maxScore <= 0) return 0.0;
   int score = 0;
 
   int minTitleLength = min(audio.title.length, title.length);
@@ -65,14 +66,18 @@ class SongSearchResult {
   }
 
   static SongSearchResult fromQQSearchResult(Map itemSong, Audio audio) {
-    final List singer = itemSong["singer"];
-    final buffer = StringBuffer(singer.first["name"]);
-    for (int i = 1; i < singer.length; ++i) {
-      buffer.write("、${singer[i]["name"]}");
+    final List singer = (itemSong["singer"] as List?) ?? const [];
+    final buffer = StringBuffer();
+    for (int i = 0; i < singer.length; ++i) {
+      final name = (singer[i] is Map ? singer[i]["name"] : null)?.toString() ?? "";
+      if (name.isEmpty) continue;
+      if (buffer.isNotEmpty) buffer.write("、");
+      buffer.write(name);
     }
 
-    final title = itemSong["name"] ?? "";
-    final album = itemSong["album"]["title"] ?? "";
+    final title = (itemSong["name"] ?? "").toString();
+    final albumMap = itemSong["album"];
+    final album = (albumMap is Map ? albumMap["title"] : null)?.toString() ?? "";
     final artists = buffer.toString();
 
     return SongSearchResult(
@@ -81,21 +86,26 @@ class SongSearchResult {
       artists,
       album,
       _computeScore(audio, title, artists, album),
-      qqSongId: itemSong["id"],
+      qqSongId: (itemSong["id"] as num?)?.toInt(),
     );
   }
 
   static SongSearchResult fromNeteaseSearchResult(Map song, Audio audio) {
-    final title = song["name"] ?? "";
+    final title = (song["name"] ?? "").toString();
 
-    final List artistList = song["artists"];
-    final buffer = StringBuffer(artistList.first["name"]);
-    for (int i = 1; i < artistList.length; ++i) {
-      buffer.write("、${artistList[i]["name"]}");
+    final List artistList = (song["artists"] as List?) ?? const [];
+    final buffer = StringBuffer();
+    for (int i = 0; i < artistList.length; ++i) {
+      final name =
+          (artistList[i] is Map ? artistList[i]["name"] : null)?.toString() ?? "";
+      if (name.isEmpty) continue;
+      if (buffer.isNotEmpty) buffer.write("、");
+      buffer.write(name);
     }
     final artists = buffer.toString();
 
-    final album = song["album"]["name"] ?? "";
+    final albumMap = song["album"];
+    final album = (albumMap is Map ? albumMap["name"] : null)?.toString() ?? "";
 
     return SongSearchResult(
       ResultSource.netease,
@@ -103,14 +113,14 @@ class SongSearchResult {
       artists,
       album,
       _computeScore(audio, title, artists, album),
-      neteaseSongId: song["id"].toString(),
+      neteaseSongId: song["id"]?.toString(),
     );
   }
 
   static SongSearchResult fromKugouSearchResult(Map info, Audio audio) {
-    final title = info["songname"];
-    final album = info["album_name"];
-    final artists = info["singername"];
+    final title = (info["songname"] ?? "").toString();
+    final album = (info["album_name"] ?? "").toString();
+    final artists = (info["singername"] ?? "").toString();
 
     return SongSearchResult(
       ResultSource.kugou,
@@ -118,63 +128,87 @@ class SongSearchResult {
       artists,
       album,
       _computeScore(audio, title, artists, album),
-      kugouSongHash: info["hash"],
+      kugouSongHash: info["hash"]?.toString(),
     );
   }
 }
 
 Future<List<SongSearchResult>> uniSearch(Audio audio) async {
   final query = audio.title;
-  try {
-    List<SongSearchResult> result = [];
+  final List<SongSearchResult> result = [];
 
-    final Map kugouAnswer = (await KuGou.searchSong(keyword: query)).data;
-    final List kugouResultList = kugouAnswer["data"]["info"];
-    for (int j = 0; j < kugouResultList.length; j++) {
-      if (j >= 5) break;
-      result.add(SongSearchResult.fromKugouSearchResult(
-        kugouResultList[j],
-        audio,
-      ));
+  Future<void> searchKugou() async {
+    try {
+      final data = (await KuGou.searchSong(keyword: query)).data;
+      final list = data is Map && data["data"] is Map
+          ? data["data"]["info"]
+          : null;
+      if (list is! List) return;
+      for (int j = 0; j < list.length && j < 5; j++) {
+        if (list[j] is Map) {
+          result.add(SongSearchResult.fromKugouSearchResult(list[j], audio));
+        }
+      }
+    } catch (err, trace) {
+      LOGGER.w("[uniSearch kugou] query=$query: $err", stackTrace: trace);
     }
-
-    final Map neteaseAnswer = (await Netease.search(keyWord: query)).data;
-    final List neteaseResultList = neteaseAnswer["result"]["songs"];
-    for (int k = 0; k < neteaseResultList.length; k++) {
-      if (k >= 5) break;
-      result.add(SongSearchResult.fromNeteaseSearchResult(
-        neteaseResultList[k],
-        audio,
-      ));
-    }
-
-    final Map qqAnswer = (await QQ.search(keyWord: query)).data;
-    final List qqResultList = qqAnswer["req"]["data"]["body"]["item_song"];
-    for (int i = 0; i < qqResultList.length; i++) {
-      if (i >= 5) break;
-      result.add(SongSearchResult.fromQQSearchResult(
-        qqResultList[i],
-        audio,
-      ));
-    }
-
-    result.sort((a, b) => b.score.compareTo(a.score));
-    return result;
-  } catch (err, trace) {
-    LOGGER.e("query: $query");
-    LOGGER.e(err, stackTrace: trace);
   }
-  return Future.value([]);
+
+  Future<void> searchNetease() async {
+    try {
+      final data = (await Netease.search(keyWord: query)).data;
+      final list = data is Map && data["result"] is Map
+          ? data["result"]["songs"]
+          : null;
+      if (list is! List) return;
+      for (int k = 0; k < list.length && k < 5; k++) {
+        if (list[k] is Map) {
+          result.add(SongSearchResult.fromNeteaseSearchResult(list[k], audio));
+        }
+      }
+    } catch (err, trace) {
+      LOGGER.w("[uniSearch netease] query=$query: $err", stackTrace: trace);
+    }
+  }
+
+  Future<void> searchQQ() async {
+    try {
+      final data = (await QQ.search(keyWord: query)).data;
+      final list = data is Map &&
+              data["req"] is Map &&
+              data["req"]["data"] is Map &&
+              data["req"]["data"]["body"] is Map
+          ? data["req"]["data"]["body"]["item_song"]
+          : null;
+      if (list is! List) return;
+      for (int i = 0; i < list.length && i < 5; i++) {
+        if (list[i] is Map) {
+          result.add(SongSearchResult.fromQQSearchResult(list[i], audio));
+        }
+      }
+    } catch (err, trace) {
+      LOGGER.w("[uniSearch qq] query=$query: $err", stackTrace: trace);
+    }
+  }
+
+  await Future.wait([searchKugou(), searchNetease(), searchQQ()]);
+  result.sort((a, b) => b.score.compareTo(a.score));
+  return result;
 }
 
 Future<Lrc?> _getNeteaseUnsyncLyric(String neteaseSongId) async {
   try {
     final answer = await Netease.lyric(id: neteaseSongId);
-    final lrcText = answer.data["lrc"]["lyric"];
-    if (lrcText is String) {
-      final lrcTrans = answer.data["tlyric"]["lyric"];
+    final data = answer.data;
+    final lrcText = data is Map && data["lrc"] is Map ? data["lrc"]["lyric"] : null;
+    if (lrcText is String && lrcText.isNotEmpty) {
+      final lrcTrans =
+          data["tlyric"] is Map ? data["tlyric"]["lyric"] : null;
+      final combined = (lrcTrans is String && lrcTrans.isNotEmpty)
+          ? "$lrcText\n$lrcTrans"
+          : lrcText;
       return Lrc.fromLrcText(
-        lrcText + lrcTrans,
+        combined,
         LrcSource.web,
         separator: "┃",
       );

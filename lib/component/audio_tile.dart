@@ -132,6 +132,7 @@ class AudioTile extends StatelessWidget {
                 }
 
                 PLAYLISTS[i].audios[audio.path] = audio;
+                savePlaylists();
                 showTextOnSnackBar(
                   "成功将“${audio.title}”添加到歌单“${PLAYLISTS[i].name}”",
                 );
@@ -258,8 +259,7 @@ class AudioTile extends StatelessWidget {
                         return;
                       }
 
-                      menuController.open(
-                          position: details.localPosition.translate(0, -240));
+                      menuController.open(position: details.localPosition);
                     },
               child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: pixel ? 12.0 : 8.0),

@@ -21,6 +21,12 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
   final multiSelectController = MultiSelectController<Audio>();
 
   @override
+  void dispose() {
+    multiSelectController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final contentList = widget.playlist.audios.values.toList();
     final scheme = Theme.of(context).colorScheme;
@@ -49,7 +55,9 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                 widget.playlist.audios.remove(item.path);
               }
             });
+            multiSelectController.clear();
             multiSelectController.useMultiSelectView(false);
+            savePlaylists();
           },
           style: ButtonStyle(
             backgroundColor: WidgetStatePropertyAll(scheme.error),

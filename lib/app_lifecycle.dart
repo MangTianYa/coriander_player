@@ -1,4 +1,6 @@
 import 'package:coriander_player/app_preference.dart';
+import 'package:coriander_player/library/playlist.dart';
+import 'package:coriander_player/lyric/lyric_source.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:flutter/widgets.dart';
@@ -35,7 +37,11 @@ class AppLifecycleSaver with WidgetsBindingObserver {
     _lastSaveAt = now;
     try {
       PlayService.instance.playbackService.saveLastPlayed();
-      await AppPreference.instance.save();
+      await Future.wait([
+        AppPreference.instance.save(),
+        savePlaylists(),
+        saveLyricSources(),
+      ]);
     } catch (err, trace) {
       LOGGER.e("[lifecycle save] $err", stackTrace: trace);
     }

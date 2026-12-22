@@ -15,12 +15,18 @@ Future<void> readPlaylists() async {
     final playlistsPath =
         "$supportPath${Platform.pathSeparator}playlists.json";
 
-    final playlistsStr = File(playlistsPath).readAsStringSync();
+    final file = File(playlistsPath);
+    if (!file.existsSync()) return;
+    final playlistsStr = file.readAsStringSync();
     final List playlistsJson = json.decode(playlistsStr);
 
+    final loaded = <Playlist>[];
     for (Map item in playlistsJson) {
-      PLAYLISTS.add(Playlist.fromMap(item));
+      loaded.add(Playlist.fromMap(item));
     }
+    PLAYLISTS
+      ..clear()
+      ..addAll(loaded);
   } catch (err, trace) {
     LOGGER.e(err, stackTrace: trace);
   }
@@ -38,8 +44,11 @@ Future<void> savePlaylists() async {
     }
 
     final playlistsJson = json.encode(playlistMaps);
-    final output = await File(playlistsPath).create(recursive: true);
-    await output.writeAsString(playlistsJson);
+    final tmpPath =
+        "$playlistsPath.${DateTime.now().microsecondsSinceEpoch}.tmp";
+    final tmpFile = await File(tmpPath).create(recursive: true);
+    await tmpFile.writeAsString(playlistsJson);
+    await tmpFile.rename(playlistsPath);
   } catch (err, trace) {
     LOGGER.e(err, stackTrace: trace);
   }

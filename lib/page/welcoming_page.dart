@@ -6,6 +6,8 @@ import 'package:coriander_player/component/build_index_state_view.dart';
 import 'package:coriander_player/component/folder_picker.dart';
 import 'package:coriander_player/component/title_bar.dart';
 import 'package:coriander_player/library/audio_library.dart';
+import 'package:coriander_player/play_service/auto_tag_service.dart';
+import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/app_paths.dart' as app_paths;
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -136,6 +138,15 @@ class _FolderSelectorViewState extends State<FolderSelectorView> {
                           AppSettings.instance.saveSettings(),
                           AudioLibrary.initFromIndex(),
                         ]);
+                        if (Platform.isAndroid) {
+                          PlayService.instance.playbackService
+                              .startBalanceScan();
+                        } else {
+                          AutoTagService.instance.start().whenComplete(() {
+                            PlayService.instance.playbackService
+                                .startBalanceScan();
+                          });
+                        }
                         if (context.mounted) {
                           context.go(app_paths.AUDIOS_PAGE);
                         }

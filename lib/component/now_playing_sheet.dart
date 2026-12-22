@@ -196,6 +196,7 @@ class NowPlayingSheetRoute extends PageRoute<void> {
   NowPlayingSheetRoute(this.page) : super(settings: page);
 
   final NowPlayingSheetPage page;
+  bool _backGestureActive = false;
 
   @override
   Color? get barrierColor => null;
@@ -276,9 +277,36 @@ class NowPlayingSheetRoute extends PageRoute<void> {
     );
   }
 
-  /// 松手后回弹收起：复用 Flutter 预测性返回的 pop 动画并结束路由。
+  /// 松手后回弹收起：若当前处于预测性返回手势则提交 pop；若由底栏上滑展开取消
+  /// （未调用 handleStartBackGesture），则平滑收起后直接移除路由，避免
+  /// navigator._userGesturesInProgress 断言失败/下溢。
   void settleInteractiveClose() {
-    handleCommitBackGesture();
+    if (_backGestureActive) {
+      _backGestureActive = false;
+      handleCommitBackGesture();
+      return;
+    }
+    final c = controller;
+    if (c == null) {
+      if (isActive) navigator?.removeRoute(this);
+      return;
+    }
+    final value = c.value.clamp(0.0, 1.0).toDouble();
+    if (value <= 0.001) {
+      c.value = 0.0;
+      if (isActive) navigator?.removeRoute(this);
+      return;
+    }
+    final ms = (90 + 170 * value).round();
+    c
+        .animateTo(
+          0.0,
+          duration: Duration(milliseconds: ms),
+          curve: Curves.easeOutCubic,
+        )
+        .whenComplete(() {
+          if (isActive) navigator?.removeRoute(this);
+        });
   }
 
   /// 播放页下滑手势：开始接管返回动画（与系统预测性返回共用同一套 API）。
@@ -286,17 +314,21 @@ class NowPlayingSheetRoute extends PageRoute<void> {
     if (!isCurrent) return false;
     final c = controller;
     if (c == null || c.value < 0.999) return false;
+    _backGestureActive = true;
     handleStartBackGesture(progress: c.value);
     return true;
   }
 
   void updateCloseGesture(double progress) {
+    if (!_backGestureActive) return;
     handleUpdateBackGestureProgress(
       progress: progress.clamp(0.0, 1.0).toDouble(),
     );
   }
 
   void endCloseGesture({required bool shouldClose}) {
+    if (!_backGestureActive) return;
+    _backGestureActive = false;
     if (shouldClose) {
       handleCommitBackGesture();
     } else {

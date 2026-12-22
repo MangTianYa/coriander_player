@@ -844,21 +844,32 @@ pub fn update_index(index_path: String, sink: StreamSink<IndexActionState>) -> a
         index["version"] = serde_json::json!(111);
     }
 
-    let folders = index["folders"].as_array_mut().unwrap();
+    let Some(folders) = index["folders"].as_array_mut() else {
+        return Ok(());
+    };
     // 删除访问不到的文件夹的记录
     folders.retain(|item| {
-        let path = item["path"].as_str().unwrap();
-
-        Path::new(path).exists()
+        item["path"]
+            .as_str()
+            .map(|p| Path::new(p).exists())
+            .unwrap_or(false)
     });
 
-    let mut updated = 0;
-    let total = folders.len();
+    let mut known_folders: HashSet<String> = folders
+        .iter()
+        .filter_map(|item| item["path"].as_str().map(|s| s.to_string()))
+        .collect();
+    let mut new_subdirs: Vec<PathBuf> = vec![];
 
-    for folder_item in folders {
-        let folder_path = folder_item["path"].as_str().unwrap().to_string();
-        let latest = folder_item["latest"].as_u64().unwrap();
-        let old_folder_modified = folder_item["modified"].as_u64().unwrap();
+    let mut updated = 0;
+    let total = folders.len().max(1);
+
+    for folder_item in folders.iter_mut() {
+        let Some(folder_path) = folder_item["path"].as_str().map(|s| s.to_string()) else {
+            continue;
+        };
+        let latest = folder_item["latest"].as_u64().unwrap_or(0);
+        let old_folder_modified = folder_item["modified"].as_u64().unwrap_or(0);
 
         let new_folder_modified = match fs::metadata(&folder_path) {
             Ok(value) => match value.modified() {
@@ -882,21 +893,30 @@ pub fn update_index(index_path: String, sink: StreamSink<IndexActionState>) -> a
             folder_item["modified"] = serde_json::json!(new_folder_modified);
         }
 
-        // 删除访问不到的文件的记录
-        let audios = folder_item["audios"].as_array_mut().unwrap();
+        // 删除访问不到的文件记录并按路径去重
+        let Some(audios) = folder_item["audios"].as_array_mut() else {
+            continue;
+        };
+        let mut existing_paths: HashSet<String> = HashSet::new();
         audios.retain(|item| {
-            let path = item["path"].as_str().unwrap();
-
-            Path::new(path).exists()
+            let Some(path) = item["path"].as_str() else {
+                return false;
+            };
+            if !Path::new(path).exists() {
+                return false;
+            }
+            existing_paths.insert(path.to_string())
         });
 
         // 检查已有文件是否被修改。
         // 原地修改文件内容（例如用 rsgain 等工具重写 ReplayGain 标签）不会更新目录 mtime，
         // 因此即使文件夹未变化也要逐个比对文件 mtime，变化时重新读取标签。
         for audio_item in &mut *audios {
-            let old_audio_modified = audio_item["modified"].as_u64().unwrap();
-            let audio_path = audio_item["path"].as_str().unwrap();
-            let new_audio_modified = match fs::metadata(&audio_path) {
+            let old_audio_modified = audio_item["modified"].as_u64().unwrap_or(0);
+            let Some(audio_path) = audio_item["path"].as_str() else {
+                continue;
+            };
+            let new_audio_modified = match fs::metadata(audio_path) {
                 Ok(value) => match value.modified() {
                     Ok(value) => value
                         .duration_since(UNIX_EPOCH)
@@ -917,47 +937,34 @@ pub fn update_index(index_path: String, sink: StreamSink<IndexActionState>) -> a
             }
         }
 
-        // 只有文件夹本身变化时才扫描新增的音乐文件
-        if folder_changed {
+        // 按已有路径集合差集发现新增文件（不再依赖 Android FUSE 不支持的 created()），
+        // 同时收集新建子目录在循环外递归扫描。
+        if let Ok(dir) = fs::read_dir(&folder_path) {
             let mut new_latest: u64 = latest;
-            let dir = match fs::read_dir(&folder_path) {
-                Ok(value) => value,
-                Err(_) => continue,
-            };
-            for entry in dir {
-                let entry = match entry {
-                    Ok(value) => value,
-                    Err(_) => continue,
-                };
+            for entry in dir.flatten() {
                 let file_type = match entry.file_type() {
                     Ok(value) => value,
                     Err(_) => continue,
                 };
+                let entry_path = entry.path();
+                let entry_path_str = entry_path.to_string_lossy().to_string();
                 if file_type.is_dir() {
+                    if folder_changed && !known_folders.contains(&entry_path_str) {
+                        new_subdirs.push(entry_path);
+                    }
                     continue;
                 }
-
-                let entry_created = match entry.metadata() {
-                    Ok(value) => match value.created() {
-                        Ok(value) => value
-                            .duration_since(UNIX_EPOCH)
-                            .unwrap_or(Duration::ZERO)
-                            .as_secs(),
-                        Err(_) => continue,
-                    },
-                    Err(_) => continue,
-                };
-                if entry_created > latest {
-                    if let Some(new_audio) = Audio::read_from_path(entry.path()) {
-                        if entry_created > new_latest {
-                            new_latest = entry_created;
-                        }
-
-                        audios.push(new_audio.to_json_value());
+                if existing_paths.contains(&entry_path_str) {
+                    continue;
+                }
+                if let Some(new_audio) = Audio::read_from_path(&entry_path) {
+                    if new_audio.modified > new_latest {
+                        new_latest = new_audio.modified;
                     }
+                    existing_paths.insert(entry_path_str);
+                    audios.push(new_audio.to_json_value());
                 }
             }
-
             folder_item["latest"] = serde_json::json!(new_latest);
         }
 
@@ -968,7 +975,28 @@ pub fn update_index(index_path: String, sink: StreamSink<IndexActionState>) -> a
         });
     }
 
-    fs::File::create(index_path)?.write_all(index.to_string().as_bytes())?;
+    if !new_subdirs.is_empty() {
+        let mut added_folders: Vec<AudioFolder> = vec![];
+        let mut scaned: u64 = 0;
+        let mut sub_total: u64 = new_subdirs.len() as u64;
+        for subdir in &new_subdirs {
+            let _ = AudioFolder::read_from_folder_recursively(
+                subdir,
+                &mut added_folders,
+                &mut scaned,
+                &mut sub_total,
+                &mut known_folders,
+                &sink,
+            );
+        }
+        for af in added_folders {
+            folders.push(af.to_json_value());
+        }
+    }
+
+    let tmp_path = index_path.with_extension("json.tmp");
+    fs::File::create(&tmp_path)?.write_all(index.to_string().as_bytes())?;
+    fs::rename(&tmp_path, &index_path)?;
 
     Ok(())
 }

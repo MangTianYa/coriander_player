@@ -53,7 +53,10 @@ class LyricService extends ChangeNotifier {
 
   late final StreamController<int> _lyricLineStreamController =
       StreamController.broadcast(onListen: () {
-    _lyricLineStreamController.add(_nextLyricLine);
+    final lyric = _currLyric;
+    if (lyric == null || lyric.lines.isEmpty) return;
+    final currentIdx = max(_nextLyricLine - 1, 0).clamp(0, lyric.lines.length - 1);
+    _lyricLineStreamController.add(currentIdx);
   });
 
   Stream<int> get lyricLineStream => _lyricLineStreamController.stream;
@@ -92,7 +95,11 @@ class LyricService extends ChangeNotifier {
       if (gen != _lyricGeneration) return;
       _currLyric = value;
       if (resetLine) _nextLyricLine = 0;
-      if (locateLine && value != null) _locateCurrLyricLine(value);
+      if (value != null && value.lines.isNotEmpty) {
+        if (locateLine || playService.playbackService.position > 0.2) {
+          _locateCurrLyricLine(value);
+        }
+      }
     });
   }
 

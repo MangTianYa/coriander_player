@@ -955,76 +955,86 @@ class _BottomBarVolumeState extends State<_BottomBarVolume> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final playbackService = PlayService.instance.playbackService;
-    final value = (_dragValue ?? playbackService.volumeDsp).clamp(0.0, 1.0);
-    final icon = value <= 0.001
-        ? Symbols.volume_off
-        : value < 0.5
-            ? Symbols.volume_down
-            : Symbols.volume_up;
 
-    final iconButton = IconButton(
-      tooltip: value <= 0.001 ? "取消静音" : "静音",
-      visualDensity: VisualDensity.compact,
-      padding: EdgeInsets.zero,
-      constraints: const BoxConstraints.tightFor(width: 36.0, height: 36.0),
-      iconSize: 20.0,
-      color: scheme.onSurface,
-      icon: Icon(icon),
-      onPressed: () {
-        if (playbackService.volumeDsp > 0.001) {
-          _lastNonZero = playbackService.volumeDsp;
-          playbackService.setVolumeDsp(0.0);
-        } else {
-          playbackService
-              .setVolumeDsp(_lastNonZero > 0.001 ? _lastNonZero : 1.0);
-        }
-        setState(() {
-          _dragValue = null;
-        });
+    return ValueListenableBuilder<double>(
+      valueListenable: playbackService.volumeDspNotifier,
+      builder: (context, currentVol, _) {
+        final value = (_dragValue ?? currentVol).clamp(0.0, 1.0);
+        final icon = value <= 0.001
+            ? Symbols.volume_off
+            : value < 0.5
+                ? Symbols.volume_down
+                : Symbols.volume_up;
+
+        final iconButton = IconButton(
+          tooltip: value <= 0.001 ? "取消静音" : "静音",
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints.tightFor(width: 36.0, height: 36.0),
+          iconSize: 20.0,
+          color: scheme.onSurface,
+          icon: Icon(icon),
+          onPressed: () {
+            if (playbackService.volumeDsp > 0.001) {
+              _lastNonZero = playbackService.volumeDsp;
+              playbackService.setVolumeDsp(0.0, save: true);
+            } else {
+              playbackService.setVolumeDsp(
+                _lastNonZero > 0.001 ? _lastNonZero : 1.0,
+                save: true,
+              );
+            }
+            setState(() {
+              _dragValue = null;
+            });
+          },
+        );
+
+        if (!widget.showSlider) return iconButton;
+
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            iconButton,
+            SizedBox(
+              width: 130.0,
+              child: SliderTheme(
+                data: SliderThemeData(
+                  trackHeight: 3.0,
+                  thumbShape:
+                      const RoundSliderThumbShape(enabledThumbRadius: 5.0),
+                  overlayShape:
+                      const RoundSliderOverlayShape(overlayRadius: 10.0),
+                  activeTrackColor: scheme.primary,
+                  inactiveTrackColor:
+                      scheme.onSurfaceVariant.withValues(alpha: 0.22),
+                  thumbColor: scheme.primary,
+                  overlayColor: scheme.primary.withValues(alpha: 0.12),
+                ),
+                child: Slider(
+                  min: 0.0,
+                  max: 1.0,
+                  value: value,
+                  onChanged: (v) {
+                    if (v > 0.001) _lastNonZero = v;
+                    setState(() {
+                      _dragValue = v;
+                    });
+                    playbackService.setVolumeDsp(v);
+                  },
+                  onChangeEnd: (v) {
+                    if (v > 0.001) _lastNonZero = v;
+                    setState(() {
+                      _dragValue = null;
+                    });
+                    playbackService.setVolumeDsp(v, save: true);
+                  },
+                ),
+              ),
+            ),
+          ],
+        );
       },
-    );
-
-    if (!widget.showSlider) return iconButton;
-
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        iconButton,
-        SizedBox(
-          width: 130.0,
-          child: SliderTheme(
-            data: SliderThemeData(
-              trackHeight: 3.0,
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5.0),
-              overlayShape: const RoundSliderOverlayShape(overlayRadius: 10.0),
-              activeTrackColor: scheme.primary,
-              inactiveTrackColor:
-                  scheme.onSurfaceVariant.withValues(alpha: 0.22),
-              thumbColor: scheme.primary,
-              overlayColor: scheme.primary.withValues(alpha: 0.12),
-            ),
-            child: Slider(
-              min: 0.0,
-              max: 1.0,
-              value: value,
-              onChanged: (v) {
-                if (v > 0.001) _lastNonZero = v;
-                setState(() {
-                  _dragValue = v;
-                });
-                playbackService.setVolumeDsp(v);
-              },
-              onChangeEnd: (v) {
-                if (v > 0.001) _lastNonZero = v;
-                setState(() {
-                  _dragValue = null;
-                });
-                playbackService.setVolumeDsp(v);
-              },
-            ),
-          ),
-        ),
-      ],
     );
   }
 }

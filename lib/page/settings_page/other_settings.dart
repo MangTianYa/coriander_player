@@ -31,20 +31,34 @@ class _VolumeBalanceControlState extends State<VolumeBalanceControl> {
 
   @override
   Widget build(BuildContext context) {
-    return SettingsTile(
-      description: "音量平衡",
-      subtitle: Platform.isAndroid
-          ? "自动统一不同歌曲的响度，仅使用音乐文件中的 ReplayGain / R128 响度标签（不做本地分析）"
-          : "自动统一不同歌曲的响度，本地音乐首次播放时后台分析（目标 -14 LUFS）",
-      action: SaltSwitcher(
-        value: playbackService.volumeBalanceEnabled,
-        onChanged: (value) async {
-          setState(() {
-            playbackService.setVolumeBalance(value);
-          });
-          await AppPreference.instance.save();
-        },
-      ),
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        playbackService,
+        playbackService.exclusiveMode,
+        playbackService.usbStatus,
+      ]),
+      builder: (context, _) {
+        final bypassed = playbackService.volumeBalanceBypassedByExclusive;
+        final String subtitle;
+        if (bypassed) {
+          subtitle = "当前处于 USB 独占硬件音量（位完美）模式，音量平衡暂不生效；开启「独占模式数字音量」或退回共享输出后自动恢复";
+        } else if (Platform.isAndroid) {
+          subtitle = "自动统一不同歌曲的响度，仅使用音乐文件中的 ReplayGain / R128 响度标签（不做本地分析）";
+        } else {
+          subtitle = "自动统一不同歌曲的响度，本地音乐首次播放时后台分析（目标 -14 LUFS）";
+        }
+        return SettingsTile(
+          description: "音量平衡",
+          subtitle: subtitle,
+          action: SaltSwitcher(
+            value: playbackService.volumeBalanceEnabled,
+            onChanged: (value) async {
+              playbackService.setVolumeBalance(value);
+              await AppPreference.instance.save();
+            },
+          ),
+        );
+      },
     );
   }
 }

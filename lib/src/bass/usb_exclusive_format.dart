@@ -88,13 +88,19 @@ String usbBridgeErrorText(String code) {
   }
 }
 
-/// 把应用音量（0.0–1.0）线性映射到 DAC Feature Unit 的硬件音量（1/256 dB 单位）。
+/// 把应用音量（0.0–1.0）映射到 DAC Feature Unit 的硬件音量（1/256 dB 单位）。
 ///
+/// 许多 DAC 上报 -128..0 dB 的极宽区间，直接线性映射会使 0%~60% 滑块几乎无声。
+/// 这里将有效控制窗口夹紧在顶部 60 dB（与 native `map_app_vol_to_hw_256db` 一致），
+/// 0.0 时严格返回 `min256db` 并由调用方配合 `setHwMute(true)` 彻底静音。
 /// 设备不支持硬件音量或范围非法时返回 null。
 int? usbVolumeFromAppVolume(double volume, int min256db, int max256db) {
   if (max256db <= min256db) return null;
   final v = volume.isNaN ? 0.0 : volume.clamp(0.0, 1.0);
-  final value = min256db + ((max256db - min256db) * v).round();
+  if (v <= 0.0) return min256db;
+  final floor60db = max256db - 60 * 256;
+  final effMin = min256db < floor60db ? floor60db : min256db;
+  final value = effMin + ((max256db - effMin) * v).round();
   return value.clamp(min256db, max256db);
 }
 
@@ -103,14 +109,14 @@ double usbVolumeToDb(int vol256db) => vol256db / 256.0;
 
 /// USB 独占数字音量曲线：把应用音量（0.0–1.0）映射为线性增益。
 ///
-/// 线性映射在中低音量下响度明显高于系统媒体音量（如 50% 仅 -6 dB），
-/// 这里改用感知接近系统音量的对数衰减曲线（满音量 0 dB，接近静音约 -36 dB）；
+/// 采用感知对数衰减曲线（满音量 0 dB，最低档约 -54 dB，兼顾高敏入耳耳机夜间低音量聆听，
+/// 并配合 C 层 ppm 高精度增益避免低音量阶梯感）；
 /// 音量 1.0 时严格返回 1.0，保证满音量下仍走 native 单位增益（位完美）。
 double usbDigitalGainFromVolume(double volume) {
   final v = volume.isNaN ? 0.0 : volume.clamp(0.0, 1.0).toDouble();
   if (v <= 0.0) return 0.0;
   if (v >= 1.0) return 1.0;
-  const rangeDb = 36.0;
+  const rangeDb = 54.0;
   return math.pow(10.0, -(1.0 - v) * rangeDb / 20.0).toDouble();
 }
 

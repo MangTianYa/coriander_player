@@ -40,11 +40,15 @@ typedef struct {
   uint8_t uac_version;     /* 1 or 2 */
   uint8_t speed;           /* 0=Full-Speed, 1=High-Speed */
   uint8_t ac_iface;
+  uint8_t ac_iface_set;
   uint8_t clock_id;
   uint8_t clock_can_set_rate;
   uint8_t fu_id;
   uint8_t has_mute;
   uint8_t has_volume;
+  uint8_t vol_per_channel; /* 1 if volume uses L/R channels (1,2) instead of master (0) */
+  uint8_t mute_per_channel;/* 1 if mute uses L/R channels (1,2) instead of master (0) */
+  uint8_t vol_channels;    /* number of logical channels for per-channel control */
   int16_t vol_min_256db;
   int16_t vol_max_256db;
   int16_t vol_res_256db;

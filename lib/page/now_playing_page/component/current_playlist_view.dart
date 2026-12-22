@@ -13,25 +13,41 @@ class CurrentPlaylistView extends StatefulWidget {
 class _CurrentPlaylistViewState extends State<CurrentPlaylistView> {
   final playbackService = PlayService.instance.playbackService;
   late final ScrollController scrollController;
+  String? _lastNowPlayingPath;
+  int _lastPlaylistIndex = -1;
 
-  void _toNowPlaying() {
+  void _scrollToCurrent({bool force = false}) {
+    final path = playbackService.nowPlaying?.path;
+    final idx = playbackService.playlistIndex;
+    if (!force && path == _lastNowPlayingPath && idx == _lastPlaylistIndex) {
+      return;
+    }
+    _lastNowPlayingPath = path;
+    _lastPlaylistIndex = idx;
     if (scrollController.hasClients) {
+      final maxExtent = scrollController.position.maxScrollExtent;
+      final target = (idx * 56.0).clamp(0.0, maxExtent).toDouble();
       scrollController.animateTo(
-        playbackService.playlistIndex * 56.0,
+        target,
         duration: const Duration(milliseconds: 300),
         curve: Curves.fastOutSlowIn,
       );
     }
   }
 
+  void _onPlaybackChanged() => _scrollToCurrent();
+  void _onPlaylistChanged() => _scrollToCurrent(force: true);
+
   @override
   void initState() {
     super.initState();
+    _lastNowPlayingPath = playbackService.nowPlaying?.path;
+    _lastPlaylistIndex = playbackService.playlistIndex;
     scrollController = ScrollController(
       initialScrollOffset: playbackService.playlistIndex * 56.0,
     );
-    playbackService.addListener(_toNowPlaying);
-    playbackService.playlist.addListener(_toNowPlaying);
+    playbackService.addListener(_onPlaybackChanged);
+    playbackService.playlist.addListener(_onPlaylistChanged);
   }
 
   @override
@@ -79,10 +95,10 @@ class _CurrentPlaylistViewState extends State<CurrentPlaylistView> {
 
   @override
   void dispose() {
-    super.dispose();
-    playbackService.removeListener(_toNowPlaying);
-    playbackService.playlist.removeListener(_toNowPlaying);
+    playbackService.removeListener(_onPlaybackChanged);
+    playbackService.playlist.removeListener(_onPlaylistChanged);
     scrollController.dispose();
+    super.dispose();
   }
 }
 
@@ -93,12 +109,16 @@ class _PlaylistViewItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    var playbackService = PlayService.instance.playbackService;
-    final item = playbackService.playlist.value[index];
+    final playbackService = PlayService.instance.playbackService;
     final scheme = Theme.of(context).colorScheme;
     return ListenableBuilder(
       listenable: playbackService,
       builder: (context, _) {
+        final list = playbackService.playlist.value;
+        if (index < 0 || index >= list.length) {
+          return const SizedBox.shrink();
+        }
+        final item = list[index];
         final isCurrent = playbackService.playlistIndex == index;
         final primaryColor = isCurrent
             ? scheme.primary

@@ -40,7 +40,9 @@ class ArtistTile extends StatelessWidget {
                       child: Row(
                         children: [
                           FutureBuilder(
-                            future: artist.works.first.cover,
+                            future: artist.works.isEmpty
+                                ? Future.value(null)
+                                : artist.works.first.cover,
                             builder: (context, snapshot) {
                               if (snapshot.data == null) {
                                 return Icon(
@@ -95,7 +97,9 @@ class ArtistTile extends StatelessWidget {
                 child: Row(
                   children: [
                     FutureBuilder(
-                      future: artist.works.first.cover,
+                      future: artist.works.isEmpty
+                          ? Future.value(null)
+                          : artist.works.first.cover,
                       builder: (context, snapshot) {
                         if (snapshot.data == null) {
                           return placeholder;

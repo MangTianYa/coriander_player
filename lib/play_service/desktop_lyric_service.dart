@@ -21,13 +21,19 @@ class DesktopLyricService extends ChangeNotifier {
   PlaybackService get _playbackService => playService.playbackService;
 
   Future<Process?> desktopLyric = Future.value(null);
+  Process? _activeProcess;
   StreamSubscription? _desktopLyricSubscription;
+  StreamSubscription? _desktopLyricErrSub;
 
   bool isLocked = false;
 
   Future<void> startDesktopLyric() async {
     // 桌面歌词仅 Windows 支持
     if (!Platform.isWindows) return;
+    // 先清理已有进程，避免重复启动泄漏孤儿进程
+    if (_activeProcess != null) {
+      killDesktopLyric();
+    }
     final desktopLyricPath = path.join(
       path.dirname(Platform.resolvedExecutable),
       "desktop_lyric",
@@ -52,13 +58,20 @@ class DesktopLyricService extends ChangeNotifier {
     ]);
 
     final process = await desktopLyric;
+    if (process == null) return;
+    _activeProcess = process;
 
-    process?.stderr.transform(utf8.decoder).listen((event) {
+    _desktopLyricErrSub =
+        process.stderr.transform(utf8.decoder).listen((event) {
       LOGGER.e("[desktop lyric] $event");
     });
 
-    _desktopLyricSubscription = process?.stdout.transform(utf8.decoder).listen(
+    _desktopLyricSubscription = process.stdout
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen(
       (event) {
+        if (event.trim().isEmpty) return;
         try {
           final Map messageMap = json.decode(event);
           final String messageType = messageMap["type"];
@@ -95,28 +108,51 @@ class DesktopLyricService extends ChangeNotifier {
       },
     );
 
+    // 监听子进程意外退出，避免后续向已关闭的 stdin 写入抛出管道异常
+    process.exitCode.then((_) {
+      if (_activeProcess != process) return;
+      _activeProcess = null;
+      desktopLyric = Future.value(null);
+      _desktopLyricSubscription?.cancel();
+      _desktopLyricSubscription = null;
+      _desktopLyricErrSub?.cancel();
+      _desktopLyricErrSub = null;
+      isLocked = false;
+      notifyListeners();
+    });
+
     notifyListeners();
   }
 
   Future<bool> get canSendMessage => desktopLyric.then(
-        (value) => value != null,
+        (value) => value != null && _activeProcess == value,
       );
 
   void sendMessage(msg.Message message) {
     desktopLyric.then((value) {
-      value?.stdin.write(message.buildMessageJson());
+      if (value == null || _activeProcess != value) return;
+      try {
+        value.stdin.write(message.buildMessageJson());
+      } catch (err, trace) {
+        LOGGER.w("[desktop lyric stdin] $err", stackTrace: trace);
+      }
     }).catchError((err, trace) {
       LOGGER.e(err, stackTrace: trace);
     });
   }
 
   void killDesktopLyric() {
+    final prev = _activeProcess;
+    _activeProcess = null;
     desktopLyric.then((value) {
-      value?.kill();
+      (value ?? prev)?.kill();
       desktopLyric = Future.value(null);
 
       _desktopLyricSubscription?.cancel();
       _desktopLyricSubscription = null;
+      _desktopLyricErrSub?.cancel();
+      _desktopLyricErrSub = null;
+      isLocked = false;
 
       notifyListeners();
     }).catchError((err, trace) {

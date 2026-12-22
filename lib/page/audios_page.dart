@@ -32,6 +32,13 @@ class AudiosPage extends StatefulWidget {
 
 class _AudiosPageState extends State<AudiosPage> {
   bool _refreshing = false;
+  final multiSelectController = MultiSelectController<Audio>();
+
+  @override
+  void dispose() {
+    multiSelectController.dispose();
+    super.dispose();
+  }
 
   /// 重新读取音乐文件：更新索引（重新扫描新增 / 修改的音乐标签）并重新载入曲库。
   Future<void> _refreshLibrary() async {
@@ -68,7 +75,6 @@ class _AudiosPageState extends State<AudiosPage> {
       );
     }
     final contentList = List<Audio>.from(AudioLibrary.instance.audioCollection);
-    final multiSelectController = MultiSelectController<Audio>();
     return UniPage<Audio>(
       pref: AppPreference.instance.audiosPagePref,
       title: "音乐",

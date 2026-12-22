@@ -103,10 +103,20 @@ class PageScaffold extends StatelessWidget {
           case ScreenType.medium:
           case ScreenType.large:
             {
+              final maxActionsWidth =
+                  (MediaQuery.sizeOf(context).width * 0.65).clamp(240.0, 960.0);
               rowChildren = [
                 subtitle == null ? onlyTitle(scheme) : withSubtitle(scheme),
                 const SizedBox(width: 16.0),
-                Wrap(spacing: 8.0, children: actions)
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: maxActionsWidth),
+                  child: Wrap(
+                    spacing: 8.0,
+                    runSpacing: 8.0,
+                    alignment: WrapAlignment.end,
+                    children: actions,
+                  ),
+                ),
               ];
             }
         }

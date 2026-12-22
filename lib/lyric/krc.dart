@@ -9,17 +9,20 @@ class Krc extends Lyric {
     final List<KrcLine> lines = [];
     String? languageFrame;
 
-    final splited = krc.split("\n");
+    final splited = krc.split(RegExp(r'\r\n|\r|\n'));
     for (final item in splited) {
       if (languageFrame == null) {
-        final tag = item.substring(
-          item.indexOf("[") + 1,
-          item.indexOf("]"),
-        );
-        var splitedTag = tag.split(":");
-        final tagName = splitedTag.firstOrNull;
-        if (tagName?.contains("language") == true) {
-          languageFrame = splitedTag[1];
+        final left = item.indexOf("[");
+        final right = item.indexOf("]");
+        if (left != -1 && right > left) {
+          final tag = item.substring(left + 1, right);
+          final colon = tag.indexOf(":");
+          if (colon > 0) {
+            final tagName = tag.substring(0, colon);
+            if (tagName.contains("language")) {
+              languageFrame = tag.substring(colon + 1).trim();
+            }
+          }
         }
       }
 
@@ -30,23 +33,36 @@ class Krc extends Lyric {
       lines.add(krcLine);
     }
 
-    if (languageFrame != null) {
-      final Map languageMap =
-          json.decode(utf8.decode(base64.decode(languageFrame)));
-      List trans = [];
-      for (var item in languageMap["content"]) {
-        if (item["type"] == 1) {
-          final List transContent = item["lyricContent"];
-          for (List transLine in transContent) {
-            trans.add(transLine.first);
+    if (languageFrame != null && languageFrame.isNotEmpty) {
+      try {
+        final decoded = json.decode(utf8.decode(base64.decode(languageFrame)));
+        if (decoded is Map && decoded["content"] is List) {
+          final List<String?> trans = [];
+          for (final item in decoded["content"] as List) {
+            if (item is Map &&
+                item["type"] == 1 &&
+                item["lyricContent"] is List) {
+              for (final transLine in item["lyricContent"] as List) {
+                if (transLine is List && transLine.isNotEmpty) {
+                  trans.add(transLine.first?.toString());
+                } else {
+                  trans.add(null);
+                }
+              }
+            }
+          }
+          int linesIt = 0, transIt = 0;
+          while ((linesIt < lines.length) && (transIt < trans.length)) {
+            final t = trans[transIt];
+            if (t != null && t.isNotEmpty) {
+              lines[linesIt].translation = t;
+            }
+            linesIt += 1;
+            transIt += 1;
           }
         }
-      }
-      int linesIt = 0, transIt = 0;
-      while ((linesIt < lines.length) || (transIt < trans.length)) {
-        lines[linesIt].translation = trans[transIt];
-        linesIt += 1;
-        transIt += 1;
+      } catch (_) {
+        // 翻译帧格式异常时保留原文歌词
       }
     }
 
@@ -82,20 +98,21 @@ class KrcLine extends SyncLyricLine {
   KrcLine(super.start, super.length, super.words, [super.translation]);
 
   static KrcLine? fromLine(String line, [String? translation]) {
-    final splitedLine = line.split("]");
-    final from = splitedLine[0].indexOf("[") + 1;
-    final splitedTime = splitedLine[0].substring(from).split(",");
+    final left = line.indexOf("[");
+    final right = line.indexOf("]");
+    if (left == -1 || right <= left) return null;
+    final splitedTime = line.substring(left + 1, right).split(",");
 
     if (splitedTime.length != 2) return null;
+    final startMs = int.tryParse(splitedTime[0].trim());
+    final lengthMs = int.tryParse(splitedTime[1].trim());
+    if (startMs == null || lengthMs == null) return null;
 
-    final Duration start = Duration(
-      milliseconds: int.tryParse(splitedTime[0]) ?? 0,
-    );
-    final Duration length = Duration(
-      milliseconds: int.tryParse(splitedTime[1]) ?? 0,
-    );
+    final Duration start = Duration(milliseconds: startMs);
+    final Duration length = Duration(milliseconds: lengthMs);
 
-    final splitedContent = splitedLine[1].split("<");
+    final body = line.substring(right + 1);
+    final splitedContent = body.split("<");
     final List<KrcWord> words = [];
     for (final item in splitedContent) {
       final qrcWord = KrcWord.fromWord(item, start);

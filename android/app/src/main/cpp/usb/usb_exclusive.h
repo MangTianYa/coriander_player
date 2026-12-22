@@ -47,6 +47,7 @@ int usb_seek(double seconds);
 int usb_flush(void);
 int usb_set_channel(uint32_t bass_channel);
 void usb_close(void);
+void usb_close_keep_volume(void);
 
 /* State & status */
 int usb_is_started(void);
@@ -65,6 +66,10 @@ int usb_get_buffered_frames(void);
 
 /* Digital volume (0.0..1.0) applied in native with click-free ramping. */
 void usb_set_gain(double gain);
+/* Configure pre-open volume preference so usb_open applies the right hardware
+ * or fallback digital volume BEFORE prefilling the ring buffer. */
+void usb_set_open_volume_hint(int prefer_digital, double digital_gain,
+                              double app_volume);
 
 /* DAC hardware volume (Feature Unit) */
 int usb_has_hw_volume(void);

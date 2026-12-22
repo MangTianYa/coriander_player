@@ -99,14 +99,23 @@ class _SetLyricSourceBtn extends StatelessWidget {
   }
 }
 
-class _SetLyricSourceDialog extends StatelessWidget {
+class _SetLyricSourceDialog extends StatefulWidget {
   const _SetLyricSourceDialog({required this.audio});
 
   final Audio audio;
 
   @override
+  State<_SetLyricSourceDialog> createState() => _SetLyricSourceDialogState();
+}
+
+class _SetLyricSourceDialogState extends State<_SetLyricSourceDialog> {
+  late final Future<List<SongSearchResult>> _searchFuture =
+      uniSearch(widget.audio);
+
+  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final audio = widget.audio;
 
     return Dialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -136,16 +145,17 @@ class _SetLyricSourceDialog extends StatelessWidget {
                 onTap: () {
                   LYRIC_SOURCES[audio.path] =
                       LyricSource(LyricSourceType.local);
+                  saveLyricSources();
                   PlayService.instance.lyricService.useLocalLyric();
                   Navigator.pop(context);
                 },
               ),
               const Divider(),
               Expanded(
-                child: FutureBuilder(
-                  future: uniSearch(audio),
+                child: FutureBuilder<List<SongSearchResult>>(
+                  future: _searchFuture,
                   builder: (context, snapshot) {
-                    if (snapshot.data == null) {
+                    if (snapshot.connectionState != ConnectionState.done) {
                       return const Center(
                         child: SizedBox(
                           width: 24,
@@ -154,11 +164,22 @@ class _SetLyricSourceDialog extends StatelessWidget {
                         ),
                       );
                     }
+                    final results = snapshot.data;
+                    if (snapshot.hasError ||
+                        results == null ||
+                        results.isEmpty) {
+                      return Center(
+                        child: Text(
+                          snapshot.hasError ? "搜索歌词失败" : "未找到匹配的在线歌词",
+                          style: TextStyle(color: scheme.onSurfaceVariant),
+                        ),
+                      );
+                    }
                     return ListView.builder(
-                      itemCount: snapshot.data!.length,
+                      itemCount: results.length,
                       itemBuilder: (context, i) => _LyricSourceTile(
                         audio: audio,
-                        searchResult: snapshot.data![i],
+                        searchResult: results[i],
                       ),
                     );
                   },
@@ -242,6 +263,7 @@ class _LyricSourceTileState extends State<_LyricSourceTile> {
           kugouSongHash: searchResult.kugouSongHash,
           neteaseSongId: searchResult.neteaseSongId,
         );
+        saveLyricSources();
         PlayService.instance.lyricService.useSpecificLyric(lyric);
 
         Navigator.pop(context);

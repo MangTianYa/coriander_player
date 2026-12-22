@@ -18,11 +18,18 @@ class JellyfinPage extends StatefulWidget {
 
 class _JellyfinPageState extends State<JellyfinPage> {
   final _source = JellyfinSource.instance;
+  final multiSelectController = MultiSelectController<Audio>();
 
   /// 正在同步（拉取音乐）
   bool _syncing = false;
   int _loaded = 0;
   int _total = 0;
+
+  @override
+  void dispose() {
+    multiSelectController.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -157,7 +164,6 @@ class _JellyfinPageState extends State<JellyfinPage> {
     }
 
     final contentList = List<Audio>.from(_source.songs);
-    final multiSelectController = MultiSelectController<Audio>();
 
     return UniPage<Audio>(
       pref: AppPreference.instance.jellyfinPagePref,

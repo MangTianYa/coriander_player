@@ -100,21 +100,45 @@ class _NowPlayingPage_SmallState extends State<_NowPlayingPage_Small> {
     AppPreference.instance.nowPlayingPagePref.nowPlayingViewMode = viewMode;
   }
 
+  double _horizontalDragDx = 0.0;
+
   /// 安卓端左右滑动切换视图：
   /// 页面顺序为 [播放列表] <- [封面] -> [歌词]，
   /// 即封面页左滑进入歌词页、右滑进入播放列表，反方向滑动返回封面页。
-  void _onHorizontalDragEnd(DragEndDetails details) {
-    final velocity = details.primaryVelocity ?? 0;
-    if (velocity.abs() < 200) return;
+  /// 同时支持快速轻扫（速度）与慢速大幅拖动（位移 >= 22% 屏宽）。
+  void _onHorizontalDragStart(DragStartDetails details) {
+    _horizontalDragDx = 0.0;
+  }
 
-    if (velocity > 0) {
+  void _onHorizontalDragUpdate(DragUpdateDetails details) {
+    _horizontalDragDx += details.delta.dx;
+  }
+
+  void _onHorizontalDragEnd(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0.0;
+    final dx = _horizontalDragDx;
+    _horizontalDragDx = 0.0;
+    final width = MediaQuery.sizeOf(context).width;
+    final bool swipeRight;
+    final bool swipeLeft;
+    if (velocity.abs() >= 200.0) {
+      swipeRight = velocity > 0;
+      swipeLeft = velocity < 0;
+    } else if (dx.abs() >= width * 0.22) {
+      swipeRight = dx > 0;
+      swipeLeft = dx < 0;
+    } else {
+      return;
+    }
+
+    if (swipeRight) {
       // 手指向右滑：封面 -> 播放列表；歌词 -> 封面
       if (_androidView == NowPlayingViewMode.onlyMain) {
         changeView(NowPlayingViewMode.withPlaylist);
       } else if (_androidView == NowPlayingViewMode.withLyric) {
         changeView(NowPlayingViewMode.onlyMain);
       }
-    } else {
+    } else if (swipeLeft) {
       // 手指向左滑：封面 -> 歌词；播放列表 -> 封面
       if (_androidView == NowPlayingViewMode.onlyMain) {
         changeView(NowPlayingViewMode.withLyric);
@@ -127,7 +151,10 @@ class _NowPlayingPage_SmallState extends State<_NowPlayingPage_Small> {
   Widget _buildAndroidView({bool coverOnly = false}) {
     final viewsStack = GestureDetector(
       behavior: HitTestBehavior.opaque,
+      onHorizontalDragStart: _onHorizontalDragStart,
+      onHorizontalDragUpdate: _onHorizontalDragUpdate,
       onHorizontalDragEnd: _onHorizontalDragEnd,
+      onHorizontalDragCancel: () => _horizontalDragDx = 0.0,
       child: AnimatedSwitcher(
         duration: const Duration(milliseconds: 180),
         transitionBuilder: (child, animation) {

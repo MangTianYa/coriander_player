@@ -512,10 +512,19 @@ class Entry extends StatelessWidget {
             routes: [
               GoRoute(
                 path: "detail",
-                pageBuilder: (context, state) => SecondaryTransitionPage(
-                  key: state.pageKey,
-                  child: AudioDetailPage(audio: state.extra as Audio),
-                ),
+                pageBuilder: (context, state) {
+                  final extra = state.extra;
+                  if (extra is! Audio) {
+                    return SecondaryTransitionPage(
+                      key: state.pageKey,
+                      child: const AudiosPage(),
+                    );
+                  }
+                  return SecondaryTransitionPage(
+                    key: state.pageKey,
+                    child: AudioDetailPage(audio: extra),
+                  );
+                },
               ),
             ],
           ),
@@ -530,10 +539,19 @@ class Entry extends StatelessWidget {
             routes: [
               GoRoute(
                 path: "detail",
-                pageBuilder: (context, state) => SecondaryTransitionPage(
-                  key: state.pageKey,
-                  child: ArtistDetailPage(artist: state.extra as Artist),
-                ),
+                pageBuilder: (context, state) {
+                  final extra = state.extra;
+                  if (extra is! Artist) {
+                    return SecondaryTransitionPage(
+                      key: state.pageKey,
+                      child: const ArtistsPage(),
+                    );
+                  }
+                  return SecondaryTransitionPage(
+                    key: state.pageKey,
+                    child: ArtistDetailPage(artist: extra),
+                  );
+                },
               ),
             ],
           ),
@@ -548,10 +566,19 @@ class Entry extends StatelessWidget {
             routes: [
               GoRoute(
                 path: "detail",
-                pageBuilder: (context, state) => SecondaryTransitionPage(
-                  key: state.pageKey,
-                  child: AlbumDetailPage(album: state.extra as Album),
-                ),
+                pageBuilder: (context, state) {
+                  final extra = state.extra;
+                  if (extra is! Album) {
+                    return SecondaryTransitionPage(
+                      key: state.pageKey,
+                      child: const AlbumsPage(),
+                    );
+                  }
+                  return SecondaryTransitionPage(
+                    key: state.pageKey,
+                    child: AlbumDetailPage(album: extra),
+                  );
+                },
               ),
             ],
           ),
@@ -568,7 +595,13 @@ class Entry extends StatelessWidget {
               GoRoute(
                 path: "detail",
                 pageBuilder: (context, state) {
-                  final folder = state.extra as AudioFolder;
+                  final folder = state.extra;
+                  if (folder is! AudioFolder) {
+                    return SecondaryTransitionPage(
+                      key: state.pageKey,
+                      child: const FoldersPage(),
+                    );
+                  }
                   return SecondaryTransitionPage(
                     key: state.pageKey,
                     child: FolderDetailPage(folder: folder),
@@ -589,7 +622,13 @@ class Entry extends StatelessWidget {
               GoRoute(
                 path: "detail",
                 pageBuilder: (context, state) {
-                  final playlist = state.extra as Playlist;
+                  final playlist = state.extra;
+                  if (playlist is! Playlist) {
+                    return SecondaryTransitionPage(
+                      key: state.pageKey,
+                      child: const PlaylistsPage(),
+                    );
+                  }
                   return SecondaryTransitionPage(
                     key: state.pageKey,
                     child: PlaylistDetailPage(playlist: playlist),
@@ -619,7 +658,13 @@ class Entry extends StatelessWidget {
               GoRoute(
                 path: "result",
                 pageBuilder: (context, state) {
-                  final result = state.extra as UnionSearchResult;
+                  final result = state.extra;
+                  if (result is! UnionSearchResult) {
+                    return SecondaryTransitionPage(
+                      key: state.pageKey,
+                      child: const SearchPage(),
+                    );
+                  }
                   return SecondaryTransitionPage(
                     key: state.pageKey,
                     child: SearchResultPage(searchResult: result),
@@ -728,13 +773,18 @@ class Entry extends StatelessWidget {
                   child: SlideTransition(position: slide, child: child),
                 );
               },
-              child: NowPlayingMorePage(audio: state.extra as Audio),
+              child: state.extra is Audio
+                  ? NowPlayingMorePage(audio: state.extra as Audio)
+                  : const SizedBox.shrink(),
             ),
           ),
           GoRoute(
             path: "detail",
             pageBuilder: (context, state) {
-              final page = NowPlayingDetailPage(audio: state.extra as Audio);
+              final extra = state.extra;
+              final Widget page = extra is Audio
+                  ? NowPlayingDetailPage(audio: extra)
+                  : const SizedBox.shrink();
               if (Platform.isAndroid) {
                 // 安卓：歌曲信息页改为「轻微上浮 + 缩放 + 淡入」过渡，
                 // 消除原先 10% 横滑导致的生硬跳变；返回时反向淡出缩小。

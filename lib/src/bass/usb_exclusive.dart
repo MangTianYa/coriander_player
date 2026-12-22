@@ -67,6 +67,19 @@ class AndroidUsbExclusiveOutput {
       _lib.lookupFunction<ffi.Void Function(ffi.Double), void Function(double)>(
           "usb_set_gain");
 
+  /// 打开前提示目标音量策略，使 native 在 usb_open 预填充之前就应用正确的
+  /// DAC 硬件音量或回退数字增益（避免首段满音爆音或 flush 吃掉开头 120 ms）。
+  void setOpenVolumeHint({
+    required bool preferDigital,
+    required double digitalGain,
+    required double appVolume,
+  }) =>
+      _setOpenVolumeHint(preferDigital ? 1 : 0, digitalGain, appVolume);
+
+  late final _setOpenVolumeHint = _lib.lookupFunction<
+      ffi.Void Function(ffi.Int32, ffi.Double, ffi.Double),
+      void Function(int, double, double)>("usb_set_open_volume_hint");
+
   /// 入队：生产者线程执行 `BASS_ChannelSetPosition` + 清缓冲/prefill。
   int seek(double seconds) => _seek(seconds);
 
@@ -87,11 +100,18 @@ class AndroidUsbExclusiveOutput {
       _lib.lookupFunction<ffi.Int32 Function(ffi.Uint32), int Function(int)>(
           "usb_set_channel");
 
-  /// 停 I/O 与生产者线程并 join，切 alt 0；之后 Dart 才能 `BASS_Free`。
+  /// 停 I/O 与生产者线程并 join，切 alt 0 并交还设备（恢复 DAC 硬件音量）。
   void close() => _close();
 
   late final _close =
       _lib.lookupFunction<ffi.Void Function(), void Function()>("usb_close");
+
+  /// 停 I/O 与生产者线程并 join，切 alt 0，但保留当前 DAC 硬件音量（切歌重协商格式用）。
+  void closeKeepVolume() => _closeKeepVolume();
+
+  late final _closeKeepVolume =
+      _lib.lookupFunction<ffi.Void Function(), void Function()>(
+          "usb_close_keep_volume");
 
   // ---------------------------------------------------------------------
   // 状态

@@ -58,13 +58,22 @@ Future<void> readLyricSources() async {
     final lyricSourcePath =
         "$supportPath${Platform.pathSeparator}lyric_source.json";
 
-    final lyricSourceStr = File(lyricSourcePath).readAsStringSync();
+    final file = File(lyricSourcePath);
+    if (!file.existsSync()) return;
+    final lyricSourceStr = file.readAsStringSync();
     final Map lyricSourceJson = json.decode(lyricSourceStr);
 
+    final loaded = <String, LyricSource>{};
     for (final item in lyricSourceJson.entries) {
-      if (File(item.key).existsSync() == false) continue;
-      LYRIC_SOURCES[item.key] = LyricSource.fromMap(item.value);
+      final key = item.key.toString();
+      // 保留远程音源（如 jellyfin://）的歌词绑定，仅对本地路径检查文件是否存在
+      final isRemoteKey = key.contains("://");
+      if (!isRemoteKey && !File(key).existsSync()) continue;
+      loaded[key] = LyricSource.fromMap(item.value);
     }
+    LYRIC_SOURCES
+      ..clear()
+      ..addAll(loaded);
   } catch (err, trace) {
     LOGGER.e(err, stackTrace: trace);
   }
@@ -82,8 +91,11 @@ Future<void> saveLyricSources() async {
     }
 
     final lyricSourceJson = json.encode(lyricSourceMaps);
-    final output = await File(lyricSourcePath).create(recursive: true);
-    await output.writeAsString(lyricSourceJson);
+    final tmpPath =
+        "$lyricSourcePath.${DateTime.now().microsecondsSinceEpoch}.tmp";
+    final tmpFile = await File(tmpPath).create(recursive: true);
+    await tmpFile.writeAsString(lyricSourceJson);
+    await tmpFile.rename(lyricSourcePath);
   } catch (err, trace) {
     LOGGER.e(err, stackTrace: trace);
   }
