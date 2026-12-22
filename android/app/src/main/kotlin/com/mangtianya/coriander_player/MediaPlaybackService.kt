@@ -290,10 +290,12 @@ class MediaPlaybackService : Service() {
                     override fun onSetVolumeTo(volume: Int) {
                         val v = volume.coerceIn(0, 100)
                         currentVolume = v
-                        channel?.invokeMethod(
-                            "mediaAction",
-                            mapOf("action" to "setVolume", "fraction" to v / 100.0)
-                        )
+                        mainHandler.post {
+                            channel?.invokeMethod(
+                                "mediaAction",
+                                mapOf("action" to "setVolume", "fraction" to v / 100.0)
+                            )
+                        }
                     }
 
                     override fun onAdjustVolume(direction: Int) {
@@ -305,10 +307,12 @@ class MediaPlaybackService : Service() {
                         if (step == 0) return
                         val next = (currentVolume + step).coerceIn(0, 100)
                         currentVolume = next
-                        channel?.invokeMethod(
-                            "mediaAction",
-                            mapOf("action" to "setVolume", "fraction" to next / 100.0)
-                        )
+                        mainHandler.post {
+                            channel?.invokeMethod(
+                                "mediaAction",
+                                mapOf("action" to "setVolume", "fraction" to next / 100.0)
+                            )
+                        }
                     }
                 }
                 remoteVolumeProvider = provider

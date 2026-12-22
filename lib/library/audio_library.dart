@@ -473,6 +473,7 @@ class Audio {
 
   static List<String> _splitArtists(String artist) {
     final separators = AppSettings.instance.artistSeparator
+        .map((s) => s.toString())
         .where((s) => s.isNotEmpty)
         .toList();
     if (separators.isEmpty) {

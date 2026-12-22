@@ -59,7 +59,7 @@ void main() {
 
   group('Lrc 双语分块排序后计算时长', () {
     test('先全文原文后全文译文不产生负时长', () {
-      const lrcText = [
+      final lrcText = [
         "[00:01.00]Line 1",
         "[00:05.00]Line 2",
         "[00:01.00]译文 1",

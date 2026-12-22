@@ -31,6 +31,33 @@ class SharedOutputInfo {
   );
 }
 
+/// 计算 Android 非独占 Direct 模式下应请求的 BASS 输出采样率（0 表示设备原生采样率）。
+///
+/// 规则：
+/// - 未开启 Direct / 未连接 USB DAC / 源采样率非法 → 0；
+/// - 源采样率等于系统主混音器采样率（通常 48 kHz）→ 0（本来不会被重采样）；
+/// - 按 Android `AudioDeviceInfo.getSampleRates()` 规范，空列表表示设备支持任意采样率，
+///   此时对 <= 192 kHz 的源采样率按原采样率请求直通；
+/// - 非空列表时，若在支持列表内或 <= 192 kHz（兼容部分未完整上报 profile 的 USB DAC），
+///   按源采样率请求直通，BASS 初始化失败时由播放器自动回退设备原生采样率。
+int resolveDirectOutputRate({
+  required bool directEnabled,
+  required bool usbConnected,
+  required int sourceFreq,
+  required int mixRate,
+  required List<int> usbRates,
+}) {
+  if (!directEnabled || !usbConnected || sourceFreq <= 0) return 0;
+  if (mixRate > 0 && sourceFreq == mixRate) return 0;
+  if (usbRates.isEmpty) {
+    return sourceFreq <= 192000 ? sourceFreq : 0;
+  }
+  if (usbRates.contains(sourceFreq) || sourceFreq <= 192000) {
+    return sourceFreq;
+  }
+  return 0;
+}
+
 /// 安卓音频输出设备信息桥接。
 ///
 /// Kotlin 侧读取 `AudioManager` 的当前主输出采样率与 USB 输出设备支持的采样率，

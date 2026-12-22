@@ -417,9 +417,34 @@ class PlaybackService extends ChangeNotifier {
     _pushSystemVolume(_player.volumeDsp);
   }
 
+  Timer? _usbDirectRefreshTimer;
+
+  /// USB 设备插拔后延迟刷新 Android AudioManager 输出设备信息，
+  /// 确保运行中热插拔 USB DAC 时 Direct 模式能立即识别设备并更新采样率。
+  void _scheduleRefreshSharedOutputInfo({int delayMs = 350}) {
+    if (!Platform.isAndroid) return;
+    _usbDirectRefreshTimer?.cancel();
+    _usbDirectRefreshTimer = Timer(Duration(milliseconds: delayMs), () async {
+      if (_closed) return;
+      await _player.refreshSharedOutputInfo();
+      if (_closed) return;
+      if (!_exclusiveMode.value &&
+          !_player.exclusiveMode &&
+          _player.sharedDirectOutput) {
+        _player.reapplySharedDirectOutput();
+      }
+      _sharedOutputRate.value = _player.sharedOutputRate;
+    });
+  }
+
   void _onUsbEvent(UsbDeviceEvent event) {
     usbDevicesRevision.value++;
-    if (!event.isDetached) return;
+    if (!event.isDetached) {
+      if (!_exclusiveMode.value && !_player.exclusiveMode) {
+        _scheduleRefreshSharedOutputInfo(delayMs: 350);
+      }
+      return;
+    }
     final wasExclusive = _exclusiveMode.value || _player.exclusiveMode;
     // 若当前处于独占模式但拔出的不是当前独占的设备（例如 USB Hub 上另接的麦克风），忽略之
     if (wasExclusive && !event.isActiveDevice) return;
@@ -435,6 +460,7 @@ class PlaybackService extends ChangeNotifier {
       _pushSystemVolume(_player.volumeDsp);
       showTextOnSnackBar("USB DAC 已断开，已切换为共享输出播放");
     }
+    _scheduleRefreshSharedOutputInfo(delayMs: 200);
   }
 
   late final _androidOutput = ValueNotifier(_player.androidOutput);
@@ -475,6 +501,10 @@ class PlaybackService extends ChangeNotifier {
     // USB 独占与共享输出后端互斥：先退出 USB 独占
     if (Platform.isAndroid && (_exclusiveMode.value || _player.exclusiveMode)) {
       await useExclusiveMode(false);
+    }
+    // 切换到 Direct 前重新读取一次系统输出设备信息，避免启动后新接入的 USB DAC 未被识别
+    if (Platform.isAndroid && mode == AndroidAudioOutput.direct) {
+      await _player.refreshSharedOutputInfo();
     }
     final ok = _player.setAndroidOutput(mode);
     _androidOutput.value = _player.androidOutput;
@@ -1094,6 +1124,8 @@ class PlaybackService extends ChangeNotifier {
     _loudness.saveSync();
     _playerStateStreamSub.cancel();
     _smtcEventStreamSub.cancel();
+    _usbDirectRefreshTimer?.cancel();
+    _usbDirectRefreshTimer = null;
     _usbEventSub?.cancel();
     _systemVolumeSub?.cancel();
     _player.free();

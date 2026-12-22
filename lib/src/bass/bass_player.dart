@@ -423,25 +423,47 @@ class BassPlayer {
 
   /// 计算某源采样率在 Direct 模式下应请求的输出采样率。
   ///
-  /// 规则：
-  /// - 非 Direct 模式 / 未连接 USB DAC / 无设备采样率信息 → 0（设备原生采样率）；
-  /// - 源采样率等于系统混音器采样率（通常 48 kHz）→ 0（本来就不会被重采样）；
-  /// - 其余情况优先按源采样率请求（BASS_DEVICE_FREQ），由系统 AudioPolicy
-  ///   决定是否分配到 direct_pcm 直通输出；BASS 初始化失败时自动回退设备原生采样率。
+  /// 规则参见 [resolveDirectOutputRate]：支持空采样率列表（Android 规范中空数组表示
+  /// 设备支持任意采样率），并在 BASS 初始化失败时自动回退设备原生采样率。
   int resolveSharedOutputRate(int sourceFreq) {
     if (!Platform.isAndroid) return 0;
-    if (!sharedDirectOutput) return 0;
-    if (!_sharedUsbConnected) return 0;
-    if (sourceFreq <= 0) return 0;
-    final rates = _sharedUsbRates;
-    if (rates.isEmpty) return 0;
-    if (sourceFreq == _sharedMixRate) return 0;
-    // 优先按源采样率请求直通输出（包括 44.1 kHz 等未列入设备 profile、
-    // 但系统 direct_pcm 支持的采样率）；失败时由 _reinitSharedOutput 回退。
-    if (rates.contains(sourceFreq) || sourceFreq <= 192000) {
-      return sourceFreq;
+    return resolveDirectOutputRate(
+      directEnabled: sharedDirectOutput,
+      usbConnected: _sharedUsbConnected,
+      sourceFreq: sourceFreq,
+      mixRate: _sharedMixRate,
+      usbRates: _sharedUsbRates,
+    );
+  }
+
+  /// USB DAC 热插拔后重新评估当前正在播放/暂停的本地曲目是否需要切换 Direct 采样率。
+  void reapplySharedDirectOutput() {
+    if (!Platform.isAndroid || exclusiveMode || !sharedDirectOutput) return;
+    final h = _fstream;
+    final lastPath = _fPath;
+    if (h == null || lastPath == null || _fIsUrl) {
+      if (!_sharedUsbConnected && _sharedOutputRate != 0) {
+        _reinitSharedOutput(0);
+      }
+      return;
     }
-    return 0;
+    final freq = _channelFormat(h).freq;
+    final target = resolveSharedOutputRate(freq);
+    if (target == _sharedOutputRate) return;
+
+    final lastPos = position;
+    final prevState = playerState;
+    final wasPlaying = prevState == PlayerState.playing ||
+        prevState == PlayerState.stalled ||
+        prevState == PlayerState.pausedDevice;
+
+    try {
+      setSource(lastPath, isUrl: false);
+      if (lastPos > 0) seek(lastPos);
+      if (wasPlaying) start();
+    } catch (err, trace) {
+      LOGGER.w("[shared direct] reapply failed: $err", stackTrace: trace);
+    }
   }
 
   /// 按目标采样率重新初始化共享输出设备。
@@ -899,8 +921,7 @@ class BassPlayer {
       return h;
     }
 
-    int handle;
-    if (isUrl) {
+    int createUrlStream() {
       /// 网络流不使用 BASS_ASYNCFILE（那是本地文件异步读取标志）
       final pathPointer = useUnicode
           ? path.toNativeUtf16().cast<ffi.Void>()
@@ -908,7 +929,7 @@ class BassPlayer {
       final urlFlags =
           BASS.BASS_SAMPLE_FLOAT | (useUnicode ? BASS.BASS_UNICODE : 0);
       final urlExclusiveFlags = urlFlags | BASS.BASS_STREAM_DECODE;
-      handle = _bass.BASS_StreamCreateURL(
+      final h = _bass.BASS_StreamCreateURL(
         pathPointer,
         0,
         exclusiveMode ? urlExclusiveFlags : urlFlags,
@@ -916,24 +937,24 @@ class BassPlayer {
         ffi.nullptr,
       );
       ffi.malloc.free(pathPointer);
-    } else {
-      handle = createLocalStream();
+      return h;
     }
 
+    int handle = isUrl ? createUrlStream() : createLocalStream();
+
     // 安卓非独占直通输出：按源采样率请求系统 direct 输出（避免 AudioFlinger 重采样）。
-    // 本地文件在创建流后即可读到真实采样率；需要改变输出采样率时重建 BASS 输出设备
+    // 在创建流后即可读到真实采样率；需要改变输出采样率时重建 BASS 输出设备
     // 并重新创建流（此时尚未开始播放，位置为 0，无断流风险）。
     if (handle != 0 &&
         Platform.isAndroid &&
         !exclusiveMode &&
-        sharedDirectOutput &&
-        !isUrl) {
+        sharedDirectOutput) {
       final freq = _channelFormat(handle).freq;
       final target = resolveSharedOutputRate(freq);
       if (target != _sharedOutputRate) {
         _bass.BASS_StreamFree(handle);
         _reinitSharedOutput(target);
-        handle = createLocalStream();
+        handle = isUrl ? createUrlStream() : createLocalStream();
       }
     }
 
@@ -1021,23 +1042,25 @@ class BassPlayer {
 
     // 在后台 isolate 里执行阻塞的网络流创建。
     // 返回 (handle, errorCode)。BASS 句柄是进程级全局的，可在主线程使用。
-    final (handle, errorCode) = await Isolate.run<(int, int)>(() {
-      final lib = ffi.DynamicLibrary.open(bassLibPath);
-      final bass = BASS.Bass(lib);
-      final urlPointer = useUnicode
-          ? url.toNativeUtf16().cast<ffi.Void>()
-          : url.toNativeUtf8().cast<ffi.Void>();
-      final h = bass.BASS_StreamCreateURL(
-        urlPointer,
-        0,
-        usedFlags,
-        ffi.nullptr,
-        ffi.nullptr,
-      );
-      final e = h == 0 ? bass.BASS_ErrorGetCode() : 0;
-      ffi.malloc.free(urlPointer);
-      return (h, e);
-    });
+    Future<(int, int)> createUrlStreamAsync() => Isolate.run<(int, int)>(() {
+          final lib = ffi.DynamicLibrary.open(bassLibPath);
+          final bass = BASS.Bass(lib);
+          final urlPointer = useUnicode
+              ? url.toNativeUtf16().cast<ffi.Void>()
+              : url.toNativeUtf8().cast<ffi.Void>();
+          final h = bass.BASS_StreamCreateURL(
+            urlPointer,
+            0,
+            usedFlags,
+            ffi.nullptr,
+            ffi.nullptr,
+          );
+          final e = h == 0 ? bass.BASS_ErrorGetCode() : 0;
+          ffi.malloc.free(urlPointer);
+          return (h, e);
+        });
+
+    var (handle, errorCode) = await createUrlStreamAsync();
 
     // 期间用户又切歌了：丢弃这次创建的流。
     if (generation != _loadGeneration) {
@@ -1045,6 +1068,28 @@ class BassPlayer {
         _bass.BASS_StreamFree(handle);
       }
       return;
+    }
+
+    // 安卓非独占直通输出：网络流同样按源采样率协商输出采样率，避免被重采样。
+    if (handle != 0 &&
+        Platform.isAndroid &&
+        !exclusiveMode &&
+        sharedDirectOutput) {
+      final freq = _channelFormat(handle).freq;
+      final target = resolveSharedOutputRate(freq);
+      if (target != _sharedOutputRate) {
+        _bass.BASS_StreamFree(handle);
+        _reinitSharedOutput(target);
+        final retry = await createUrlStreamAsync();
+        handle = retry.$1;
+        errorCode = retry.$2;
+        if (generation != _loadGeneration) {
+          if (handle != 0) {
+            _bass.BASS_StreamFree(handle);
+          }
+          return;
+        }
+      }
     }
 
     if (handle != 0) {
