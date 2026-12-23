@@ -86,6 +86,10 @@ object DirectPcmEngine {
     private var curDeviceName: String = ""
     private var routingRev: Int = 0
 
+    private const val CMD_NONE = 0
+    private const val CMD_SEEK = 1
+    private const val CMD_SET_CHANNEL = 2
+
     // 同步控制命令（由播放线程执行并应答，保证 BASS 解码句柄单线程独占访问）
     private var cmdType: Int = CMD_NONE
     private var cmdChannelArg: Int = 0
@@ -93,10 +97,6 @@ object DirectPcmEngine {
     private var cmdResult: Int = OK
     private var cmdSeq: Int = 0
     private var cmdAckSeq: Int = 0
-
-    private const val CMD_NONE = 0
-    private const val CMD_SEEK = 1
-    private const val CMD_SET_CHANNEL = 2
 
     private data class Candidate(
         val androidEncoding: Int,
@@ -144,6 +144,7 @@ object DirectPcmEngine {
             } catch (e: Throwable) {
                 Log.w(TAG, "load coriander_usb for DirectPcm failed: ${e.message}")
             }
+            Unit
         }
     }
 
