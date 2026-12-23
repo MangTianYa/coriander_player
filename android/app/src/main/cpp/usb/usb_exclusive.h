@@ -38,6 +38,12 @@ extern "C" {
 #define USB_STATE_PAUSED 3
 #define USB_STATE_ERROR 4
 
+/* DSD wire transport modes (configured before usb_open) */
+#define USB_DSD_WIRE_NONE 0   /* Normal PCM (including DSD->PCM) */
+#define USB_DSD_WIRE_DOP 1    /* DoP v1.1 (0x05 / 0xFA alternating marker) */
+#define USB_DSD_WIRE_DCS 2    /* dCS DoP (0xAA fixed marker) */
+#define USB_DSD_WIRE_NATIVE 3 /* Native DSD (UAC2 RAW_DATA 32-bit BE) */
+
 /* Lifecycle */
 int usb_open(int fd, int32_t src_rate, int32_t src_chans, int32_t src_bits,
              uint32_t bass_channel);
@@ -70,6 +76,11 @@ void usb_set_gain(double gain);
  * or fallback digital volume BEFORE prefilling the ring buffer. */
 void usb_set_open_volume_hint(int prefer_digital, double digital_gain,
                               double app_volume);
+
+/* Configure DSD wire transport mode (USB_DSD_WIRE_*) and leading DSD silence
+ * duration (ms) applied on the next usb_open / DSD track switch. */
+void usb_set_dsd_config(int wire_mode, int silence_ms);
+int usb_get_dsd_wire_mode(void);
 
 /* DAC hardware volume (Feature Unit) */
 int usb_has_hw_volume(void);

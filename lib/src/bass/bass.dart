@@ -15,6 +15,14 @@ const int BASS_SAMPLE_FLOAT = 256;
 /// 循环标志：对流设置后，解码到曲末会自动回到开头（无缝循环）。
 const int BASS_SAMPLE_LOOP = 4;
 
+/// BASSDSD 插件常量（来自官方 `bassdsd.h`）。
+/// - `BASS_DSD_RAW`：直接输出原始 1-bit DSD 字节流（需搭配 `BASS_STREAM_DECODE`）
+/// - `BASS_CTYPE_STREAM_DSD`：DSD 流通道类型标识
+/// - `BASS_ATTRIB_DSD_RATE`：只读属性，返回 DSD 原始码率（如 2822400 Hz = DSD64）
+const int BASS_DSD_RAW = 0x200;
+const int BASS_CTYPE_STREAM_DSD = 0x11700;
+const int BASS_ATTRIB_DSD_RATE = 0x14001;
+
 const int BASS_ERROR_POSITION = 7;
 
 const int BASS_ERROR_NOPLAY = 24;

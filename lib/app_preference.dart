@@ -7,6 +7,7 @@ import 'package:coriander_player/page/now_playing_page/page.dart';
 import 'package:coriander_player/page/uni_page.dart';
 import 'package:coriander_player/play_service/playback_service.dart';
 import 'package:coriander_player/src/bass/bass_player.dart';
+import 'package:coriander_player/src/bass/usb_exclusive_format.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:path/path.dart' as path;
 
@@ -105,6 +106,21 @@ class PlaybackPreference {
   /// 若 DAC 不支持硬件音量则自动回退数字音量。
   bool androidUsbDigitalVolume;
 
+  /// 安卓 USB 独占模式 DSD 输出方式（DSD → PCM / DoP / Native DSD / dCS）。
+  UsbDsdMode androidUsbDsdMode;
+
+  /// 目标 DSD 倍率（0 = 自适应；64 / 128 / 256 / 512）。
+  int androidUsbDsdTargetRate;
+
+  /// DoP 输出上限（0 = 不限制；64 / 128 / 256）。
+  int androidUsbDopMaxRate;
+
+  /// Native DSD 输出上限（0 = 不限制；64 / 128 / 256 / 512）。
+  int androidUsbNativeDsdMaxRate;
+
+  /// DSD 起始静音时长（毫秒，默认 80 ms；避免曲目开头被 DAC 锁定截断）。
+  int androidUsbDsdSilenceMs;
+
   PlaybackPreference(
     this.playMode,
     this.volumeDsp, {
@@ -119,6 +135,11 @@ class PlaybackPreference {
     this.androidOutput = AndroidAudioOutput.aaudio,
     this.androidUsbExclusive = false,
     this.androidUsbDigitalVolume = true,
+    this.androidUsbDsdMode = UsbDsdMode.pcm,
+    this.androidUsbDsdTargetRate = 0,
+    this.androidUsbDopMaxRate = 0,
+    this.androidUsbNativeDsdMaxRate = 0,
+    this.androidUsbDsdSilenceMs = 80,
   });
 
   Map toMap() => {
@@ -135,6 +156,11 @@ class PlaybackPreference {
         "androidOutput": androidOutput.name,
         "androidUsbExclusive": androidUsbExclusive,
         "androidUsbDigitalVolume": androidUsbDigitalVolume,
+        "androidUsbDsdMode": androidUsbDsdMode.name,
+        "androidUsbDsdTargetRate": androidUsbDsdTargetRate,
+        "androidUsbDopMaxRate": androidUsbDopMaxRate,
+        "androidUsbNativeDsdMaxRate": androidUsbNativeDsdMaxRate,
+        "androidUsbDsdSilenceMs": androidUsbDsdSilenceMs,
       };
 
   factory PlaybackPreference.fromMap(Map map) => PlaybackPreference(
@@ -155,6 +181,17 @@ class PlaybackPreference {
         androidUsbExclusive: map["androidUsbExclusive"] as bool? ?? false,
         androidUsbDigitalVolume:
             map["androidUsbDigitalVolume"] as bool? ?? true,
+        androidUsbDsdMode:
+            UsbDsdMode.fromString(map["androidUsbDsdMode"] as String?),
+        androidUsbDsdTargetRate:
+            (map["androidUsbDsdTargetRate"] as num?)?.toInt() ?? 0,
+        androidUsbDopMaxRate:
+            (map["androidUsbDopMaxRate"] as num?)?.toInt() ?? 0,
+        androidUsbNativeDsdMaxRate:
+            (map["androidUsbNativeDsdMaxRate"] as num?)?.toInt() ?? 0,
+        androidUsbDsdSilenceMs:
+            ((map["androidUsbDsdSilenceMs"] as num?)?.toInt() ?? 80)
+                .clamp(0, 2000),
       );
 
   static List<String> _stringList(dynamic value) {

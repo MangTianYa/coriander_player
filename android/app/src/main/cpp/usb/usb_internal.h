@@ -116,6 +116,17 @@ typedef struct usb_ctx {
    * pause/stop and to 1 on start/resume over USB_FADE_MS. */
   double out_gain;
 
+  /* Pre-open DSD configuration (written before usb_open). */
+  _Atomic int cfg_dsd_wire_mode;
+  _Atomic int cfg_dsd_silence_ms;
+
+  /* Active session DSD transport state (frozen at usb_open). */
+  int dsd_wire_mode;       /* USB_DSD_WIRE_* */
+  int dsd_silence_ms;      /* Leading DSD silence duration (ms) */
+  size_t dsd_silence_rem;  /* Remaining leading silence frames in producer */
+  uint8_t prod_dop_marker; /* Producer alternating DoP marker (0x05 / 0xFA) */
+  uint8_t io_dop_marker;   /* I/O thread silence DoP marker (0x05 / 0xFA) */
+
   _Atomic int crc_enabled;
   uint32_t crc;
   uint64_t crc_bytes;

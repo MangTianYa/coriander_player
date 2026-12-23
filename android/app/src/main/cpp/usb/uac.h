@@ -24,6 +24,8 @@ typedef struct {
   uint8_t sync_type;       /* 0=async 1=adaptive 2=sync */
   uint8_t subslot_bytes;   /* 2/3/4 */
   uint8_t bit_resolution;  /* 16/24/32 */
+  uint8_t is_pcm;          /* 1 = supports PCM (UAC1 tag 1 / UAC2 bit 0) */
+  uint8_t is_dsd_raw;      /* 1 = UAC2 RAW_DATA alt setting (Native DSD) */
   uint8_t channels;
   uint32_t max_packet_size; /* per transaction, <= 1024 */
   uint8_t txn_per_uframe;   /* HS high-bandwidth transactions 1..3 */
@@ -73,6 +75,10 @@ int uac_parse_config(const uint8_t *cfg, size_t len, uint8_t speed,
  * Returns 0 and writes *alt_index / *subslot, or USB_ERR_UNSUPPORTED_FORMAT. */
 int uac_match_format(const uac_profile_t *p, uint32_t rate, uint8_t channels,
                      uint8_t bits, int *alt_index, uint8_t *subslot);
+
+/* Select a UAC2 RAW_DATA alt setting for Native DSD (32-bit BE packets). */
+int uac_match_native_dsd(const uac_profile_t *p, uint32_t dsd_frame_rate,
+                         uint8_t channels, int *alt_index, uint8_t *subslot);
 
 /* ---- Device I/O (usbfs ioctls, needs an opened fd) ---- */
 

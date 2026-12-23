@@ -12,6 +12,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.util.Log
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 
 /**
  * Android 高清直出（Direct PCM）原生输出引擎。
@@ -41,7 +43,8 @@ object DirectPcmEngine {
     private const val ERR_SEEK_FAILED = -5
 
     private val lifecycleLock = Any()
-    private val cmdLock = java.lang.Object()
+    private val cmdLock = ReentrantLock()
+    private val cmdCond = cmdLock.newCondition()
 
     @Volatile
     private var appContext: Context? = null
@@ -329,8 +332,11 @@ object DirectPcmEngine {
         running = false
         started = false
         paused = true
-        synchronized(cmdLock) {
-            cmdLock.notifyAll()
+        cmdLock.lock()
+        try {
+            cmdCond.signalAll()
+        } finally {
+            cmdLock.unlock()
         }
         // 立刻 pause + flush 以解除音频线程中可能阻塞的 AudioTrack.write
         if (track != null) {
@@ -538,8 +544,11 @@ object DirectPcmEngine {
                 val dev = readRoutedDeviceName(track)
                 if (dev.isNotEmpty()) curDeviceName = dev
             }
-            synchronized(cmdLock) {
-                cmdLock.notifyAll()
+            cmdLock.lock()
+            try {
+                cmdCond.signalAll()
+            } finally {
+                cmdLock.unlock()
             }
             pushState()
             return OK
@@ -557,8 +566,11 @@ object DirectPcmEngine {
             } catch (e: Throwable) {
                 Log.w(TAG, "AudioTrack.pause failed: ${e.message}")
             }
-            synchronized(cmdLock) {
-                cmdLock.notifyAll()
+            cmdLock.lock()
+            try {
+                cmdCond.signalAll()
+            } finally {
+                cmdLock.unlock()
             }
             pushState()
             return OK
@@ -580,24 +592,27 @@ object DirectPcmEngine {
             }
         }
         val targetSeq: Int
-        synchronized(cmdLock) {
+        cmdLock.lock()
+        try {
             cmdType = type
             cmdChannelArg = chArg
             cmdSeekArg = seekArg
             cmdSeq++
             targetSeq = cmdSeq
-            cmdLock.notifyAll()
+            cmdCond.signalAll()
             val deadline = System.currentTimeMillis() + 2000L
             while (running && cmdAckSeq < targetSeq) {
                 val rem = deadline - System.currentTimeMillis()
                 if (rem <= 0L) break
                 try {
-                    cmdLock.wait(rem)
+                    cmdCond.await(rem, TimeUnit.MILLISECONDS)
                 } catch (_: InterruptedException) {
                     break
                 }
             }
             return cmdResult
+        } finally {
+            cmdLock.unlock()
         }
     }
 
@@ -649,7 +664,8 @@ object DirectPcmEngine {
         while (running) {
             // 1. 优先响应同步控制命令（seek / setChannel）
             var handledCmd = false
-            synchronized(cmdLock) {
+            cmdLock.lock()
+            try {
                 if (cmdSeq > cmdAckSeq) {
                     val type = cmdType
                     val chArg = cmdChannelArg
@@ -688,22 +704,27 @@ object DirectPcmEngine {
                     }
                     cmdResult = res
                     cmdAckSeq = cmdSeq
-                    cmdLock.notifyAll()
+                    cmdCond.signalAll()
                     handledCmd = true
                 }
+            } finally {
+                cmdLock.unlock()
             }
             if (handledCmd) continue
 
             // 2. 暂停或无解码通道时休眠等待唤醒
             val ch = curChannel
             if (paused || !started || ch == 0) {
-                synchronized(cmdLock) {
+                cmdLock.lock()
+                try {
                     if (running && cmdSeq == cmdAckSeq && (paused || !started || curChannel == 0)) {
                         try {
-                            cmdLock.wait(50)
+                            cmdCond.await(50, TimeUnit.MILLISECONDS)
                         } catch (_: InterruptedException) {
                         }
                     }
+                } finally {
+                    cmdLock.unlock()
                 }
                 continue
             }
@@ -723,13 +744,16 @@ object DirectPcmEngine {
                         pushState()
                     }
                 }
-                synchronized(cmdLock) {
+                cmdLock.lock()
+                try {
                     if (running && cmdSeq == cmdAckSeq) {
                         try {
-                            cmdLock.wait(20)
+                            cmdCond.await(20, TimeUnit.MILLISECONDS)
                         } catch (_: InterruptedException) {
                         }
                     }
+                } finally {
+                    cmdLock.unlock()
                 }
                 continue
             }
@@ -743,13 +767,16 @@ object DirectPcmEngine {
             }
             if (gotBytes == 0) {
                 // 网络流暂时缓冲中，短暂休眠避免空转
-                synchronized(cmdLock) {
+                cmdLock.lock()
+                try {
                     if (running && cmdSeq == cmdAckSeq) {
                         try {
-                            cmdLock.wait(10)
+                            cmdCond.await(10, TimeUnit.MILLISECONDS)
                         } catch (_: InterruptedException) {
                         }
                     }
+                } finally {
+                    cmdLock.unlock()
                 }
                 continue
             }
@@ -770,13 +797,16 @@ object DirectPcmEngine {
                     if (written == AudioTrack.ERROR_DEAD_OBJECT) {
                         routingRev++
                         pushState()
-                        synchronized(cmdLock) {
+                        cmdLock.lock()
+                        try {
                             if (running && cmdSeq == cmdAckSeq) {
                                 try {
-                                    cmdLock.wait(50)
+                                    cmdCond.await(50, TimeUnit.MILLISECONDS)
                                 } catch (_: InterruptedException) {
                                 }
                             }
+                        } finally {
+                            cmdLock.unlock()
                         }
                     }
                     break

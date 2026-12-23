@@ -44,6 +44,10 @@ usb_ctx_t g_usb = {
     .prefer_digital_vol = 1,
     .cur_gain = 1.0,
     .out_gain = 0.0,
+    .cfg_dsd_wire_mode = USB_DSD_WIRE_NONE,
+    .cfg_dsd_silence_ms = 80,
+    .prod_dop_marker = 0x05u,
+    .io_dop_marker = 0x05u,
 };
 
 void usb_set_gain(double gain) {
@@ -61,6 +65,23 @@ void usb_set_open_volume_hint(int prefer_digital, double digital_gain,
   atomic_store(&g_usb.prefer_digital_vol, prefer_digital ? 1 : 0);
   atomic_store(&g_usb.fallback_gain_ppm, (int)llrint(digital_gain * 1000000.0));
   atomic_store(&g_usb.init_hw_vol_milli, (int)llrint(app_volume * 1000.0));
+}
+
+void usb_set_dsd_config(int wire_mode, int silence_ms) {
+  if (wire_mode < USB_DSD_WIRE_NONE || wire_mode > USB_DSD_WIRE_NATIVE) {
+    wire_mode = USB_DSD_WIRE_NONE;
+  }
+  if (silence_ms < 0) silence_ms = 0;
+  if (silence_ms > 2000) silence_ms = 2000;
+  atomic_store(&g_usb.cfg_dsd_wire_mode, wire_mode);
+  atomic_store(&g_usb.cfg_dsd_silence_ms, silence_ms);
+}
+
+int usb_get_dsd_wire_mode(void) {
+  if (pthread_mutex_trylock(&g_lifecycle_lock) != 0) return USB_DSD_WIRE_NONE;
+  int m = g_usb.opened ? g_usb.dsd_wire_mode : USB_DSD_WIRE_NONE;
+  pthread_mutex_unlock(&g_lifecycle_lock);
+  return m;
 }
 
 int64_t usb_now_ms(void) {
@@ -194,6 +215,100 @@ static size_t convert_frames(usb_ctx_t *c, size_t src_frames) {
   return frames;
 }
 
+/* Pack raw interleaved DSD bytes from BASS_DSD_RAW (1 byte = 8 DSD bits per
+ * channel, MSB first: L0, R0, L1, R1, ...) into USB wire frames:
+ * - DoP (0x05/0xFA) / dCS (0xAA): 2 raw bytes per channel per 24/32-bit frame
+ * - Native DSD (UAC2 RAW_DATA U32_BE): 4 raw bytes per channel per 32-bit frame */
+static size_t pack_dsd_frames(usb_ctx_t *c, size_t frames) {
+  const uint8_t *in = c->float_buf;
+  uint8_t *out = c->pcm_buf;
+  int sch = c->src_chans;
+  int och = c->out_chans;
+  int sub = c->subslot;
+  int mode = c->dsd_wire_mode;
+  if (frames > c->pcm_buf_frames) frames = c->pcm_buf_frames;
+  if (frames == 0) return 0;
+
+  if (mode == USB_DSD_WIRE_NATIVE) {
+    /* 4 raw bytes per channel per frame (DSD_U32_BE: earliest byte at p[0]) */
+    for (size_t i = 0; i < frames; i++) {
+      const uint8_t *src_f = in + i * 4u * (size_t)sch;
+      for (int ch = 0; ch < och; ch++) {
+        int s = (ch < sch) ? ch : 0;
+        uint8_t *p = out + (i * (size_t)och + (size_t)ch) * (size_t)sub;
+        p[0] = src_f[0 * sch + s];
+        p[1] = src_f[1 * sch + s];
+        p[2] = src_f[2 * sch + s];
+        p[3] = src_f[3 * sch + s];
+      }
+    }
+    return frames;
+  }
+
+  /* DoP or dCS: 2 raw bytes per channel per frame (24-bit or 24-in-32 LE) */
+  for (size_t i = 0; i < frames; i++) {
+    const uint8_t *src_f = in + i * 2u * (size_t)sch;
+    uint8_t marker;
+    if (mode == USB_DSD_WIRE_DOP) {
+      marker = c->prod_dop_marker;
+      c->prod_dop_marker = (c->prod_dop_marker == 0x05u) ? 0xFAu : 0x05u;
+    } else {
+      marker = 0xAAu;
+    }
+    for (int ch = 0; ch < och; ch++) {
+      int s = (ch < sch) ? ch : 0;
+      uint8_t b0 = src_f[0 * sch + s]; /* older 8 bits -> middle byte */
+      uint8_t b1 = src_f[1 * sch + s]; /* newer 8 bits -> LSB byte */
+      uint8_t *p = out + (i * (size_t)och + (size_t)ch) * (size_t)sub;
+      if (sub == 3) {
+        p[0] = b1;
+        p[1] = b0;
+        p[2] = marker;
+      } else {
+        /* 4-byte subslot: MSB-aligned 24-in-32 */
+        p[0] = 0x00u;
+        p[1] = b1;
+        p[2] = b0;
+        p[3] = marker;
+      }
+    }
+  }
+  return frames;
+}
+
+static size_t pack_dsd_silence_chunk(usb_ctx_t *c, size_t frames) {
+  uint8_t *out = c->pcm_buf;
+  int och = c->out_chans;
+  int sub = c->subslot;
+  int mode = c->dsd_wire_mode;
+  if (frames > c->pcm_buf_frames) frames = c->pcm_buf_frames;
+  for (size_t i = 0; i < frames; i++) {
+    uint8_t marker = 0x69u;
+    if (mode == USB_DSD_WIRE_DOP) {
+      marker = c->prod_dop_marker;
+      c->prod_dop_marker = (c->prod_dop_marker == 0x05u) ? 0xFAu : 0x05u;
+    } else if (mode == USB_DSD_WIRE_DCS) {
+      marker = 0xAAu;
+    }
+    for (int ch = 0; ch < och; ch++) {
+      uint8_t *p = out + (i * (size_t)och + (size_t)ch) * (size_t)sub;
+      if (mode == USB_DSD_WIRE_NATIVE) {
+        memset(p, 0x69, (size_t)sub);
+      } else if (sub == 3) {
+        p[0] = 0x69u;
+        p[1] = 0x69u;
+        p[2] = marker;
+      } else {
+        p[0] = 0x00u;
+        p[1] = 0x69u;
+        p[2] = 0x69u;
+        p[3] = marker;
+      }
+    }
+  }
+  return frames;
+}
+
 static void producer_pull(usb_ctx_t *c) {
   if (!c->opened) return;
   if (atomic_load(&c->paused)) return;
@@ -213,6 +328,48 @@ static void producer_pull(usb_ctx_t *c) {
     want_frames = free_frames;
   }
   if (want_frames == 0) return;
+
+  if (c->dsd_wire_mode != USB_DSD_WIRE_NONE) {
+    /* Inject leading DSD silence frames so DAC finishes DSD lock cleanly. */
+    if (c->dsd_silence_rem > 0) {
+      size_t n = c->dsd_silence_rem < want_frames ? c->dsd_silence_rem : want_frames;
+      size_t produced = pack_dsd_silence_chunk(c, n);
+      size_t written = ring_write(&c->ring, c->pcm_buf, produced);
+      c->dsd_silence_rem -= written;
+      return;
+    }
+
+    size_t raw_bytes_per_frame =
+        ((c->dsd_wire_mode == USB_DSD_WIRE_NATIVE) ? 4u : 2u) *
+        (size_t)c->src_chans;
+    uint32_t want_bytes = (uint32_t)(want_frames * raw_bytes_per_frame);
+    uint32_t got = c->bass_get_data(ch, c->float_buf, want_bytes);
+    if (got == 0 || got == 0xFFFFFFFFu) {
+      int stopped = (got == 0xFFFFFFFFu);
+      if (!stopped && c->bass_is_active) {
+        stopped = (c->bass_is_active(ch) == 0);
+      } else if (!stopped) {
+        stopped = 1;
+      }
+      if (stopped) {
+        atomic_store(&c->eof, 1);
+        atomic_store(&c->drain_deadline_ms, 0);
+      }
+      return;
+    }
+    size_t src_frames = (size_t)got / raw_bytes_per_frame;
+    if (src_frames == 0) return;
+    size_t produced = pack_dsd_frames(c, src_frames);
+    size_t written = ring_write(&c->ring, c->pcm_buf, produced);
+    if (written < produced) {
+      atomic_fetch_add(&c->overruns, 1);
+      atomic_fetch_add(&c->drop_frames, (uint64_t)(produced - written));
+    }
+    if (written > 0 && atomic_load(&c->drain_deadline_ms) != 0) {
+      atomic_store(&c->drain_deadline_ms, 0);
+    }
+    return;
+  }
 
   uint32_t want_bytes = (uint32_t)(want_frames * (size_t)c->src_chans * 4u);
   uint32_t got =
@@ -256,6 +413,10 @@ static void producer_handle_cmd(usb_ctx_t *c, usb_cmd_t *cmd) {
       atomic_store(&c->drain_deadline_ms, 0);
       atomic_store(&c->flush, 1);
       c->bres_acc = 0.0;
+      if (c->dsd_wire_mode != USB_DSD_WIRE_NONE && cmd->channel != 0) {
+        c->dsd_silence_rem =
+            (size_t)((uint64_t)c->rate * (uint64_t)c->dsd_silence_ms / 1000u);
+      }
       break;
     }
     case USB_CMD_SEEK: {
@@ -401,6 +562,8 @@ static void usb_close_locked(int reset_hw_vol) {
   c->opened = 0;
   c->alt_iface_valid = 0;
   c->fd = -1;
+  c->dsd_wire_mode = USB_DSD_WIRE_NONE;
+  c->dsd_silence_rem = 0;
   atomic_store(&c->channel, 0);
   atomic_store(&c->paused, 0);
   atomic_store(&c->eof, 0);
@@ -505,15 +668,36 @@ int usb_open(int fd, int32_t src_rate, int32_t src_chans, int32_t src_bits,
     }
   }
 
+  int wire_mode = atomic_load(&c->cfg_dsd_wire_mode);
+  int silence_ms = atomic_load(&c->cfg_dsd_silence_ms);
+
   int alt_index = -1;
   uint8_t subslot = 0;
-  r = uac_match_format(&c->profile, (uint32_t)src_rate, (uint8_t)src_chans,
-                       (uint8_t)src_bits, &alt_index, &subslot);
+  if (wire_mode == USB_DSD_WIRE_NATIVE) {
+    r = uac_match_native_dsd(&c->profile, (uint32_t)src_rate,
+                             (uint8_t)src_chans, &alt_index, &subslot);
+  } else {
+    /* DoP / dCS require >= 24-bit PCM container (3 or 4 byte subslot). */
+    uint8_t req_bits = (wire_mode == USB_DSD_WIRE_DOP || wire_mode == USB_DSD_WIRE_DCS)
+                           ? 24
+                           : (uint8_t)src_bits;
+    r = uac_match_format(&c->profile, (uint32_t)src_rate, (uint8_t)src_chans,
+                         req_bits, &alt_index, &subslot);
+  }
   if (r != USB_OK) {
-    LOGW("no matching alt for %dHz/%dch/%dbit", src_rate, src_chans, src_bits);
+    LOGW("no matching alt for %dHz/%dch/%dbit dsdWire=%d",
+         src_rate, src_chans, src_bits, wire_mode);
     pthread_mutex_unlock(&g_lifecycle_lock);
     return r;
   }
+  c->dsd_wire_mode = wire_mode;
+  c->dsd_silence_ms = silence_ms;
+  c->dsd_silence_rem =
+      (wire_mode != USB_DSD_WIRE_NONE)
+          ? (size_t)((uint64_t)src_rate * (uint64_t)silence_ms / 1000u)
+          : 0;
+  c->prod_dop_marker = 0x05u;
+  c->io_dop_marker = 0x05u;
   c->alt_index = alt_index;
   c->alt = c->profile.alts[alt_index];
 
@@ -560,6 +744,11 @@ int usb_open(int fd, int32_t src_rate, int32_t src_chans, int32_t src_bits,
   }
 
   int prefer_digital = atomic_load(&c->prefer_digital_vol);
+  /* DSD wire formats (DoP/dCS/Native DSD) cannot be digitally scaled in PCM;
+   * always use DAC hardware volume if available, else unity passthrough. */
+  if (c->dsd_wire_mode != USB_DSD_WIRE_NONE) {
+    prefer_digital = 0;
+  }
   int init_vol_milli = atomic_load(&c->init_hw_vol_milli);
   if (prefer_digital || !c->profile.has_volume) {
     /* Digital volume active (explicit or fallback): ensure gain_ppm is set

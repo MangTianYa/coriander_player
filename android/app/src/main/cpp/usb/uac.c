@@ -80,6 +80,7 @@ int uac_parse_config(const uint8_t *cfg, size_t len, uint8_t speed,
   uac_alt_t pending;
   int pending_active = 0;
   int pending_pcm = 0;
+  int pending_dsd_raw = 0;
   int in_ac = 0;
   int in_as = 0;
 
@@ -98,13 +99,20 @@ int uac_parse_config(const uint8_t *cfg, size_t len, uint8_t speed,
 #define COMMIT_PENDING()                                                       \
   do {                                                                         \
     if (pending_active && pending.ep_out != 0 && pending.channels > 0 &&       \
-        pending.subslot_bytes > 0 && pending.bit_resolution > 0 &&             \
-        pending_pcm && out->alt_count < UAC_MAX_ALTS) {                        \
+        pending.subslot_bytes > 0 && (pending_pcm || pending_dsd_raw) &&       \
+        (pending.bit_resolution > 0 || pending_dsd_raw) &&                     \
+        out->alt_count < UAC_MAX_ALTS) {                                       \
+      pending.is_pcm = pending_pcm ? 1 : 0;                                    \
+      pending.is_dsd_raw = pending_dsd_raw ? 1 : 0;                            \
+      if (pending_dsd_raw && pending.bit_resolution == 0) {                    \
+        pending.bit_resolution = 32;                                           \
+      }                                                                        \
       out->alts[out->alt_count++] = pending;                                   \
     }                                                                          \
     memset(&pending, 0, sizeof(pending));                                      \
     pending_active = 0;                                                        \
     pending_pcm = 0;                                                           \
+    pending_dsd_raw = 0;                                                       \
   } while (0)
 
   size_t pos = 0;
@@ -244,7 +252,11 @@ int uac_parse_config(const uint8_t *cfg, size_t len, uint8_t speed,
              * bNrChannels, bmChannelConfig(4) */
             uint8_t format_type = cfg[pos + 5];
             uint32_t formats = blen >= 10 ? uac_rd32(cfg + pos + 6) : 0x01;
-            if (format_type == 1 && (formats & 0x01)) pending_pcm = 1;
+            if (format_type == 1 && (formats & 0x00000001u)) pending_pcm = 1;
+            if (format_type == 1 && (formats & 0x80000000u)) {
+              /* UAC2 FORMAT_TYPE_I + RAW_DATA (bit 31): Native DSD alt setting */
+              pending_dsd_raw = 1;
+            }
             if (blen >= 11) pending.channels = cfg[pos + 10];
           } else {
             /* bTerminalLink, bDelay, wFormatTag */
@@ -363,7 +375,7 @@ int uac_match_format(const uac_profile_t *p, uint32_t rate, uint8_t channels,
 
   for (int i = 0; i < p->alt_count; i++) {
     const uac_alt_t *a = &p->alts[i];
-    if (a->ep_out == 0 || a->channels == 0) continue;
+    if (a->ep_out == 0 || a->channels == 0 || !a->is_pcm) continue;
     int ch_ok = (a->channels == channels) ||
                 (channels == 1 && a->channels == 2);
     if (!ch_ok) continue;
@@ -413,6 +425,73 @@ int uac_match_format(const uac_profile_t *p, uint32_t rate, uint8_t channels,
   if (best < 0) return USB_ERR_UNSUPPORTED_FORMAT;
   *alt_index = best;
   *subslot = best_subslot;
+  return USB_OK;
+}
+
+int uac_match_native_dsd(const uac_profile_t *p, uint32_t dsd_frame_rate,
+                         uint8_t channels, int *alt_index, uint8_t *subslot) {
+  if (!p || !alt_index || !subslot) return USB_ERR_UNSUPPORTED_FORMAT;
+  if (dsd_frame_rate == 0 || channels == 0 || channels > 2) {
+    return USB_ERR_UNSUPPORTED_FORMAT;
+  }
+  int best = -1;
+  for (int i = 0; i < p->alt_count; i++) {
+    const uac_alt_t *a = &p->alts[i];
+    if (!a->is_dsd_raw || a->ep_out == 0 || a->channels == 0) continue;
+    if (a->subslot_bytes != 4) continue;
+    int ch_ok = (a->channels == channels) ||
+                (channels == 1 && a->channels == 2);
+    if (!ch_ok) continue;
+
+    /* Check clock/alt rates if reported; UAC2 DACs expose clock_rates at
+     * dsd_bit_rate / 32 (88.2k / 176.4k / 352.8k / 705.6k). */
+    int rate_ok = 1;
+    if (a->rate_count > 0) {
+      rate_ok = 0;
+      for (int j = 0; j < a->rate_count; j++) {
+        if (a->rates[j] == dsd_frame_rate) {
+          rate_ok = 1;
+          break;
+        }
+      }
+    } else if (p->clock_rate_count > 0) {
+      rate_ok = 0;
+      for (int j = 0; j < p->clock_rate_count; j++) {
+        if (p->clock_rates[j] == dsd_frame_rate) {
+          rate_ok = 1;
+          break;
+        }
+      }
+    }
+    if (!rate_ok) continue;
+
+    if (a->max_packet_size > 0) {
+      uint8_t iv = a->out_interval > 0 ? a->out_interval : 1;
+      int shift = iv - 1;
+      uint32_t pkts_per_sec;
+      if (p->speed) {
+        if (shift > 12) shift = 12;
+        pkts_per_sec = 8000u >> shift;
+      } else {
+        if (shift > 9) shift = 9;
+        pkts_per_sec = 1000u >> shift;
+      }
+      if (pkts_per_sec < 1) pkts_per_sec = 1;
+      uint64_t min_frames =
+          ((uint64_t)dsd_frame_rate + pkts_per_sec - 1u) / pkts_per_sec;
+      uint64_t needed_bytes = min_frames * (uint64_t)a->channels * 4u;
+      uint64_t cap_bytes =
+          (uint64_t)a->max_packet_size *
+          (uint64_t)(a->txn_per_uframe > 0 ? a->txn_per_uframe : 1);
+      if (needed_bytes > cap_bytes) continue;
+    }
+
+    best = i;
+    break;
+  }
+  if (best < 0) return USB_ERR_UNSUPPORTED_FORMAT;
+  *alt_index = best;
+  *subslot = p->alts[best].subslot_bytes;
   return USB_OK;
 }
 

@@ -128,5 +128,111 @@ void main() {
       expect(c.hasHwVolume, isFalse);
       expect(c.rate, 44100);
     });
+
+    test('DSD 直通状态文案与相等性', () {
+      const dsdStatus = UsbExclusiveStatus(
+        rate: 176400,
+        channels: 2,
+        bitDepth: 32,
+        dacName: 'USB DAC',
+        hasHwVolume: true,
+        dsdWireMode: kUsbDsdWireNative,
+        dsdMultiple: 128,
+      );
+      expect(dsdStatus.isDsdPassthrough, isTrue);
+      expect(dsdStatus.rateLabel, 'DSD128');
+      expect(dsdStatus.formatLabel, 'DSD128 · Native DSD');
+    });
+  });
+
+  group('USB 独占 DSD 协商（resolveUsbDsdPlan）', () {
+    test('DSD 码率识别与后缀检测', () {
+      expect(dsdMultipleFromBitRate(2822400), 64);
+      expect(dsdMultipleFromBitRate(5644800), 128);
+      expect(dsdMultipleFromBitRate(11289600), 256);
+      expect(dsdMultipleFromBitRate(22579200), 512);
+      expect(dsdMultipleFromBitRate(192000), 0);
+      expect(isDsdFilePath('/music/test.dsf'), isTrue);
+      expect(isDsdFilePath('/music/test.DFF'), isTrue);
+      expect(isDsdFilePath('/music/test.flac'), isFalse);
+    });
+
+    test('DSD → PCM 始终回退 PCM', () {
+      final p = resolveUsbDsdPlan(
+        mode: UsbDsdMode.pcm,
+        sourceDsdBitRate: 2822400,
+        targetMultiple: 0,
+        dopMaxMultiple: 0,
+        nativeMaxMultiple: 0,
+      );
+      expect(p.isPassthrough, isFalse);
+      expect(p.wireMode, kUsbDsdWireNone);
+    });
+
+    test('DoP 与 dCS 按 bitRate/16 计算载体采样率并受 DoP 上限约束', () {
+      final dop64 = resolveUsbDsdPlan(
+        mode: UsbDsdMode.dop,
+        sourceDsdBitRate: 2822400,
+        targetMultiple: 0,
+        dopMaxMultiple: 128,
+        nativeMaxMultiple: 0,
+      );
+      expect(dop64.wireMode, kUsbDsdWireDop);
+      expect(dop64.transportRate, 176400);
+      expect(dop64.dsdMultiple, 64);
+
+      final dcs128 = resolveUsbDsdPlan(
+        mode: UsbDsdMode.dcs,
+        sourceDsdBitRate: 5644800,
+        targetMultiple: 0,
+        dopMaxMultiple: 128,
+        nativeMaxMultiple: 0,
+      );
+      expect(dcs128.wireMode, kUsbDsdWireDcs);
+      expect(dcs128.transportRate, 352800);
+
+      final dopOverCap = resolveUsbDsdPlan(
+        mode: UsbDsdMode.dop,
+        sourceDsdBitRate: 11289600,
+        targetMultiple: 0,
+        dopMaxMultiple: 128,
+        nativeMaxMultiple: 0,
+      );
+      expect(dopOverCap.isPassthrough, isFalse);
+    });
+
+    test('Native DSD 按 bitRate/32 计算时钟，超出上限时优先降级 DoP 再回退 PCM', () {
+      final nat256 = resolveUsbDsdPlan(
+        mode: UsbDsdMode.native,
+        sourceDsdBitRate: 11289600,
+        targetMultiple: 0,
+        dopMaxMultiple: 128,
+        nativeMaxMultiple: 256,
+      );
+      expect(nat256.wireMode, kUsbDsdWireNative);
+      expect(nat256.transportRate, 352800);
+      expect(nat256.dsdMultiple, 256);
+
+      // DSD128 超出 Native 上限(64)，但在 DoP 上限(128)内 → 自动降级 DoP
+      final natToDop = resolveUsbDsdPlan(
+        mode: UsbDsdMode.native,
+        sourceDsdBitRate: 5644800,
+        targetMultiple: 0,
+        dopMaxMultiple: 128,
+        nativeMaxMultiple: 64,
+      );
+      expect(natToDop.wireMode, kUsbDsdWireDop);
+      expect(natToDop.transportRate, 352800);
+
+      // 目标 DSD 倍率锁定为 DSD64，但音源为 DSD128 → 回退 PCM
+      final mismatch = resolveUsbDsdPlan(
+        mode: UsbDsdMode.native,
+        sourceDsdBitRate: 5644800,
+        targetMultiple: 64,
+        dopMaxMultiple: 0,
+        nativeMaxMultiple: 0,
+      );
+      expect(mismatch.isPassthrough, isFalse);
+    });
   });
 }

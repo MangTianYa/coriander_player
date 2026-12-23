@@ -187,6 +187,38 @@ static void fade_pcm(uint8_t *buf, size_t frames, int chans, int subslot,
   }
 }
 
+static void fill_dsd_silence(usb_ctx_t *c, uint8_t *dst, size_t frames) {
+  int och = c->out_chans;
+  int sub = c->subslot;
+  int mode = c->dsd_wire_mode;
+  for (size_t i = 0; i < frames; i++) {
+    uint8_t marker = 0x69u;
+    if (mode == USB_DSD_WIRE_DOP) {
+      marker = c->io_dop_marker;
+      c->io_dop_marker = (c->io_dop_marker == 0x05u) ? 0xFAu : 0x05u;
+    } else if (mode == USB_DSD_WIRE_DCS) {
+      marker = 0xAAu;
+    }
+    for (int ch = 0; ch < och; ch++) {
+      uint8_t *p = dst + (i * (size_t)och + (size_t)ch) * (size_t)sub;
+      if (mode == USB_DSD_WIRE_NATIVE) {
+        memset(p, 0x69, (size_t)sub);
+      } else if (sub == 3) {
+        p[0] = 0x69u;
+        p[1] = 0x69u;
+        p[2] = marker;
+      } else if (sub == 4) {
+        p[0] = 0x00u;
+        p[1] = 0x69u;
+        p[2] = 0x69u;
+        p[3] = marker;
+      } else {
+        memset(p, 0x69, (size_t)sub);
+      }
+    }
+  }
+}
+
 static void fill_out_urb(usb_ctx_t *c, usb_urb_t *u, int paused) {
   struct usbdevfs_urb *urb = u->urb;
   double f = c->feedback_valid ? c->feedback_value : c->frames_per_uframe;
@@ -194,6 +226,7 @@ static void fill_out_urb(usb_ctx_t *c, usb_urb_t *u, int paused) {
   int maxn = c->max_frames_per_uframe;
   if (maxn < 1) maxn = 1;
   int running = !paused && atomic_load(&c->started);
+  int is_dsd = (c->dsd_wire_mode != USB_DSD_WIRE_NONE);
   double fade_target = running ? 1.0 : 0.0;
   double fade_step = 1.0 / (USB_FADE_MS / 1000.0 * (double)c->rate);
 
@@ -220,6 +253,33 @@ static void fill_out_urb(usb_ctx_t *c, usb_urb_t *u, int paused) {
     d->length = bytes;
     d->actual_length = 0;
     d->status = 0;
+
+    if (is_dsd) {
+      if (!running) {
+        fill_dsd_silence(c, dst, (size_t)n);
+        continue;
+      }
+      size_t got = ring_read(&c->ring, dst, (size_t)n);
+      if (got > 0) {
+        atomic_fetch_add(&c->frames_consumed, got);
+        /* Keep DoP alternating marker phase continuous if an underrun follows. */
+        if (c->dsd_wire_mode == USB_DSD_WIRE_DOP &&
+            (c->subslot == 3 || c->subslot == 4)) {
+          size_t last_frame_off = (got - 1) * (size_t)fb;
+          uint8_t last_marker = dst[last_frame_off + (size_t)(c->subslot - 1)];
+          c->io_dop_marker = (last_marker == 0x05u) ? 0xFAu : 0x05u;
+        }
+        if (atomic_load(&c->crc_enabled)) {
+          c->crc = usb_crc32_update(c->crc, dst, got * (size_t)fb);
+          c->crc_bytes += got * (size_t)fb;
+        }
+      }
+      if (got < (size_t)n) {
+        fill_dsd_silence(c, dst + got * (size_t)fb, (size_t)n - got);
+        atomic_fetch_add(&c->underruns, 1);
+      }
+      continue;
+    }
 
     if (!running && c->out_gain <= 0.0) {
       memset(dst, 0, bytes);

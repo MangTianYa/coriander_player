@@ -26,6 +26,171 @@ const int kUsbStateRunning = 2;
 const int kUsbStatePaused = 3;
 const int kUsbStateError = 4;
 
+/// DSD 线协议传输模式（与 native `USB_DSD_WIRE_*` 一致）。
+const int kUsbDsdWireNone = 0;
+const int kUsbDsdWireDop = 1;
+const int kUsbDsdWireDcs = 2;
+const int kUsbDsdWireNative = 3;
+
+/// USB 独占模式下的 DSD 输出方式（对应设置页「DSD 输出」选项）。
+enum UsbDsdMode {
+  /// 由 BASSDSD 解码转换为 PCM 输出（兼容所有 DAC，支持数字音量）
+  pcm,
+
+  /// DoP v1.1（0x05 / 0xFA 交替标记封装于 24/32-bit PCM 帧）
+  dop,
+
+  /// Native DSD（UAC2 RAW_DATA 32-bit BE 原生传输）
+  native,
+
+  /// dCS DoP（固定 0xAA 标记字节封装）
+  dcs;
+
+  static UsbDsdMode fromString(String? value) {
+    for (final v in UsbDsdMode.values) {
+      if (v.name == value) return v;
+    }
+    return UsbDsdMode.pcm;
+  }
+
+  String get label {
+    switch (this) {
+      case UsbDsdMode.pcm:
+        return "DSD → PCM";
+      case UsbDsdMode.dop:
+        return "DoP";
+      case UsbDsdMode.native:
+        return "Native DSD";
+      case UsbDsdMode.dcs:
+        return "dCS (0xAA)";
+    }
+  }
+}
+
+/// DSD 线协议名称（用于状态卡片展示）。
+String usbDsdWireLabel(int wireMode) {
+  switch (wireMode) {
+    case kUsbDsdWireDop:
+      return "DoP";
+    case kUsbDsdWireDcs:
+      return "dCS";
+    case kUsbDsdWireNative:
+      return "Native DSD";
+    default:
+      return "PCM";
+  }
+}
+
+/// DSD 倍率文案（0 按 [unlimitedText] 展示，如「自适应」或「不限制」）。
+String usbDsdRateLabel(int multiple, {String unlimitedText = "不限制"}) {
+  if (multiple <= 0) return unlimitedText;
+  return "DSD$multiple";
+}
+
+/// 根据 DSD 原始比特率（Hz）推导标准 DSD 倍率（64 / 128 / 256 / 512）；非 DSD 返回 0。
+int dsdMultipleFromBitRate(int bitRate) {
+  if (bitRate < 2000000) return 0;
+  final ratio = (bitRate / 44100.0).round();
+  if (ratio <= 96) return 64;
+  if (ratio <= 192) return 128;
+  if (ratio <= 384) return 256;
+  return 512;
+}
+
+/// 判断本地路径或 URL 是否为 DSD 音频文件（.dsf / .dff / .dsd）。
+bool isDsdFilePath(String path) {
+  final clean = path.split("?").first.toLowerCase();
+  return clean.endsWith(".dsf") ||
+      clean.endsWith(".dff") ||
+      clean.endsWith(".dsd");
+}
+
+/// DSD 传输协商计划：决定本次打开 USB 引擎采用的线协议、时钟帧率与有效倍率。
+class UsbDsdPlan {
+  const UsbDsdPlan({
+    required this.wireMode,
+    required this.transportRate,
+    required this.dsdMultiple,
+  });
+
+  /// `kUsbDsdWireNone` 表示回退为 `DSD → PCM`。
+  final int wireMode;
+
+  /// USB 音频时钟帧率（Hz）：DoP/dCS 为 bitRate/16，Native DSD 为 bitRate/32。
+  final int transportRate;
+
+  /// DSD 倍率（64/128/256/512），回退 PCM 时为 0。
+  final int dsdMultiple;
+
+  bool get isPassthrough => wireMode != kUsbDsdWireNone && transportRate > 0;
+
+  static const pcmFallback = UsbDsdPlan(
+    wireMode: kUsbDsdWireNone,
+    transportRate: 0,
+    dsdMultiple: 0,
+  );
+}
+
+/// 根据用户 DSD 设置与音源原始码率，计算本次应使用的 DSD 线协议与时钟帧率。
+UsbDsdPlan resolveUsbDsdPlan({
+  required UsbDsdMode mode,
+  required int sourceDsdBitRate,
+  required int targetMultiple,
+  required int dopMaxMultiple,
+  required int nativeMaxMultiple,
+}) {
+  if (mode == UsbDsdMode.pcm || sourceDsdBitRate <= 0) {
+    return UsbDsdPlan.pcmFallback;
+  }
+  final mult = dsdMultipleFromBitRate(sourceDsdBitRate);
+  if (mult <= 0) return UsbDsdPlan.pcmFallback;
+
+  // 若用户锁定了目标 DSD 倍率而音源倍率不匹配，避免变速/有损重调制，回退 DSD→PCM。
+  if (targetMultiple > 0 && mult != targetMultiple) {
+    return UsbDsdPlan.pcmFallback;
+  }
+
+  if (mode == UsbDsdMode.native) {
+    if (nativeMaxMultiple <= 0 || mult <= nativeMaxMultiple) {
+      return UsbDsdPlan(
+        wireMode: kUsbDsdWireNative,
+        transportRate: sourceDsdBitRate ~/ 32,
+        dsdMultiple: mult,
+      );
+    }
+    // 超出 Native DSD 上限时，若在 DoP 上限内自动降级 DoP，否则回退 PCM
+    if (dopMaxMultiple <= 0 || mult <= dopMaxMultiple) {
+      return UsbDsdPlan(
+        wireMode: kUsbDsdWireDop,
+        transportRate: sourceDsdBitRate ~/ 16,
+        dsdMultiple: mult,
+      );
+    }
+    return UsbDsdPlan.pcmFallback;
+  }
+
+  if (mode == UsbDsdMode.dop) {
+    if (dopMaxMultiple <= 0 || mult <= dopMaxMultiple) {
+      return UsbDsdPlan(
+        wireMode: kUsbDsdWireDop,
+        transportRate: sourceDsdBitRate ~/ 16,
+        dsdMultiple: mult,
+      );
+    }
+    return UsbDsdPlan.pcmFallback;
+  }
+
+  // dCS (0xAA) 同样使用 16-bit/frame PCM 载体，遵循 DoP 输出上限
+  if (dopMaxMultiple <= 0 || mult <= dopMaxMultiple) {
+    return UsbDsdPlan(
+      wireMode: kUsbDsdWireDcs,
+      transportRate: sourceDsdBitRate ~/ 16,
+      dsdMultiple: mult,
+    );
+  }
+  return UsbDsdPlan.pcmFallback;
+}
+
 /// 把 native 错误码翻译为用户可读的中文提示（见方案 §4.9）。
 String usbExclusiveErrorText(int code) {
   switch (code) {
@@ -195,6 +360,8 @@ class UsbExclusiveStatus {
     required this.bitDepth,
     required this.dacName,
     required this.hasHwVolume,
+    this.dsdWireMode = kUsbDsdWireNone,
+    this.dsdMultiple = 0,
   });
 
   /// 实际输出采样率（Hz）。
@@ -212,10 +379,21 @@ class UsbExclusiveStatus {
   /// DAC 是否提供 Feature Unit 硬件音量。
   final bool hasHwVolume;
 
-  String get rateLabel => usbRateLabel(rate);
+  /// 当前 DSD 线协议（`kUsbDsdWire*`，0 表示 PCM）。
+  final int dsdWireMode;
 
-  /// 例如 "44.1 kHz / 24 bit"。
-  String get formatLabel => "$rateLabel / $bitDepth bit";
+  /// 当前 DSD 倍率（64 / 128 / 256 / 512，0 表示 PCM）。
+  final int dsdMultiple;
+
+  bool get isDsdPassthrough => dsdWireMode != kUsbDsdWireNone && dsdMultiple > 0;
+
+  String get rateLabel =>
+      isDsdPassthrough ? "DSD$dsdMultiple" : usbRateLabel(rate);
+
+  /// 例如 "44.1 kHz / 24 bit" 或 "DSD128 · Native DSD"。
+  String get formatLabel => isDsdPassthrough
+      ? "DSD$dsdMultiple · ${usbDsdWireLabel(dsdWireMode)}"
+      : "$rateLabel / $bitDepth bit";
 
   UsbExclusiveStatus copyWith({
     int? rate,
@@ -223,6 +401,8 @@ class UsbExclusiveStatus {
     int? bitDepth,
     String? dacName,
     bool? hasHwVolume,
+    int? dsdWireMode,
+    int? dsdMultiple,
   }) {
     return UsbExclusiveStatus(
       rate: rate ?? this.rate,
@@ -230,6 +410,8 @@ class UsbExclusiveStatus {
       bitDepth: bitDepth ?? this.bitDepth,
       dacName: dacName ?? this.dacName,
       hasHwVolume: hasHwVolume ?? this.hasHwVolume,
+      dsdWireMode: dsdWireMode ?? this.dsdWireMode,
+      dsdMultiple: dsdMultiple ?? this.dsdMultiple,
     );
   }
 
@@ -240,13 +422,22 @@ class UsbExclusiveStatus {
       other.channels == channels &&
       other.bitDepth == bitDepth &&
       other.dacName == dacName &&
-      other.hasHwVolume == hasHwVolume;
+      other.hasHwVolume == hasHwVolume &&
+      other.dsdWireMode == dsdWireMode &&
+      other.dsdMultiple == dsdMultiple;
 
   @override
-  int get hashCode =>
-      Object.hash(rate, channels, bitDepth, dacName, hasHwVolume);
+  int get hashCode => Object.hash(
+        rate,
+        channels,
+        bitDepth,
+        dacName,
+        hasHwVolume,
+        dsdWireMode,
+        dsdMultiple,
+      );
 
   @override
   String toString() =>
-      "UsbExclusiveStatus($dacName, $rateLabel, ${bitDepth}bit, ${channels}ch, hwVol=$hasHwVolume)";
+      "UsbExclusiveStatus($dacName, $formatLabel, ${channels}ch, hwVol=$hasHwVolume)";
 }

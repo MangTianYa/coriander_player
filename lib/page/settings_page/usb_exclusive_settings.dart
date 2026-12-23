@@ -299,6 +299,89 @@ class _UsbExclusiveSettingsPageState extends State<UsbExclusiveSettingsPage> {
                       ),
                     ],
                   ),
+                  const _SectionLabel("DSD"),
+                  SaltSection(
+                    children: [
+                      _DropdownTile<UsbDsdMode>(
+                        title: "DSD 输出",
+                        subtitle: "所有 DAC 共用这些设置，开启 USB 独占并授权 DAC 后生效",
+                        valueLabel: playbackService.usbDsdMode.label,
+                        currentValue: playbackService.usbDsdMode,
+                        items: [
+                          for (final m in UsbDsdMode.values)
+                            (value: m, label: m.label),
+                        ],
+                        onSelected: (m) => playbackService.setUsbDsdMode(m),
+                      ),
+                      _DropdownTile<int>(
+                        title: "目标 DSD 倍率",
+                        subtitle:
+                            "DoP 和 Native DSD 按文件原始倍率直通；若指定倍率不匹配或超出上限则自动转为 PCM",
+                        valueLabel: usbDsdRateLabel(
+                          playbackService.usbDsdTargetRate,
+                          unlimitedText: "自适应",
+                        ),
+                        currentValue: playbackService.usbDsdTargetRate,
+                        items: const [
+                          (value: 0, label: "自适应"),
+                          (value: 64, label: "DSD64"),
+                          (value: 128, label: "DSD128"),
+                          (value: 256, label: "DSD256"),
+                          (value: 512, label: "DSD512"),
+                        ],
+                        onSelected: (v) =>
+                            playbackService.setUsbDsdTargetRate(v),
+                      ),
+                      _DropdownTile<int>(
+                        title: "DoP 输出上限",
+                        valueLabel: usbDsdRateLabel(
+                          playbackService.usbDopMaxRate,
+                          unlimitedText: "不限制",
+                        ),
+                        currentValue: playbackService.usbDopMaxRate,
+                        items: const [
+                          (value: 0, label: "不限制"),
+                          (value: 64, label: "DSD64"),
+                          (value: 128, label: "DSD128"),
+                          (value: 256, label: "DSD256"),
+                        ],
+                        onSelected: (v) => playbackService.setUsbDopMaxRate(v),
+                      ),
+                      _DropdownTile<int>(
+                        title: "Native DSD 输出上限",
+                        valueLabel: usbDsdRateLabel(
+                          playbackService.usbNativeDsdMaxRate,
+                          unlimitedText: "不限制",
+                        ),
+                        currentValue: playbackService.usbNativeDsdMaxRate,
+                        items: const [
+                          (value: 0, label: "不限制"),
+                          (value: 64, label: "DSD64"),
+                          (value: 128, label: "DSD128"),
+                          (value: 256, label: "DSD256"),
+                          (value: 512, label: "DSD512"),
+                        ],
+                        onSelected: (v) =>
+                            playbackService.setUsbNativeDsdMaxRate(v),
+                      ),
+                      _DropdownTile<int>(
+                        title: "DSD 起始静音",
+                        subtitle: "若曲目开头被截断，可延长等待 DAC 锁定的时间。下次输出 DSD 时生效",
+                        valueLabel: "${playbackService.usbDsdSilenceMs} ms",
+                        currentValue: playbackService.usbDsdSilenceMs,
+                        items: const [
+                          (value: 0, label: "0 ms"),
+                          (value: 40, label: "40 ms"),
+                          (value: 80, label: "80 ms"),
+                          (value: 150, label: "150 ms"),
+                          (value: 300, label: "300 ms"),
+                          (value: 500, label: "500 ms"),
+                        ],
+                        onSelected: (v) =>
+                            playbackService.setUsbDsdSilenceMs(v),
+                      ),
+                    ],
+                  ),
                   const _SectionLabel("信号路径"),
                   SaltSection(
                     children: [
@@ -341,15 +424,20 @@ class _UsbExclusiveSettingsPageState extends State<UsbExclusiveSettingsPage> {
       subtitle = "连接 DAC 后显示设备信息";
     } else if (exclusive) {
       subtitle = (usb != null && usb.rate > 0)
-          ? "正在使用 ${usb.rateLabel} / ${usb.bitDepth} bit 直通输出"
+          ? (usb.isDsdPassthrough
+              ? "正在使用 ${usb.formatLabel} 直通输出"
+              : "正在使用 ${usb.rateLabel} / ${usb.bitDepth} bit 直通输出")
           : "已接管 USB DAC，开始播放时按源采样率/位深直通";
     } else {
       subtitle = "已检测到 USB DAC，开启独占输出后按源采样率/位深直通";
     }
     final linkLabel = exclusive ? "已接管" : (connected ? "未接管" : "未连接");
     final formatLabel = (usb != null && usb.rate > 0) ? usb.rateLabel : "待协商";
-    final depthLabel =
-        (usb != null && usb.bitDepth > 0) ? "${usb.bitDepth} bit" : "待协商";
+    final depthLabel = (usb != null && usb.rate > 0)
+        ? (usb.isDsdPassthrough
+            ? usbDsdWireLabel(usb.dsdWireMode)
+            : "${usb.bitDepth} bit")
+        : "待协商";
     final usbIdLabel = connected ? _usbIdLabel() : "等待连接";
 
     return SaltSection(
@@ -748,6 +836,113 @@ class _OptionTile extends StatelessWidget {
             Icon(
               Symbols.info,
               size: 18.0,
+              color: scheme.onSurfaceVariant,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DropdownTile<T> extends StatelessWidget {
+  const _DropdownTile({
+    required this.title,
+    this.subtitle,
+    required this.valueLabel,
+    required this.currentValue,
+    required this.items,
+    required this.onSelected,
+  });
+
+  final String title;
+  final String? subtitle;
+  final String valueLabel;
+  final T currentValue;
+  final List<({T value, String label})> items;
+  final ValueChanged<T> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return PopupMenuButton<T>(
+      initialValue: currentValue,
+      onSelected: onSelected,
+      color: scheme.surfaceContainerHigh,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14.0)),
+      itemBuilder: (context) => [
+        for (final item in items)
+          PopupMenuItem<T>(
+            value: item.value,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    item.label,
+                    style: TextStyle(
+                      color: scheme.onSurface,
+                      fontSize: 15.0,
+                      fontWeight: item.value == currentValue
+                          ? FontWeight.w600
+                          : FontWeight.w400,
+                    ),
+                  ),
+                ),
+                if (item.value == currentValue)
+                  Icon(
+                    Symbols.check,
+                    size: 18.0,
+                    color: scheme.primary,
+                  ),
+              ],
+            ),
+          ),
+      ],
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 52.0),
+        padding: const EdgeInsets.symmetric(vertical: 10.0),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      color: scheme.onSurface,
+                      fontSize: SaltTokens.bodySize,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  if (subtitle != null) ...[
+                    const SizedBox(height: 2.0),
+                    Text(
+                      subtitle!,
+                      style: TextStyle(
+                        color: scheme.onSurfaceVariant,
+                        fontSize: SaltTokens.subTextSize,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 12.0),
+            Text(
+              valueLabel,
+              style: TextStyle(
+                color: scheme.onSurfaceVariant,
+                fontSize: 14.0,
+              ),
+            ),
+            const SizedBox(width: 2.0),
+            Icon(
+              Symbols.arrow_drop_down,
+              size: 20.0,
               color: scheme.onSurfaceVariant,
             ),
           ],

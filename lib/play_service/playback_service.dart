@@ -92,8 +92,9 @@ class PlaybackService extends ChangeNotifier {
 
     // 恢复上次的单曲循环设置：交给 BASS 原生循环标志，保证曲末无缝。
     _player.setLoopCurrent(_pref.playMode == PlayMode.singleLoop);
-    // 恢复 USB 独占音量方式（数字音量 / DAC 硬件音量）。
+    // 恢复 USB 独占音量方式（数字音量 / DAC 硬件音量）与 DSD 输出设置。
     _player.setUsbDigitalVolume(_pref.androidUsbDigitalVolume);
+    _syncUsbDsdConfig();
     // 监听 Direct PCM 路由与协商状态变化
     _player.onDirectPcmStateChanged = _updateDirectPcmStatus;
   }
@@ -358,6 +359,64 @@ class PlaybackService extends ChangeNotifier {
     _updateUsbStatus();
   }
 
+  /// 当前 USB 独占 DSD 输出偏好。
+  UsbDsdMode get usbDsdMode => _pref.androidUsbDsdMode;
+  int get usbDsdTargetRate => _pref.androidUsbDsdTargetRate;
+  int get usbDopMaxRate => _pref.androidUsbDopMaxRate;
+  int get usbNativeDsdMaxRate => _pref.androidUsbNativeDsdMaxRate;
+  int get usbDsdSilenceMs => _pref.androidUsbDsdSilenceMs;
+
+  void _syncUsbDsdConfig() {
+    _player.setUsbDsdConfig(
+      mode: _pref.androidUsbDsdMode,
+      targetRate: _pref.androidUsbDsdTargetRate,
+      dopMaxRate: _pref.androidUsbDopMaxRate,
+      nativeMaxRate: _pref.androidUsbNativeDsdMaxRate,
+      silenceMs: _pref.androidUsbDsdSilenceMs,
+    );
+  }
+
+  Future<void> setUsbDsdMode(UsbDsdMode mode) async {
+    if (_pref.androidUsbDsdMode == mode) return;
+    _pref.androidUsbDsdMode = mode;
+    _syncUsbDsdConfig();
+    notifyListeners();
+    await AppPreference.instance.save();
+  }
+
+  Future<void> setUsbDsdTargetRate(int multiple) async {
+    if (_pref.androidUsbDsdTargetRate == multiple) return;
+    _pref.androidUsbDsdTargetRate = multiple;
+    _syncUsbDsdConfig();
+    notifyListeners();
+    await AppPreference.instance.save();
+  }
+
+  Future<void> setUsbDopMaxRate(int multiple) async {
+    if (_pref.androidUsbDopMaxRate == multiple) return;
+    _pref.androidUsbDopMaxRate = multiple;
+    _syncUsbDsdConfig();
+    notifyListeners();
+    await AppPreference.instance.save();
+  }
+
+  Future<void> setUsbNativeDsdMaxRate(int multiple) async {
+    if (_pref.androidUsbNativeDsdMaxRate == multiple) return;
+    _pref.androidUsbNativeDsdMaxRate = multiple;
+    _syncUsbDsdConfig();
+    notifyListeners();
+    await AppPreference.instance.save();
+  }
+
+  Future<void> setUsbDsdSilenceMs(int ms) async {
+    final clamped = ms.clamp(0, 2000);
+    if (_pref.androidUsbDsdSilenceMs == clamped) return;
+    _pref.androidUsbDsdSilenceMs = clamped;
+    _syncUsbDsdConfig();
+    notifyListeners();
+    await AppPreference.instance.save();
+  }
+
   /// 根据播放器当前状态刷新 [usbStatus]。
   void _updateUsbStatus() {
     if (!Platform.isAndroid) return;
@@ -376,6 +435,8 @@ class PlaybackService extends ChangeNotifier {
         bitDepth: _player.usbBitDepth,
         dacName: name,
         hasHwVolume: _player.usbHwVolumeSupported,
+        dsdWireMode: _player.usbDsdWireMode,
+        dsdMultiple: _player.usbDsdMultiple,
       );
     } else {
       usbStatus.value = UsbExclusiveStatus(

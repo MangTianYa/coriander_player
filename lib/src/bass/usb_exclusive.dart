@@ -80,6 +80,21 @@ class AndroidUsbExclusiveOutput {
       ffi.Void Function(ffi.Int32, ffi.Double, ffi.Double),
       void Function(int, double, double)>("usb_set_open_volume_hint");
 
+  /// 设置下次 `usb_open` 生效的 DSD 线协议与起始静音时长（毫秒）。
+  void setDsdConfig({required int wireMode, required int silenceMs}) =>
+      _setDsdConfig(wireMode, silenceMs);
+
+  late final _setDsdConfig = _lib.lookupFunction<
+      ffi.Void Function(ffi.Int32, ffi.Int32),
+      void Function(int, int)>("usb_set_dsd_config");
+
+  /// 当前已打开 USB 引擎实际运行的 DSD 线协议（`kUsbDsdWire*`）。
+  int get dsdWireMode => _getDsdWireMode();
+
+  late final _getDsdWireMode =
+      _lib.lookupFunction<ffi.Int32 Function(), int Function()>(
+          "usb_get_dsd_wire_mode");
+
   /// 入队：生产者线程执行 `BASS_ChannelSetPosition` + 清缓冲/prefill。
   int seek(double seconds) => _seek(seconds);
 

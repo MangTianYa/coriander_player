@@ -152,6 +152,19 @@ class BassPlayer {
   int _usbRate = 0;
   int _usbChannels = 0;
   int _usbBitDepth = 0;
+  int _usbDsdWireMode = kUsbDsdWireNone;
+  int _usbDsdMultiple = 0;
+
+  /// USB 独占 DSD 用户配置（下次输出 DSD 时生效）。
+  UsbDsdMode _usbDsdMode = UsbDsdMode.pcm;
+  int _usbDsdTargetRate = 0;
+  int _usbDopMaxRate = 0;
+  int _usbNativeDsdMaxRate = 0;
+  int _usbDsdSilenceMs = 80;
+
+  /// 当前已加载流对应的 DSD 协商计划（非 DSD 或 DSD→PCM 时为 [UsbDsdPlan.pcmFallback]）。
+  UsbDsdPlan _fDsdPlan = UsbDsdPlan.pcmFallback;
+  int _fDsdBitRate = 0;
 
   String? _fPath;
   int? _fstream;
@@ -994,6 +1007,8 @@ class BassPlayer {
   void setSource(String path, {bool isUrl = false}) {
     _loadGeneration++;
     _hasStartedPlaying = false;
+    _fDsdPlan = UsbDsdPlan.pcmFallback;
+    _fDsdBitRate = 0;
     if (_fstream != null) {
       _positionUpdater?.cancel();
       _positionUpdater = null;
@@ -1030,6 +1045,36 @@ class BassPlayer {
       return h;
     }
 
+    int tryCreateDsdRawLocalStream() {
+      if (!Platform.isAndroid ||
+          !exclusiveMode ||
+          _usbDsdMode == UsbDsdMode.pcm ||
+          !isDsdFilePath(path)) {
+        return 0;
+      }
+      final p = path.toNativeUtf8().cast<ffi.Void>();
+      final rawFlags =
+          BASS.BASS_DSD_RAW | BASS.BASS_STREAM_DECODE | BASS.BASS_ASYNCFILE;
+      final h = _bass.BASS_StreamCreateFile(BASS.FALSE, p, 0, 0, rawFlags);
+      ffi.malloc.free(p);
+      if (h == 0) return 0;
+      final dsdBitRate = _readDsdBitRate(h);
+      final plan = resolveUsbDsdPlan(
+        mode: _usbDsdMode,
+        sourceDsdBitRate: dsdBitRate,
+        targetMultiple: _usbDsdTargetRate,
+        dopMaxMultiple: _usbDopMaxRate,
+        nativeMaxMultiple: _usbNativeDsdMaxRate,
+      );
+      if (!plan.isPassthrough) {
+        _bass.BASS_StreamFree(h);
+        return 0;
+      }
+      _fDsdPlan = plan;
+      _fDsdBitRate = dsdBitRate;
+      return h;
+    }
+
     int createUrlStream() {
       /// 网络流不使用 BASS_ASYNCFILE（那是本地文件异步读取标志）
       final pathPointer = useUnicode
@@ -1049,7 +1094,15 @@ class BassPlayer {
       return h;
     }
 
-    int handle = isUrl ? createUrlStream() : createLocalStream();
+    int handle;
+    if (isUrl) {
+      handle = createUrlStream();
+    } else {
+      handle = tryCreateDsdRawLocalStream();
+      if (handle == 0) {
+        handle = createLocalStream();
+      }
+    }
 
     // 仅当原生 Direct PCM 引擎不可用时，保留旧 BASS 共享采样率协商回退路径。
     if (handle != 0 &&
@@ -1131,6 +1184,8 @@ class BassPlayer {
 
     final generation = ++_loadGeneration;
     _hasStartedPlaying = false;
+    _fDsdPlan = UsbDsdPlan.pcmFallback;
+    _fDsdBitRate = 0;
 
     if (_fstream != null) {
       _positionUpdater?.cancel();
@@ -1303,7 +1358,12 @@ class BassPlayer {
           effective,
         ) ==
         0) {
-      switch (_bass.BASS_ErrorGetCode()) {
+      // BASS_DSD_RAW 原始 1-bit DSD 流不支持 VOLDSP 属性，忽略 ILLTYPE
+      final errCode = _bass.BASS_ErrorGetCode();
+      if (_fDsdPlan.isPassthrough && errCode == BASS.BASS_ERROR_ILLTYPE) {
+        return;
+      }
+      switch (errCode) {
         case BASS.BASS_ERROR_HANDLE:
           throw const FormatException("handle is not a valid channel.");
         case BASS.BASS_ERROR_ILLTYPE:
@@ -1355,6 +1415,54 @@ class BassPlayer {
     return (freq: 0, chans: 0, bits: 24);
   }
 
+  /// 若通道为 BASSDSD 原始流，返回 DSD 原始码率（如 DSD64 = 2822400 Hz）；非 DSD 返回 0。
+  int _readDsdBitRate(int handle) {
+    final info = ffi.calloc<BASS.BASS_CHANNELINFO>();
+    final ratePtr = ffi.calloc<ffi.Float>();
+    try {
+      if (_bass.BASS_ChannelGetInfo(handle, info) == 0) return 0;
+      if (info.ref.ctype != BASS.BASS_CTYPE_STREAM_DSD) return 0;
+      if (_bass.BASS_ChannelGetAttribute(
+            handle,
+            BASS.BASS_ATTRIB_DSD_RATE,
+            ratePtr,
+          ) !=
+          0) {
+        final r = ratePtr.value.round();
+        if (r >= 2000000) return r;
+      }
+      final fallback = info.ref.freq * 8;
+      return fallback >= 2000000 ? fallback : 0;
+    } catch (err) {
+      LOGGER.w("[bass dsd info] $err");
+      return 0;
+    } finally {
+      ffi.calloc.free(info);
+      ffi.calloc.free(ratePtr);
+    }
+  }
+
+  /// 更新 USB 独占 DSD 配置（下次输出 DSD 时生效）。
+  void setUsbDsdConfig({
+    required UsbDsdMode mode,
+    required int targetRate,
+    required int dopMaxRate,
+    required int nativeMaxRate,
+    required int silenceMs,
+  }) {
+    _usbDsdMode = mode;
+    _usbDsdTargetRate = targetRate;
+    _usbDopMaxRate = dopMaxRate;
+    _usbNativeDsdMaxRate = nativeMaxRate;
+    _usbDsdSilenceMs = silenceMs.clamp(0, 2000);
+  }
+
+  /// 当前已打开 USB 引擎实际运行的 DSD 线协议（`kUsbDsdWire*`）。
+  int get usbDsdWireMode => _usbDsdWireMode;
+
+  /// 当前已打开 USB 引擎实际运行的 DSD 倍率（64/128/256/512；PCM 为 0）。
+  int get usbDsdMultiple => _usbDsdMultiple;
+
   // ---------------------------------------------------------------------
   // 安卓 USB 独占输出（位完美）
   // ---------------------------------------------------------------------
@@ -1399,10 +1507,11 @@ class BassPlayer {
       (_usbExclusive?.hasHwVolume ?? false);
 
   /// USB 独占当前是否实际使用数字（软件）音量：
-  /// 用户显式选择数字音量，或已打开的 DAC 不支持硬件音量（自动回退）。
+  /// DSD 线协议直通期间无法做 PCM 数字音量缩放；其余情况按用户选择或回退规则决定。
   bool get usbUsesDigitalVolume =>
       Platform.isAndroid &&
       exclusiveMode &&
+      _usbDsdWireMode == kUsbDsdWireNone &&
       (_usbDigitalVolume ||
           (_usbExclusiveOpened && !(_usbExclusive?.hasHwVolume ?? false)));
 
@@ -1453,9 +1562,16 @@ class BassPlayer {
     final usb = _usbExclusive;
     if (usb == null) return;
     final fmt = _channelFormat(handle);
-    if (fmt.freq == _usbRate &&
+    final wantWire = _fDsdPlan.wireMode;
+    final wantRate =
+        _fDsdPlan.isPassthrough ? _fDsdPlan.transportRate : fmt.freq;
+    final wantBits = _fDsdPlan.isPassthrough
+        ? (wantWire == kUsbDsdWireNative ? 32 : 24)
+        : fmt.bits;
+    if (wantWire == _usbDsdWireMode &&
+        wantRate == _usbRate &&
         fmt.chans == _usbChannels &&
-        fmt.bits == _usbBitDepth) {
+        (wantWire != kUsbDsdWireNone || wantBits == _usbBitDepth)) {
       final r = usb.setChannel(handle);
       if (r != 0) {
         LOGGER.w("[usb exclusive] setChannel failed: $r");
@@ -1465,8 +1581,8 @@ class BassPlayer {
     }
     LOGGER.i(
       "[usb exclusive] source format changed "
-      "(${fmt.freq}Hz/${fmt.chans}ch/${fmt.bits}bit vs "
-      "${_usbRate}Hz/${_usbChannels}ch/${_usbBitDepth}bit), reopening engine",
+      "(${wantRate}Hz/${fmt.chans}ch/${wantBits}bit/dsd=$wantWire vs "
+      "${_usbRate}Hz/${_usbChannels}ch/${_usbBitDepth}bit/dsd=$_usbDsdWireMode), reopening engine",
     );
     _closeUsbOutput(handback: false);
   }
@@ -1633,6 +1749,8 @@ class BassPlayer {
     _usbRate = 0;
     _usbChannels = 0;
     _usbBitDepth = 0;
+    _usbDsdWireMode = kUsbDsdWireNone;
+    _usbDsdMultiple = 0;
   }
 
   /// 首次打开 / 从暂停恢复 USB 独占输出；失败抛出 [FormatException]。
@@ -1647,27 +1765,120 @@ class BassPlayer {
         throw FormatException(usbExclusiveErrorText(kUsbErrNoFd));
       }
       final fmt = _channelFormat(_fstream!);
-      final freq = fmt.freq > 0 ? fmt.freq : 48000;
+      var freq = fmt.freq > 0 ? fmt.freq : 48000;
       final chans = fmt.chans > 0 ? fmt.chans : 2;
+      var bits = fmt.bits;
+      var activeWire = kUsbDsdWireNone;
+      var activeMultiple = 0;
+
       final digitalGain =
           (usbDigitalGainFromVolume(_volumeDsp) * _balanceGain * _duckGain)
               .clamp(0.0, 1.0)
               .toDouble();
       usb.setOpenVolumeHint(
-        preferDigital: _usbDigitalVolume,
+        preferDigital: _fDsdPlan.isPassthrough ? false : _usbDigitalVolume,
         digitalGain: digitalGain,
         appVolume: _volumeDsp,
       );
-      if (_usbDigitalVolume) {
+      if (_usbDigitalVolume && !_fDsdPlan.isPassthrough) {
         usb.setGain(digitalGain);
       }
-      final code = usb.open(
-        fd: fd,
-        sourceRate: freq,
-        sourceChannels: chans,
-        sourceBits: fmt.bits,
-        bassChannel: _fstream!,
-      );
+
+      int code;
+      if (_fDsdPlan.isPassthrough) {
+        activeWire = _fDsdPlan.wireMode;
+        activeMultiple = _fDsdPlan.dsdMultiple;
+        freq = _fDsdPlan.transportRate;
+        bits = activeWire == kUsbDsdWireNative ? 32 : 24;
+        usb.setDsdConfig(wireMode: activeWire, silenceMs: _usbDsdSilenceMs);
+        code = usb.open(
+          fd: fd,
+          sourceRate: freq,
+          sourceChannels: chans,
+          sourceBits: bits,
+          bassChannel: _fstream!,
+        );
+        // 若 Native DSD 不被当前 DAC 支持，优先在 DoP 上限内自动降级为 DoP
+        if (code != 0 &&
+            activeWire == kUsbDsdWireNative &&
+            (_usbDopMaxRate <= 0 || activeMultiple <= _usbDopMaxRate) &&
+            _fDsdBitRate > 0) {
+          LOGGER.w(
+            "[usb dsd] Native DSD$activeMultiple unsupported ($code), trying DoP fallback",
+          );
+          activeWire = kUsbDsdWireDop;
+          freq = _fDsdBitRate ~/ 16;
+          bits = 24;
+          usb.setDsdConfig(wireMode: activeWire, silenceMs: _usbDsdSilenceMs);
+          code = usb.open(
+            fd: fd,
+            sourceRate: freq,
+            sourceChannels: chans,
+            sourceBits: bits,
+            bassChannel: _fstream!,
+          );
+        }
+        // 若 DoP / dCS 仍不被当前 DAC 支持，保持 USB 独占并重开为 DSD→PCM 解码流
+        if (code != 0 && _fPath != null && !_fIsUrl) {
+          LOGGER.w(
+            "[usb dsd] DSD passthrough unsupported ($code), falling back to DSD->PCM",
+          );
+          final savedPath = _fPath!;
+          final savedPos = position;
+          _fDsdPlan = UsbDsdPlan.pcmFallback;
+          _fDsdBitRate = 0;
+          activeWire = kUsbDsdWireNone;
+          activeMultiple = 0;
+          freeFStream();
+          _fstream = null;
+          final p = savedPath.toNativeUtf8().cast<ffi.Void>();
+          final pcmFlags = BASS.BASS_SAMPLE_FLOAT |
+              BASS.BASS_ASYNCFILE |
+              BASS.BASS_STREAM_DECODE;
+          final pcmHandle =
+              _bass.BASS_StreamCreateFile(BASS.FALSE, p, 0, 0, pcmFlags);
+          ffi.malloc.free(p);
+          if (pcmHandle != 0) {
+            _fstream = pcmHandle;
+            _applyLoopFlag();
+            _applyVolume();
+            if (savedPos > 0) {
+              _bass.BASS_ChannelSetPosition(
+                pcmHandle,
+                _bass.BASS_ChannelSeconds2Bytes(pcmHandle, savedPos),
+                BASS.BASS_POS_BYTE,
+              );
+            }
+            final pcmFmt = _channelFormat(pcmHandle);
+            freq = pcmFmt.freq > 0 ? pcmFmt.freq : 48000;
+            bits = pcmFmt.bits;
+            usb.setOpenVolumeHint(
+              preferDigital: _usbDigitalVolume,
+              digitalGain: digitalGain,
+              appVolume: _volumeDsp,
+            );
+            if (_usbDigitalVolume) usb.setGain(digitalGain);
+            usb.setDsdConfig(wireMode: kUsbDsdWireNone, silenceMs: 0);
+            code = usb.open(
+              fd: fd,
+              sourceRate: freq,
+              sourceChannels: pcmFmt.chans > 0 ? pcmFmt.chans : 2,
+              sourceBits: bits,
+              bassChannel: pcmHandle,
+            );
+          }
+        }
+      } else {
+        usb.setDsdConfig(wireMode: kUsbDsdWireNone, silenceMs: 0);
+        code = usb.open(
+          fd: fd,
+          sourceRate: freq,
+          sourceChannels: chans,
+          sourceBits: bits,
+          bassChannel: _fstream!,
+        );
+      }
+
       if (code != 0) {
         throw FormatException(usbExclusiveErrorText(code));
       }
@@ -1675,10 +1886,13 @@ class BassPlayer {
       _usbRate = usb.rate;
       _usbChannels = usb.channels;
       _usbBitDepth = usb.bitDepth;
+      _usbDsdWireMode = activeWire;
+      _usbDsdMultiple = activeMultiple;
       LOGGER.i(
         "[usb exclusive] opened ${usb.name} (${usb.vid.toRadixString(16)}:"
         "${usb.pid.toRadixString(16)}) ${_usbRate}Hz/${_usbChannels}ch/"
-        "${_usbBitDepth}bit hwVol=${usb.hasHwVolume}",
+        "${_usbBitDepth}bit dsd=${usbDsdWireLabel(_usbDsdWireMode)} "
+        "hwVol=${usb.hasHwVolume}",
       );
       // usb_open 内部已在预填充前按实际 DAC 能力应用好硬件音量或回退数字增益，
       // 这里再同步一次 Dart 状态，无需 flush（不丢弃曲首 120 ms）。
