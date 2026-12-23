@@ -200,6 +200,55 @@ class PlaybackPreference {
   }
 }
 
+class MediaScanPreference {
+  /// 是否使用 Android 媒体库（MediaStore）自动发现音乐文件夹。
+  bool useAndroidMediaStore;
+
+  /// 用户手动添加的自定义扫描文件夹列表。
+  List<String> customFolders;
+
+  /// 是否过滤 60 秒以下的短音频（铃声、提示音等）。
+  bool skipShortAudio;
+
+  /// 被屏蔽的文件夹路径列表（扫描与展示时跳过其内音频）。
+  List<String> excludedFolders;
+
+  /// 文件名屏蔽词列表（每行一个，不区分大小写）。
+  List<String> excludedFilenameKeywords;
+
+  MediaScanPreference({
+    this.useAndroidMediaStore = true,
+    List<String>? customFolders,
+    this.skipShortAudio = true,
+    List<String>? excludedFolders,
+    List<String>? excludedFilenameKeywords,
+  })  : customFolders = List<String>.from(customFolders ?? const []),
+        excludedFolders = List<String>.from(excludedFolders ?? const []),
+        excludedFilenameKeywords =
+            List<String>.from(excludedFilenameKeywords ?? const []);
+
+  Map toMap() => {
+        "useAndroidMediaStore": useAndroidMediaStore,
+        "customFolders": customFolders,
+        "skipShortAudio": skipShortAudio,
+        "excludedFolders": excludedFolders,
+        "excludedFilenameKeywords": excludedFilenameKeywords,
+      };
+
+  factory MediaScanPreference.fromMap(Map map) => MediaScanPreference(
+        useAndroidMediaStore: map["useAndroidMediaStore"] as bool? ?? true,
+        customFolders: _strList(map["customFolders"]),
+        skipShortAudio: map["skipShortAudio"] as bool? ?? true,
+        excludedFolders: _strList(map["excludedFolders"]),
+        excludedFilenameKeywords: _strList(map["excludedFilenameKeywords"]),
+      );
+
+  static List<String> _strList(dynamic value) {
+    if (value is! List) return const [];
+    return value.whereType<String>().toList();
+  }
+}
+
 class AppPreference {
   var audiosPagePref = PagePreference(0, SortOrder.ascending, ContentView.list);
 
@@ -237,6 +286,8 @@ class AppPreference {
   var nowPlayingPagePref = NowPlayingPagePreference(
       NowPlayingViewMode.withLyric, LyricTextAlign.left, 22.0, 18.0);
 
+  var mediaScanPref = MediaScanPreference();
+
   Future<void> save() async {
     try {
       final supportPath = (await getAppDataDir()).path;
@@ -256,6 +307,7 @@ class AppPreference {
         "startPage": startPage,
         "playbackPref": playbackPref.toMap(),
         "nowPlayingPagePref": nowPlayingPagePref.toMap(),
+        "mediaScanPref": mediaScanPref.toMap(),
       };
 
       final prefJson = json.encode(prefMap);
@@ -307,6 +359,10 @@ class AppPreference {
           PlaybackPreference.fromMap(prefMap["playbackPref"]);
       instance.nowPlayingPagePref =
           NowPlayingPagePreference.fromMap(prefMap["nowPlayingPagePref"]);
+      if (prefMap["mediaScanPref"] is Map) {
+        instance.mediaScanPref =
+            MediaScanPreference.fromMap(prefMap["mediaScanPref"] as Map);
+      }
     } catch (err, trace) {
       LOGGER.e(err, stackTrace: trace);
     }

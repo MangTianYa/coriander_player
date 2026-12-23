@@ -370,6 +370,21 @@ class AudioLibraryEditor extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    if (Platform.isAndroid) {
+      return InkWell(
+        onTap: () => context.push(app_paths.SETTINGS_MEDIA_SOURCES_PAGE),
+        child: SettingsTile(
+          description: "媒体来源与扫描音乐",
+          subtitle: "管理 Android 媒体库、自定义文件夹、屏蔽目录与 60 秒短音频过滤",
+          action: Icon(
+            Symbols.chevron_right,
+            size: 22.0,
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+      );
+    }
     return SettingsTile(
       description: "文件夹管理",
       action: FilledButton.icon(

@@ -26,6 +26,7 @@ import 'package:coriander_player/page/search_page/search_page.dart';
 import 'package:coriander_player/page/search_page/search_result_page.dart';
 import 'package:coriander_player/page/settings_page/create_issue.dart';
 import 'package:coriander_player/page/settings_page/page.dart';
+import 'package:coriander_player/page/settings_page/media_sources_page.dart';
 import 'package:coriander_player/page/settings_page/usb_exclusive_settings.dart';
 import 'package:coriander_player/page/updating_page.dart';
 import 'package:coriander_player/page/welcoming_page.dart';
@@ -694,6 +695,13 @@ class Entry extends StatelessWidget {
                   pageBuilder: (context, state) => SecondaryTransitionPage(
                     key: state.pageKey,
                     child: const UsbExclusiveSettingsPage(),
+                  ),
+                ),
+                GoRoute(
+                  path: "media_sources",
+                  pageBuilder: (context, state) => SecondaryTransitionPage(
+                    key: state.pageKey,
+                    child: const MediaSourcesPage(),
                   ),
                 ),
               ]),

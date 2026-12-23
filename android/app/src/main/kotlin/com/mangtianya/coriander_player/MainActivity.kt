@@ -238,6 +238,11 @@ class MainActivity : FlutterFragmentActivity() {
                     openAppSettings()
                     result.success(null)
                 }
+                "openManageStorageSettings" -> {
+                    openManageStorageSettings()
+                    result.success(null)
+                }
+                "scanMediaStoreFolders" -> scanMediaStoreFolders(result)
                 "updateMediaMetadata" -> {
                     val title = call.argument<String>("title") ?: ""
                     val artist = call.argument<String>("artist") ?: ""
@@ -555,6 +560,57 @@ class MainActivity : FlutterFragmentActivity() {
         } catch (e: Throwable) {
             android.util.Log.w("CorianderPlayer", "open app settings failed: ${e.message}")
         }
+    }
+
+    /// 跳转到外部存储权限管理页（若系统不支持则回退到应用详情页）
+    private fun openManageStorageSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.fromParts("package", packageName, null)
+                )
+                startActivity(intent)
+                return
+            } catch (_: Throwable) {
+            }
+        }
+        openAppSettings()
+    }
+
+    /// 查询 Android MediaStore 中全部音频文件所在的唯一目录列表（供「使用 Android 媒体库」扫描）。
+    private fun scanMediaStoreFolders(result: MethodChannel.Result) {
+        Thread {
+            val folders = linkedSetOf<String>()
+            try {
+                val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                @Suppress("DEPRECATION")
+                val dataCol = MediaStore.Audio.Media.DATA
+                contentResolver.query(
+                    collection,
+                    arrayOf(dataCol),
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    val idx = cursor.getColumnIndex(dataCol)
+                    if (idx >= 0) {
+                        while (cursor.moveToNext()) {
+                            val p = cursor.getString(idx) ?: continue
+                            val parent = File(p).parentFile
+                            if (parent != null && parent.exists() && parent.isDirectory) {
+                                folders.add(parent.absolutePath)
+                            }
+                        }
+                    }
+                }
+                val list = folders.toList().sorted()
+                runOnUiThread { result.success(list) }
+            } catch (e: Throwable) {
+                android.util.Log.w("CorianderPlayer", "scanMediaStoreFolders failed: ${e.message}")
+                runOnUiThread { result.success(emptyList<String>()) }
+            }
+        }.start()
     }
 
     /// 使用系统浏览器 / 默认应用打开链接（更新说明链接、项目主页等）。

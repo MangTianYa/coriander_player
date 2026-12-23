@@ -29,6 +29,7 @@ const String NOW_PLAYING_DETAIL_PAGE = "/nowplaying/detail";
 const String SETTINGS_PAGE = "/settings";
 const String SETTINGS_ISSUE_PAGE = "/settings/issue";
 const String SETTINGS_USB_EXCLUSIVE_PAGE = "/settings/usb_exclusive";
+const String SETTINGS_MEDIA_SOURCES_PAGE = "/settings/media_sources";
 
 const String WELCOMING_PAGE = "/welcoming";
 

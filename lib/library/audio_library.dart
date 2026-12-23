@@ -2,7 +2,9 @@ import 'dart:io';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:ui';
+import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/app_settings.dart';
+import 'package:coriander_player/library/media_scan_filter.dart';
 import 'package:coriander_player/src/rust/api/tag_reader.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:flutter/painting.dart';
@@ -189,6 +191,10 @@ class AudioLibrary {
       final List<Audio> hiddenAudios = [];
       final Map<String, String> hiddenFolderPaths = {};
 
+      final scanPref = AppPreference.instance.mediaScanPref;
+      final caseInsensitive = Platform.isWindows;
+      final seenAudioPaths = <String>{};
+
       for (Map folderMap in foldersJson) {
         final folderPath = folderMap["path"] as String? ?? "";
         final List audiosJson = folderMap["audios"];
@@ -200,9 +206,25 @@ class AudioLibrary {
             hiddenFolderPaths[audio.path] = folderPath;
             continue;
           }
+          if (!audio.isRemote &&
+              shouldExcludeAudio(
+                path: audio.path,
+                durationSecs: audio.duration,
+                skipShortAudio: scanPref.skipShortAudio,
+                excludedFolders: scanPref.excludedFolders,
+                excludedFilenameKeywords: scanPref.excludedFilenameKeywords,
+                caseInsensitivePaths: caseInsensitive,
+              )) {
+            continue;
+          }
+          final dedupKey =
+              caseInsensitive ? audio.path.toLowerCase() : audio.path;
+          if (!seenAudioPaths.add(dedupKey)) continue;
           audios.add(audio);
         }
-        folders.add(AudioFolder.fromMap(folderMap, audios));
+        if (audios.isNotEmpty) {
+          folders.add(AudioFolder.fromMap(folderMap, audios));
+        }
       }
 
       _instance = AudioLibrary._(folders)
@@ -458,6 +480,25 @@ class Audio {
   double? replayGainAlbumPeak;
 
   Future<ImageProvider?>? _coverFuture;
+
+  /// 缓存的文件大小（字节）；本地文件首次读取时通过 `File.lengthSync()` 获取并缓存。
+  int? _fileSizeBytes;
+
+  /// 本地文件大小（字节）；远程音源或文件不存在时返回 0。
+  int get fileSizeBytes {
+    final cached = _fileSizeBytes;
+    if (cached != null) return cached;
+    if (isRemote) return _fileSizeBytes = 0;
+    try {
+      final f = File(path);
+      return _fileSizeBytes = f.existsSync() ? f.lengthSync() : 0;
+    } catch (_) {
+      return _fileSizeBytes = 0;
+    }
+  }
+
+  /// 可读文件大小文案（如 `"42.6 MB"`），未知时为空串。
+  String get fileSizeLabel => formatFileSize(fileSizeBytes);
 
   /// 是否为远程音源
   bool get isRemote => source != AudioSourceType.local;

@@ -186,6 +186,26 @@ class _AudiosPageState extends State<AudiosPage> {
             }
           },
         ),
+        SortMethodDesc(
+          icon: Symbols.storage,
+          name: "大小",
+          method: (list, order) {
+            switch (order) {
+              case SortOrder.ascending:
+                list.sort((a, b) {
+                  final cmp = a.fileSizeBytes.compareTo(b.fileSizeBytes);
+                  return cmp != 0 ? cmp : a.title.localeCompareTo(b.title);
+                });
+                break;
+              case SortOrder.decending:
+                list.sort((a, b) {
+                  final cmp = b.fileSizeBytes.compareTo(a.fileSizeBytes);
+                  return cmp != 0 ? cmp : a.title.localeCompareTo(b.title);
+                });
+                break;
+            }
+          },
+        ),
       ],
     );
   }

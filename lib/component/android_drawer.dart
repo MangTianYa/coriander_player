@@ -416,9 +416,9 @@ class _DrawerBody extends StatelessWidget {
                           icon: Symbols.dashboard,
                           color: const Color(0xFF7C4DFF),
                           label: "扫描音乐",
-                          onTap: () async {
+                          onTap: () {
                             if (inDrawer) Navigator.of(context).pop();
-                            await scanMusicLibrary();
+                            context.push(app_paths.SETTINGS_MEDIA_SOURCES_PAGE);
                           },
                         ),
                         const _DrawerEntry(

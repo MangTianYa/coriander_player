@@ -1,3 +1,4 @@
+import 'package:coriander_player/app_paths.dart' as app_paths;
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/component/android_drawer.dart';
 import 'package:coriander_player/component/predictive_back_transition.dart';
@@ -8,6 +9,7 @@ import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/salt_ui.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 /// Salt Player 风格的安卓歌曲列表页：
@@ -49,6 +51,7 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
     (icon: Symbols.album, name: "专辑"),
     (icon: Symbols.calendar_month, name: "创建时间"),
     (icon: Symbols.schedule, name: "修改时间"),
+    (icon: Symbols.storage, name: "大小"),
   ];
 
   @override
@@ -100,6 +103,12 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
         break;
       case 4:
         all.sort((a, b) => a.modified.compareTo(b.modified));
+        break;
+      case 5:
+        all.sort((a, b) {
+          final cmp = a.fileSizeBytes.compareTo(b.fileSizeBytes);
+          return cmp != 0 ? cmp : a.title.localeCompareTo(b.title);
+        });
         break;
       default:
         all.sort((a, b) => a.title.localeCompareTo(b.title));
@@ -243,12 +252,39 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
                   children: [
                     if (_list.isEmpty)
                       Center(
-                        child: Text(
-                          _searching && _query.trim().isNotEmpty
-                              ? "没有找到匹配的内容"
-                              : "音乐库为空",
-                          style: TextStyle(color: scheme.onSurfaceVariant),
-                        ),
+                        child: _searching && _query.trim().isNotEmpty
+                            ? Text(
+                                "没有找到匹配的内容",
+                                style:
+                                    TextStyle(color: scheme.onSurfaceVariant),
+                              )
+                            : Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Symbols.inventory_2,
+                                    size: 64.0,
+                                    color: scheme.onSurfaceVariant
+                                        .withValues(alpha: 0.45),
+                                  ),
+                                  const SizedBox(height: 18.0),
+                                  FilledButton.icon(
+                                    onPressed: () => context.push(
+                                      app_paths.SETTINGS_MEDIA_SOURCES_PAGE,
+                                    ),
+                                    icon: const Icon(Symbols.refresh,
+                                        size: 20.0),
+                                    label: const Text("扫描音乐"),
+                                    style: FilledButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 24.0,
+                                        vertical: 12.0,
+                                      ),
+                                      shape: const StadiumBorder(),
+                                    ),
+                                  ),
+                                ],
+                              ),
                       )
                     else
                       ListView.builder(
@@ -261,6 +297,7 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
                           return _SaltAudioRow(
                             audio: audio,
                             playing: audio.path == nowPath,
+                            showFileSize: _sortMethod == 5,
                             onTap: () => playbackService.play(i, _list),
                             onLongPress: () =>
                                 showSaltAudioActions(context, audio),
@@ -734,6 +771,7 @@ class _SaltAudioRow extends StatelessWidget {
   const _SaltAudioRow({
     required this.audio,
     required this.playing,
+    this.showFileSize = false,
     required this.onTap,
     required this.onLongPress,
     required this.onMore,
@@ -742,6 +780,7 @@ class _SaltAudioRow extends StatelessWidget {
 
   final Audio audio;
   final bool playing;
+  final bool showFileSize;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
   final VoidCallback onMore;
@@ -836,7 +875,9 @@ class _SaltAudioRow extends StatelessWidget {
                         ],
                         Expanded(
                           child: Text(
-                            "${audio.artist} - ${audio.album}",
+                            showFileSize && audio.fileSizeLabel.isNotEmpty
+                                ? "${audio.fileSizeLabel} · ${audio.artist} - ${audio.album}"
+                                : "${audio.artist} - ${audio.album}",
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
