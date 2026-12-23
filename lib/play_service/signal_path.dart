@@ -250,6 +250,24 @@ String _directPcmEncodingChinese(int encoding, int bits) {
   }
 }
 
+/// WASAPI 硬件协商格式中文描述。
+String _wasapiFormatChinese(int format) {
+  switch (format) {
+    case 0: // BASS_WASAPI_FORMAT_FLOAT
+      return "32 位浮点 PCM";
+    case 1: // BASS_WASAPI_FORMAT_8BIT
+      return "8 位整型 PCM";
+    case 2: // BASS_WASAPI_FORMAT_16BIT
+      return "16 位整型 PCM";
+    case 3: // BASS_WASAPI_FORMAT_24BIT
+      return "24 位整型 PCM";
+    case 4: // BASS_WASAPI_FORMAT_32BIT
+      return "32 位整型 PCM";
+    default:
+      return "32 位浮点 PCM";
+  }
+}
+
 /// 构建完整 6 级实时音频信号路径快照。
 SignalPathSnapshot buildSignalPathSnapshot({
   required bool isAndroid,
@@ -277,6 +295,11 @@ SignalPathSnapshot buildSignalPathSnapshot({
   String appVersion = "",
   int usbBufferedMs = 0,
   UsbDsdMode usbDsdMode = UsbDsdMode.pcm,
+  int windowsOutputRate = 0,
+  int windowsOutputChannels = 0,
+  int windowsWasapiFormat = -1,
+  int windowsBufferMs = 0,
+  String windowsDeviceName = "",
 }) {
   final versionText = [
     if (bassVersion.isNotEmpty) "BASS $bassVersion",
@@ -379,11 +402,12 @@ SignalPathSnapshot buildSignalPathSnapshot({
   }
 
   final origBits = sourceFormat?.origBits ?? 0;
+  final origFloat = sourceFormat?.origFloat ?? false;
   final String sourceBitDepthLabel;
   if (isDsd) {
     sourceBitDepthLabel = dsdMult > 0 ? "1 位 (DSD$dsdMult)" : "1 位 (DSD)";
   } else if (origBits > 0) {
-    sourceBitDepthLabel = "$origBits 位";
+    sourceBitDepthLabel = origFloat ? "$origBits 位浮点" : "$origBits 位";
   } else {
     sourceBitDepthLabel = "位深未知";
   }
@@ -596,36 +620,59 @@ SignalPathSnapshot buildSignalPathSnapshot({
     outputName = "WASAPI 独占";
     outputEngineLabel = "WASAPI Exclusive";
     audioSessionLabel = "WASAPI 独占会话";
+    outputDeviceName = windowsDeviceName;
     requestedFlagLabel = "EXCLUSIVE";
     actualFlagLabel = "EXCLUSIVE";
-    final outHz = wasapiOutputRate > 0 ? wasapiOutputRate : sourceRateHz;
-    final outCh = wasapiOutputChannels > 0 ? wasapiOutputChannels : srcChans;
+    final outHz = windowsOutputRate > 0
+        ? windowsOutputRate
+        : (wasapiOutputRate > 0 ? wasapiOutputRate : sourceRateHz);
+    final outCh = windowsOutputChannels > 0
+        ? windowsOutputChannels
+        : (wasapiOutputChannels > 0 ? wasapiOutputChannels : srcChans);
     outputRateHz = outHz;
     initRateLabel = outHz > 0 ? usbRateLabel(outHz) : "—";
-    outputFormatLabel = "32 位浮点 PCM";
+    outputFormatLabel = _wasapiFormatChinese(windowsWasapiFormat);
     outputSampleRateLabel = outHz > 0 ? usbRateLabel(outHz) : "—";
     outputChannelsLabel = formatChannelCount(outCh);
-    outputCardSubtitle = outputSampleRateLabel != "—"
-        ? "WASAPI 独占 · $outputSampleRateLabel"
-        : "WASAPI 独占";
+    if (windowsBufferMs > 0) {
+      bufferLevelLabel = "$windowsBufferMs ms";
+    }
+    outputCardSubtitle = [
+      "WASAPI 独占",
+      if (outputSampleRateLabel != "—") outputSampleRateLabel,
+      if (outputDeviceName.isNotEmpty) outputDeviceName,
+    ].join(" · ");
     outputCardBadge = "独占";
-    hasResampling = sourceRateHz > 0 &&
-        wasapiOutputRate > 0 &&
-        sourceRateHz != wasapiOutputRate;
+    hasResampling = sourceRateHz > 0 && outHz > 0 && sourceRateHz != outHz;
     if (hasResampling) resampleAlgoLabel = "BASSMIX 线性重采样";
   } else {
     outputAvailable = true;
     outputModeShort = "WASAPI 共享";
     outputName = "Windows 共享输出";
     outputEngineLabel = "Windows WASAPI (共享)";
+    outputDeviceName = windowsDeviceName;
     requestedFlagLabel = "SHARED";
     actualFlagLabel = "SHARED";
     outputFormatLabel = "32 位浮点 PCM";
-    outputSampleRateLabel =
-        sourceRateHz > 0 ? "${usbRateLabel(sourceRateHz)} (源)" : "—";
-    outputChannelsLabel = formatChannelCount(srcChans);
-    outputCardSubtitle = "BASS 共享输出";
+    final outHz = windowsOutputRate > 0
+        ? windowsOutputRate
+        : (sharedMixRate > 0 ? sharedMixRate : sourceRateHz);
+    final outCh = windowsOutputChannels > 0 ? windowsOutputChannels : srcChans;
+    outputRateHz = outHz;
+    initRateLabel = outHz > 0 ? usbRateLabel(outHz) : "—";
+    outputSampleRateLabel = outHz > 0 ? usbRateLabel(outHz) : "—";
+    outputChannelsLabel = formatChannelCount(outCh);
+    if (windowsBufferMs > 0) {
+      bufferLevelLabel = "$windowsBufferMs ms";
+    }
+    outputCardSubtitle = [
+      "WASAPI 共享",
+      if (outputSampleRateLabel != "—") outputSampleRateLabel,
+      if (outputDeviceName.isNotEmpty) outputDeviceName,
+    ].join(" · ");
     outputCardBadge = "共享";
+    hasResampling = sourceRateHz > 0 && outHz > 0 && sourceRateHz != outHz;
+    if (hasResampling) resampleAlgoLabel = "Windows 共享混音器重采样";
   }
 
   // ---------- 3. DSP ----------

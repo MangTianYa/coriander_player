@@ -23,6 +23,7 @@ const int BASS_DSD_RAW = 0x200;
 const int BASS_CTYPE_STREAM_DSD = 0x11700;
 const int BASS_ATTRIB_DSD_RATE = 0x14001;
 const int BASS_ATTRIB_BITRATE = 12;
+const int BASS_ORIGRES_FLOAT = 0x10000;
 
 const int BASS_ERROR_POSITION = 7;
 
@@ -135,6 +136,50 @@ final class HWND__ extends ffi.Struct {
 typedef HWND = ffi.Pointer<HWND__>;
 
 /// BASS_CHANNELINFO 结构体（用于获取通道的采样率、声道数等信息）。
+final class BASS_INFO extends ffi.Struct {
+  @DWORD()
+  external int flags;
+
+  @DWORD()
+  external int hwsize;
+
+  @DWORD()
+  external int hwfree;
+
+  @DWORD()
+  external int freesam;
+
+  @DWORD()
+  external int free3d;
+
+  @DWORD()
+  external int minrate;
+
+  @DWORD()
+  external int maxrate;
+
+  @BOOL()
+  external int eax;
+
+  @DWORD()
+  external int minbuf;
+
+  @DWORD()
+  external int dsver;
+
+  @DWORD()
+  external int latency;
+
+  @DWORD()
+  external int initflags;
+
+  @DWORD()
+  external int speakers;
+
+  @DWORD()
+  external int freq;
+}
+
 final class BASS_CHANNELINFO extends ffi.Struct {
   @ffi.Uint32()
   external int freq;
@@ -389,6 +434,18 @@ class Bass {
       'BASS_PluginLoad');
   late final _BASS_PluginLoad = _BASS_PluginLoadPtr.asFunction<
       int Function(ffi.Pointer<ffi.Char>, int)>();
+
+  int BASS_GetInfo(
+    ffi.Pointer<BASS_INFO> info,
+  ) {
+    return _BASS_GetInfo(info);
+  }
+
+  late final _BASS_GetInfoPtr =
+      _lookup<ffi.NativeFunction<BOOL Function(ffi.Pointer<BASS_INFO>)>>(
+          'BASS_GetInfo');
+  late final _BASS_GetInfo =
+      _BASS_GetInfoPtr.asFunction<int Function(ffi.Pointer<BASS_INFO>)>();
 
   int BASS_ErrorGetCode() {
     return _BASS_ErrorGetCode();

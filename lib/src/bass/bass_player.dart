@@ -106,6 +106,7 @@ class BassSourceFormat {
     required this.chans,
     required this.origBits,
     required this.ctype,
+    this.origFloat = false,
     this.dsdBitRate = 0,
     this.isDsdRaw = false,
     this.streamBitrateKbps = 0,
@@ -117,8 +118,11 @@ class BassSourceFormat {
   /// 声道数。
   final int chans;
 
-  /// 源文件原始位深（16/24/32；0 表示未知或有损压缩格式）。
+  /// 源文件原始位深（16/24/32；0 表示未知或有损压缩格式；已屏蔽 `BASS_ORIGRES_FLOAT` 高位）。
   final int origBits;
+
+  /// 源文件原始格式是否为浮点（`BASS_ORIGRES_FLOAT`）。
+  final bool origFloat;
 
   /// BASS `BASS_CHANNELINFO.ctype`。
   final int ctype;
@@ -133,6 +137,36 @@ class BassSourceFormat {
   final int streamBitrateKbps;
 
   bool get isDsd => ctype == BASS.BASS_CTYPE_STREAM_DSD || dsdBitRate >= 2000000;
+}
+
+/// Windows 端真实 BASS / WASAPI 输出设备遥测快照（供「信号路径」真实展示）。
+class WindowsOutputInfo {
+  const WindowsOutputInfo({
+    this.rate = 0,
+    this.channels = 0,
+    this.wasapiFormat = -1,
+    this.bufferMs = 0,
+    this.mixRate = 0,
+    this.deviceName = "",
+  });
+
+  /// 实际输出采样率（Hz）：共享模式来自 `BASS_GetInfo.freq`，独占模式来自 `BASS_WASAPI_GetInfo.freq`。
+  final int rate;
+
+  /// 实际输出通道数。
+  final int channels;
+
+  /// WASAPI 硬件协商格式（`BASS_WASAPI_FORMAT_*`，-1 表示共享模式/未知）。
+  final int wasapiFormat;
+
+  /// 实际延迟 / 缓冲区时长（ms）。
+  final int bufferMs;
+
+  /// Windows 默认输出设备系统混音器采样率（Hz）。
+  final int mixRate;
+
+  /// Windows 默认/当前音频输出设备名称。
+  final String deviceName;
 }
 
 class BassPlayer {
@@ -1435,13 +1469,13 @@ class BassPlayer {
 
   /// 读取通道的采样率、声道数与原始位深。
   ///
-  /// `origres` 为源文件原始位深（如 16/24/32）；无法获取时按 24 处理并夹紧到
-  /// 16/24/32（USB 独占位完美匹配用）。
+  /// `origres` 低 16 位为源文件原始位深（如 16/24/32；高位 `0x10000` 为浮点标志）；
+  /// 无法获取时按 24 处理并夹紧到 16/24/32（USB 独占位完美匹配用）。
   ({int freq, int chans, int bits}) _channelFormat(int handle) {
     final info = ffi.calloc<BASS.BASS_CHANNELINFO>();
     try {
       if (_bass.BASS_ChannelGetInfo(handle, info) != 0) {
-        var bits = info.ref.origres;
+        var bits = info.ref.origres & 0xFFFF;
         if (bits != 16 && bits != 24 && bits != 32) bits = 24;
         return (freq: info.ref.freq, chans: info.ref.chans, bits: bits);
       }
@@ -1567,7 +1601,8 @@ class BassPlayer {
       return BassSourceFormat(
         freq: info.ref.freq,
         chans: info.ref.chans,
-        origBits: info.ref.origres,
+        origBits: info.ref.origres & 0xFFFF,
+        origFloat: (info.ref.origres & BASS.BASS_ORIGRES_FLOAT) != 0,
         ctype: ctype,
         dsdBitRate: dsdBitRate,
         isDsdRaw: _fDsdPlan.isPassthrough,
@@ -1579,6 +1614,110 @@ class BassPlayer {
     } finally {
       ffi.calloc.free(info);
       ffi.calloc.free(brPtr);
+    }
+  }
+
+  /// 读取 Windows 端实时 BASS / WASAPI 输出参数（实际采样率、通道、格式、延迟与设备名）。
+  WindowsOutputInfo get windowsOutputInfo {
+    if (!Platform.isWindows) return const WindowsOutputInfo();
+    String deviceName = "";
+    int mixRate = 0;
+    int rate = 0;
+    int chans = 0;
+    int wasapiFormat = -1;
+    int bufferMs = 0;
+
+    final wasapi = _bassWasapi;
+    if (wasapi != null) {
+      final dinfo = ffi.calloc<BASS.BASS_WASAPI_DEVICEINFO>();
+      try {
+        // 先找当前 WASAPI 独占设备（若有），否则找系统默认输出设备
+        int targetDev = exclusiveMode ? wasapi.BASS_WASAPI_GetDevice() : -1;
+        if (targetDev >= 0 &&
+            wasapi.BASS_WASAPI_GetDeviceInfo(targetDev, dinfo) != 0) {
+          mixRate = dinfo.ref.mixfreq;
+          deviceName = _safeNativeString(dinfo.ref.name);
+        } else {
+          for (var i = 0; i < 64; i++) {
+            if (wasapi.BASS_WASAPI_GetDeviceInfo(i, dinfo) == 0) break;
+            final flags = dinfo.ref.flags;
+            if ((flags & BASS.BASS_DEVICE_DEFAULT) != 0 &&
+                (flags & BASS.BASS_DEVICE_INPUT) == 0) {
+              mixRate = dinfo.ref.mixfreq;
+              deviceName = _safeNativeString(dinfo.ref.name);
+              break;
+            }
+          }
+        }
+      } catch (_) {
+      } finally {
+        ffi.calloc.free(dinfo);
+      }
+
+      if (exclusiveMode) {
+        final winfo = ffi.calloc<BASS.BASS_WASAPI_INFO>();
+        try {
+          if (wasapi.BASS_WASAPI_GetInfo(winfo) != 0) {
+            rate = winfo.ref.freq;
+            chans = winfo.ref.chans;
+            wasapiFormat = winfo.ref.format;
+            final bps = switch (wasapiFormat) {
+              BASS.BASS_WASAPI_FORMAT_8BIT => 1,
+              BASS.BASS_WASAPI_FORMAT_16BIT => 2,
+              BASS.BASS_WASAPI_FORMAT_24BIT => 3,
+              _ => 4,
+            };
+            final bytesPerSec = rate * chans * bps;
+            if (bytesPerSec > 0 && winfo.ref.buflen > 0) {
+              bufferMs = ((winfo.ref.buflen * 1000) / bytesPerSec).round();
+            }
+          }
+        } catch (_) {
+        } finally {
+          ffi.calloc.free(winfo);
+        }
+      }
+    }
+
+    if (!exclusiveMode) {
+      final binfo = ffi.calloc<BASS.BASS_INFO>();
+      try {
+        if (_bass.BASS_GetInfo(binfo) != 0) {
+          rate = binfo.ref.freq;
+          chans = binfo.ref.speakers;
+          bufferMs = binfo.ref.latency;
+          if (mixRate == 0) mixRate = binfo.ref.freq;
+        }
+      } catch (_) {
+      } finally {
+        ffi.calloc.free(binfo);
+      }
+    }
+
+    return WindowsOutputInfo(
+      rate: rate > 0 ? rate : _wasapiOutputRate,
+      channels: chans > 0 ? chans : _wasapiOutputChannels,
+      wasapiFormat: wasapiFormat,
+      bufferMs: bufferMs,
+      mixRate: mixRate,
+      deviceName: deviceName,
+    );
+  }
+
+  String _safeNativeString(ffi.Pointer<ffi.Char> ptr) {
+    if (ptr == ffi.nullptr) return "";
+    try {
+      return ptr.cast<ffi.Utf8>().toDartString();
+    } catch (_) {
+      // Windows ANSI 设备名可能含非 UTF-8 字节，安全回退按 Latin-1/ASCII 解码
+      final bytes = <int>[];
+      final u8 = ptr.cast<ffi.Uint8>();
+      for (var i = 0; i < 256; i++) {
+        final b = u8[i];
+        if (b == 0) break;
+        bytes.add(b);
+      }
+      return String.fromCharCodes(bytes);
     }
   }
 

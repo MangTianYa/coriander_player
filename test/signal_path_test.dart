@@ -309,5 +309,100 @@ void main() {
       expect(snap.dspActive, isTrue);
       expect(_fieldValue(snap.resampleFields, "插值算法"), "BASSMIX 线性重采样");
     });
+
+    test("Windows shared mode reflects actual mixer resampling and device", () {
+      final audio = _makeAudio(
+        path: r"C:\Music\001. Avid.flac",
+        sampleRate: 96000,
+        bitrate: 3172,
+      );
+      final snap = buildSignalPathSnapshot(
+        isAndroid: false,
+        nowPlaying: audio,
+        sourceFormat: const BassSourceFormat(
+          freq: 96000,
+          chans: 2,
+          origBits: 24,
+          ctype: 0x10900,
+          streamBitrateKbps: 3172,
+        ),
+        streamLoaded: true,
+        exclusiveMode: false,
+        androidOutput: AndroidAudioOutput.aaudio,
+        usbStatus: null,
+        usbUsesDigitalVolume: false,
+        usbExclusiveOpened: false,
+        directPcmStatus: null,
+        directPcmTrackFallback: false,
+        sharedOutputRate: 0,
+        sharedMixRate: 48000,
+        sharedOutputDeviceName: "",
+        wasapiOutputRate: 0,
+        wasapiOutputChannels: 0,
+        volumeBalanceEnabled: false,
+        volumeBalanceBypassed: false,
+        balanceGainDb: null,
+        volumeDsp: 1.0,
+        duckGain: 1.0,
+        windowsOutputRate: 48000,
+        windowsOutputChannels: 2,
+        windowsBufferMs: 25,
+        windowsDeviceName: "Speakers (Realtek(R) Audio)",
+      );
+
+      expect(snap.sourceSampleRateLabel, "96 kHz");
+      expect(snap.outputSampleRateLabel, "48 kHz");
+      expect(_fieldValue(snap.resampleFields, "混音器"), "96 kHz");
+      expect(_fieldValue(snap.resampleFields, "输出"), "48 kHz");
+      expect(_fieldValue(snap.resampleFields, "插值算法"), "Windows 共享混音器重采样");
+      expect(_fieldValue(snap.outputFields, "缓冲区水位"), "25 ms");
+      expect(_fieldValue(snap.outputFields, "输出设备"), "Speakers (Realtek(R) Audio)");
+    });
+
+    test("handles 32-bit float source origres flag cleanly", () {
+      final audio = _makeAudio(
+        path: r"C:\Music\master.wav",
+        sampleRate: 96000,
+        bitrate: 6144,
+      );
+      final snap = buildSignalPathSnapshot(
+        isAndroid: false,
+        nowPlaying: audio,
+        sourceFormat: const BassSourceFormat(
+          freq: 96000,
+          chans: 2,
+          origBits: 32,
+          origFloat: true,
+          ctype: 0x40001,
+        ),
+        streamLoaded: true,
+        exclusiveMode: true,
+        androidOutput: AndroidAudioOutput.aaudio,
+        usbStatus: null,
+        usbUsesDigitalVolume: false,
+        usbExclusiveOpened: false,
+        directPcmStatus: null,
+        directPcmTrackFallback: false,
+        sharedOutputRate: 0,
+        sharedMixRate: 48000,
+        sharedOutputDeviceName: "",
+        wasapiOutputRate: 96000,
+        wasapiOutputChannels: 2,
+        volumeBalanceEnabled: false,
+        volumeBalanceBypassed: false,
+        balanceGainDb: null,
+        volumeDsp: 1.0,
+        duckGain: 1.0,
+        windowsOutputRate: 96000,
+        windowsOutputChannels: 2,
+        windowsWasapiFormat: 3, // 24-bit int
+        windowsBufferMs: 50,
+        windowsDeviceName: "USB DAC",
+      );
+
+      expect(snap.sourceBitDepthLabel, "32 位浮点");
+      expect(_fieldValue(snap.outputFields, "输出格式"), "24 位整型 PCM");
+      expect(_fieldValue(snap.outputFields, "缓冲区水位"), "50 ms");
+    });
   });
 }

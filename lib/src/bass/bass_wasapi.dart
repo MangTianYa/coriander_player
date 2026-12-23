@@ -10,6 +10,51 @@ const int BASS_WASAPI_AUTOFORMAT = 2;
 
 const int BASS_WASAPI_EVENT = 16;
 
+const int BASS_WASAPI_FORMAT_FLOAT = 0;
+const int BASS_WASAPI_FORMAT_8BIT = 1;
+const int BASS_WASAPI_FORMAT_16BIT = 2;
+const int BASS_WASAPI_FORMAT_24BIT = 3;
+const int BASS_WASAPI_FORMAT_32BIT = 4;
+
+const int BASS_DEVICE_DEFAULT = 2;
+const int BASS_DEVICE_INPUT = 16;
+
+final class BASS_WASAPI_DEVICEINFO extends ffi.Struct {
+  external ffi.Pointer<ffi.Char> name;
+  external ffi.Pointer<ffi.Char> id;
+  @DWORD()
+  external int type;
+  @DWORD()
+  external int flags;
+  @ffi.Float()
+  external double minperiod;
+  @ffi.Float()
+  external double defperiod;
+  @DWORD()
+  external int mixfreq;
+  @DWORD()
+  external int mixchans;
+}
+
+final class BASS_WASAPI_INFO extends ffi.Struct {
+  @DWORD()
+  external int initflags;
+  @DWORD()
+  external int freq;
+  @DWORD()
+  external int chans;
+  @DWORD()
+  external int format;
+  @DWORD()
+  external int buflen;
+  @ffi.Float()
+  external double volmax;
+  @ffi.Float()
+  external double volmin;
+  @ffi.Float()
+  external double volstep;
+}
+
 const int BASS_ERROR_WASAPI = 5000;
 
 const int BASS_ERROR_WASAPI_BUFFER = 5001;
@@ -119,4 +164,39 @@ class BassWasapi {
       _lookup<ffi.NativeFunction<BOOL Function()>>('BASS_WASAPI_Free');
   late final _BASS_WASAPI_Free =
       _BASS_WASAPI_FreePtr.asFunction<int Function()>();
+
+  int BASS_WASAPI_GetDevice() {
+    return _BASS_WASAPI_GetDevice();
+  }
+
+  late final _BASS_WASAPI_GetDevicePtr =
+      _lookup<ffi.NativeFunction<ffi.Int Function()>>('BASS_WASAPI_GetDevice');
+  late final _BASS_WASAPI_GetDevice =
+      _BASS_WASAPI_GetDevicePtr.asFunction<int Function()>();
+
+  int BASS_WASAPI_GetDeviceInfo(
+    int device,
+    ffi.Pointer<BASS_WASAPI_DEVICEINFO> info,
+  ) {
+    return _BASS_WASAPI_GetDeviceInfo(device, info);
+  }
+
+  late final _BASS_WASAPI_GetDeviceInfoPtr = _lookup<
+      ffi.NativeFunction<
+          BOOL Function(DWORD, ffi.Pointer<BASS_WASAPI_DEVICEINFO>)>>(
+      'BASS_WASAPI_GetDeviceInfo');
+  late final _BASS_WASAPI_GetDeviceInfo = _BASS_WASAPI_GetDeviceInfoPtr
+      .asFunction<int Function(int, ffi.Pointer<BASS_WASAPI_DEVICEINFO>)>();
+
+  int BASS_WASAPI_GetInfo(
+    ffi.Pointer<BASS_WASAPI_INFO> info,
+  ) {
+    return _BASS_WASAPI_GetInfo(info);
+  }
+
+  late final _BASS_WASAPI_GetInfoPtr =
+      _lookup<ffi.NativeFunction<BOOL Function(ffi.Pointer<BASS_WASAPI_INFO>)>>(
+          'BASS_WASAPI_GetInfo');
+  late final _BASS_WASAPI_GetInfo = _BASS_WASAPI_GetInfoPtr.asFunction<
+      int Function(ffi.Pointer<BASS_WASAPI_INFO>)>();
 }

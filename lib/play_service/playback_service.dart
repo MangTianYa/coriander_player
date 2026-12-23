@@ -424,6 +424,11 @@ class PlaybackService extends ChangeNotifier {
     final np = nowPlaying;
     final usbStats = _player.usbTransportStats;
     final liveDpStatus = _player.directPcmStatus ?? directPcmStatus.value;
+    final winOut =
+        Platform.isWindows ? _player.windowsOutputInfo : const WindowsOutputInfo();
+    final effectiveMixRate = Platform.isWindows && winOut.mixRate > 0
+        ? winOut.mixRate
+        : _player.sharedOutputMixRate;
     return buildSignalPathSnapshot(
       isAndroid: Platform.isAndroid,
       nowPlaying: np == null
@@ -445,7 +450,7 @@ class PlaybackService extends ChangeNotifier {
       directPcmStatus: liveDpStatus,
       directPcmTrackFallback: _player.directPcmTrackFallback,
       sharedOutputRate: _player.sharedOutputRate,
-      sharedMixRate: _player.sharedOutputMixRate,
+      sharedMixRate: effectiveMixRate,
       sharedOutputDeviceName: _player.sharedOutputDeviceName,
       wasapiOutputRate: _player.wasapiOutputRate,
       wasapiOutputChannels: _player.wasapiOutputChannels,
@@ -458,6 +463,11 @@ class PlaybackService extends ChangeNotifier {
       appVersion: AppSettings.version,
       usbBufferedMs: usbStats != null ? usbStats.bufferedMs.round() : 0,
       usbDsdMode: _pref.androidUsbDsdMode,
+      windowsOutputRate: winOut.rate,
+      windowsOutputChannels: winOut.channels,
+      windowsWasapiFormat: winOut.wasapiFormat,
+      windowsBufferMs: winOut.bufferMs,
+      windowsDeviceName: winOut.deviceName,
     );
   }
 
