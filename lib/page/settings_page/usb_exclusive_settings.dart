@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:coriander_player/background_provider.dart';
+import 'package:coriander_player/component/signal_path_view.dart';
 import 'package:coriander_player/page/settings_page/other_settings.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/play_service/usb_exclusive_bridge.dart';
@@ -392,6 +393,11 @@ class _UsbExclusiveSettingsPageState extends State<UsbExclusiveSettingsPage> {
                       _InfoTile(
                         title: "音量方式",
                         value: _volumeModeLabel(exclusive, usb),
+                      ),
+                      _OptionTile(
+                        title: "查看完整信号路径",
+                        value: "详情",
+                        onTap: () => showSignalPathSheet(context),
                       ),
                     ],
                   ),

@@ -10,6 +10,7 @@ import 'package:coriander_player/background_provider.dart';
 import 'package:coriander_player/component/pixel_ui.dart';
 import 'package:coriander_player/component/custom_background.dart';
 import 'package:coriander_player/component/now_playing_sheet.dart';
+import 'package:coriander_player/component/signal_path_view.dart';
 import 'package:coriander_player/component/title_bar.dart';
 import 'package:coriander_player/component/wavy_progress_slider.dart';
 import 'package:coriander_player/salt_ui.dart';
@@ -1334,16 +1335,21 @@ String _nowPlayingMetaText(Audio? nowPlaying) {
   final parts = <String>[];
   if (Platform.isAndroid) {
     if (playbackService.exclusiveMode.value) {
-      // USB 独占（位完美）：显示实际直通格式
+      // USB 独占（位完美）：显示实际直通格式（兼容 PCM 与 DSD）
       parts.add("USB 独占");
       final st = playbackService.usbStatus.value;
       if (st != null && st.rate > 0) {
-        parts.add(st.rateLabel);
-        parts.add("${st.bitDepth} bit");
+        if (st.isDsdPassthrough) {
+          parts.add(st.formatLabel);
+        } else {
+          parts.add(st.rateLabel);
+          parts.add("${st.bitDepth} bit");
+        }
       }
     } else {
-      // 显示当前安卓音频输出后端（共享模式）
-      parts.add(playbackService.androidOutput.value.label);
+      // 显示当前安卓音频输出后端（共享/Direct PCM）
+      final mode = playbackService.androidOutput.value;
+      parts.add(mode == AndroidAudioOutput.direct ? "Direct PCM" : mode.label);
     }
   }
   if (!nowPlaying.isRemote) {
@@ -1474,6 +1480,7 @@ class _NowPlayingMetaText extends StatelessWidget {
         playbackService,
         playbackService.exclusiveMode,
         playbackService.usbStatus,
+        playbackService.directPcmStatus,
         playbackService.androidOutput,
       ]),
       builder: (context, _) {
@@ -1481,16 +1488,26 @@ class _NowPlayingMetaText extends StatelessWidget {
         if (meta.isEmpty) return const SizedBox.shrink();
         return Padding(
           padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
-          child: Text(
-            meta,
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: scheme.onSurface.withValues(alpha: 0.86),
-              fontSize: 12.5,
-              fontWeight: FontWeight.w500,
-              letterSpacing: 0.2,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(999.0),
+            onTap: () => showSignalPathSheet(context),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 8.0,
+                vertical: 3.0,
+              ),
+              child: Text(
+                meta,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: scheme.onSurface.withValues(alpha: 0.86),
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                  letterSpacing: 0.2,
+                ),
+              ),
             ),
           ),
         );

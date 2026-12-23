@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:coriander_player/component/signal_path_view.dart';
 import 'package:coriander_player/page/page_scaffold.dart';
 import 'package:coriander_player/page/settings_page/artist_separator_editor.dart';
 import 'package:coriander_player/page/settings_page/check_update.dart';
@@ -28,6 +29,8 @@ class SettingsPage extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.only(top: 4.0, bottom: 96.0),
         children: [
+          // 信号路径概览卡片（音源 → DSP → 输出），点击弹出详细信号路径
+          const SignalPathCard(),
           // 播放与曲库
           SaltSection(
             children: [

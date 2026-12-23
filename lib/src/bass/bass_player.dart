@@ -99,6 +99,38 @@ const BASS_PLUGINS_ANDROID = [
   "basswv",
 ];
 
+/// 当前解码通道的原始音频格式信息（供「信号路径」面板实时展示）。
+class BassSourceFormat {
+  const BassSourceFormat({
+    required this.freq,
+    required this.chans,
+    required this.origBits,
+    required this.ctype,
+    this.dsdBitRate = 0,
+    this.isDsdRaw = false,
+  });
+
+  /// 解码采样率（Hz）；DSD 原始流时为字节帧率，真实码率见 [dsdBitRate]。
+  final int freq;
+
+  /// 声道数。
+  final int chans;
+
+  /// 源文件原始位深（16/24/32；0 表示未知或有损压缩格式）。
+  final int origBits;
+
+  /// BASS `BASS_CHANNELINFO.ctype`。
+  final int ctype;
+
+  /// DSD 原始比特率（Hz，如 DSD64 = 2822400）；非 DSD 为 0。
+  final int dsdBitRate;
+
+  /// 当前流是否以 `BASS_DSD_RAW` 原始 1-bit 模式打开。
+  final bool isDsdRaw;
+
+  bool get isDsd => ctype == BASS.BASS_CTYPE_STREAM_DSD || dsdBitRate >= 2000000;
+}
+
 class BassPlayer {
   late final ffi.DynamicLibrary _bassLib;
   ffi.DynamicLibrary? _bassWasapiLib;
@@ -114,6 +146,8 @@ class BassPlayer {
 
   /// 独占模式下接入 WASAPI 的混音流句柄（源解码通道 → 混音/重采样 → WASAPI）。
   int? _exclusiveMixer;
+  int _wasapiOutputRate = 0;
+  int _wasapiOutputChannels = 0;
 
   /// 安卓 USB 独占输出（位完美）的 native 封装；仅 Android 加载，缺失时为 null。
   AndroidUsbExclusiveOutput? _usbExclusive;
@@ -1463,6 +1497,58 @@ class BassPlayer {
   /// 当前已打开 USB 引擎实际运行的 DSD 倍率（64/128/256/512；PCM 为 0）。
   int get usbDsdMultiple => _usbDsdMultiple;
 
+  /// 当前是否已加载音源流。
+  bool get isStreamLoaded => _fstream != null;
+
+  /// 当前是否已打开原生 Direct PCM 引擎。
+  bool get directPcmOpened => _directPcmOpened;
+
+  /// 当前曲目是否因系统拒绝采样率而临时回退到 BASS 共享输出。
+  bool get directPcmTrackFallback => _directPcmTrackFallback;
+
+  /// 当前是否已打开 USB 独占引擎。
+  bool get usbExclusiveOpened => _usbExclusiveOpened;
+
+  /// 当前 Windows WASAPI 独占协商输出采样率（未激活为 0）。
+  int get wasapiOutputRate => _wasapiOutputRate;
+
+  /// 当前 Windows WASAPI 独占协商输出声道数（未激活为 0）。
+  int get wasapiOutputChannels => _wasapiOutputChannels;
+
+  /// 当前音量平衡线性增益（1.0 = 未调整）。
+  double get balanceGain => _balanceGain;
+
+  /// 当前音频焦点 duck 线性增益（1.0 = 未压低）。
+  double get duckGain => _duckGain;
+
+  /// 当前已加载解码通道的真实音频格式快照；无流时返回 null。
+  BassSourceFormat? get currentSourceFormat {
+    final handle = _fstream;
+    if (handle == null) return null;
+    final info = ffi.calloc<BASS.BASS_CHANNELINFO>();
+    try {
+      if (_bass.BASS_ChannelGetInfo(handle, info) == 0) return null;
+      final ctype = info.ref.ctype;
+      var dsdBitRate = _fDsdBitRate;
+      if (dsdBitRate == 0 && ctype == BASS.BASS_CTYPE_STREAM_DSD) {
+        dsdBitRate = _readDsdBitRate(handle);
+      }
+      return BassSourceFormat(
+        freq: info.ref.freq,
+        chans: info.ref.chans,
+        origBits: info.ref.origres,
+        ctype: ctype,
+        dsdBitRate: dsdBitRate,
+        isDsdRaw: _fDsdPlan.isPassthrough,
+      );
+    } catch (err) {
+      LOGGER.w("[bass source format] $err");
+      return null;
+    } finally {
+      ffi.calloc.free(info);
+    }
+  }
+
   // ---------------------------------------------------------------------
   // 安卓 USB 独占输出（位完美）
   // ---------------------------------------------------------------------
@@ -1994,6 +2080,8 @@ class BassPlayer {
 
   void _freeExclusiveMixer({bool stopWasapi = true}) {
     final mixer = _exclusiveMixer;
+    _wasapiOutputRate = 0;
+    _wasapiOutputChannels = 0;
     if (mixer == null) return;
     _exclusiveMixer = null;
     if (stopWasapi && exclusiveMode && Platform.isWindows) {
@@ -2064,6 +2152,8 @@ class BassPlayer {
         final code = _wasapiInit(mixer);
         if (code == 0) {
           _exclusiveMixer = mixer;
+          _wasapiOutputRate = candidate.freq;
+          _wasapiOutputChannels = candidate.chans;
           LOGGER.i(
             "[wasapi exclusive] output ${candidate.freq}Hz/${candidate.chans}ch "
             "(source ${format.freq}Hz/${format.chans}ch)",
@@ -2079,7 +2169,11 @@ class BassPlayer {
 
     // 未加载 bassmix：直接使用源解码通道（要求设备支持源格式）
     final code = _wasapiInit(source);
-    if (code == 0) return;
+    if (code == 0) {
+      _wasapiOutputRate = format.freq;
+      _wasapiOutputChannels = sourceChans;
+      return;
+    }
     throw _wasapiException(code);
   }
 

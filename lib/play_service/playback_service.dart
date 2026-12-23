@@ -7,6 +7,7 @@ import 'package:coriander_player/library/jellyfin/jellyfin_source.dart';
 import 'package:coriander_player/play_service/audio_output_bridge.dart';
 import 'package:coriander_player/play_service/loudness_service.dart';
 import 'package:coriander_player/play_service/play_service.dart';
+import 'package:coriander_player/play_service/signal_path.dart';
 import 'package:coriander_player/play_service/system_volume_bridge.dart';
 import 'package:coriander_player/play_service/usb_exclusive_bridge.dart';
 import 'package:coriander_player/src/bass/bass_player.dart';
@@ -416,6 +417,31 @@ class PlaybackService extends ChangeNotifier {
     notifyListeners();
     await AppPreference.instance.save();
   }
+
+  /// 当前音频信号路径实时快照（音源 → DSP → 输出）。
+  SignalPathSnapshot get signalPathSnapshot => buildSignalPathSnapshot(
+        isAndroid: Platform.isAndroid,
+        nowPlaying: nowPlaying,
+        sourceFormat: _player.currentSourceFormat,
+        streamLoaded: _player.isStreamLoaded,
+        exclusiveMode: _player.exclusiveMode,
+        androidOutput: _androidOutput.value,
+        usbStatus: usbStatus.value,
+        usbUsesDigitalVolume: _player.usbUsesDigitalVolume,
+        usbExclusiveOpened: _player.usbExclusiveOpened,
+        directPcmStatus: directPcmStatus.value,
+        directPcmTrackFallback: _player.directPcmTrackFallback,
+        sharedOutputRate: _player.sharedOutputRate,
+        sharedMixRate: _player.sharedOutputMixRate,
+        sharedOutputDeviceName: _player.sharedOutputDeviceName,
+        wasapiOutputRate: _player.wasapiOutputRate,
+        wasapiOutputChannels: _player.wasapiOutputChannels,
+        volumeBalanceEnabled: _pref.volumeBalance,
+        volumeBalanceBypassed: volumeBalanceBypassedByExclusive,
+        balanceGainDb: balanceGainDb.value,
+        volumeDsp: _player.volumeDsp,
+        duckGain: _player.duckGain,
+      );
 
   /// 根据播放器当前状态刷新 [usbStatus]。
   void _updateUsbStatus() {
