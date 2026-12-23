@@ -1,0 +1,796 @@
+package com.mangtianya.coriander_player
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioRouting
+import android.media.AudioTrack
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
+import android.util.Log
+
+/**
+ * Android 高清直出（Direct PCM）原生输出引擎。
+ *
+ * 架构与 USB 独占对称：
+ * - BASS 只负责将任意格式（FLAC/APE/WV/ALAC/DSD/MP3/网络流）解码为 Float32 PCM；
+ * - 本引擎默认以音源原始采样率 + 高精度位深（优先 PCM_24BIT_PACKED / PCM_32BIT / PCM_FLOAT）
+ *   向系统 AudioPolicy 请求 AudioTrack 输出（PERFORMANCE_MODE_NONE，避免被强行拉入 FastMixer），
+ *   并在 API 29+/33+ 主动探测系统是否支持 direct_pcm 直出；
+ * - 实际是否命中 DirectOutputThread 及最终采样率由 Android 系统决定，不支持时优雅降级编码，
+ *   并把系统真实分配的参数与路由设备实时同步回 C 原子状态供 Dart 界面展示。
+ */
+object DirectPcmEngine {
+    private const val TAG = "CorianderDirectPcm"
+
+    private const val ENC_UNKNOWN = 0
+    private const val ENC_PCM_16 = 1
+    private const val ENC_PCM_24 = 2
+    private const val ENC_PCM_32 = 3
+    private const val ENC_PCM_FLOAT = 4
+
+    private const val OK = 0
+    private const val ERR_UNAVAILABLE = -1
+    private const val ERR_INVALID_FORMAT = -2
+    private const val ERR_OPEN_FAILED = -3
+    private const val ERR_NOT_OPEN = -4
+    private const val ERR_SEEK_FAILED = -5
+
+    private val lifecycleLock = Any()
+    private val cmdLock = java.lang.Object()
+
+    @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
+    private var nativeReady = false
+
+    @Volatile
+    private var opened = false
+
+    @Volatile
+    private var running = false
+
+    @Volatile
+    private var started = false
+
+    @Volatile
+    private var paused = true
+
+    @Volatile
+    private var drained = false
+
+    @Volatile
+    private var activeTrack: AudioTrack? = null
+
+    private var workerThread: Thread? = null
+    private var routingListener: Any? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    // 当前打开会话参数
+    private var curChannel: Int = 0
+    private var curSourceRate: Int = 0
+    private var curRate: Int = 0
+    private var curChannels: Int = 2
+    private var curBits: Int = 16
+    private var curEncCode: Int = ENC_UNKNOWN
+    private var curAndroidEnc: Int = AudioFormat.ENCODING_PCM_16BIT
+    private var curBytesPerSample: Int = 2
+    private var curIsDirect: Boolean = false
+    private var curDeviceName: String = ""
+    private var routingRev: Int = 0
+
+    // 同步控制命令（由播放线程执行并应答，保证 BASS 解码句柄单线程独占访问）
+    private var cmdType: Int = CMD_NONE
+    private var cmdChannelArg: Int = 0
+    private var cmdSeekArg: Double = 0.0
+    private var cmdResult: Int = OK
+    private var cmdSeq: Int = 0
+    private var cmdAckSeq: Int = 0
+
+    private const val CMD_NONE = 0
+    private const val CMD_SEEK = 1
+    private const val CMD_SET_CHANNEL = 2
+
+    private data class Candidate(
+        val androidEncoding: Int,
+        val encCode: Int,
+        val bits: Int,
+        val bytesPerSample: Int,
+    )
+
+    @JvmStatic
+    private external fun nativeRegisterClass(): Int
+
+    @JvmStatic
+    private external fun nativeUpdateState(
+        started: Int,
+        drained: Int,
+        rate: Int,
+        sourceRate: Int,
+        channels: Int,
+        bits: Int,
+        encoding: Int,
+        isDirect: Int,
+        routingRev: Int,
+        deviceName: String?,
+    )
+
+    @JvmStatic
+    private external fun nativeBassDecode(
+        channel: Int,
+        outBytes: ByteArray,
+        encoding: Int,
+        channels: Int,
+        maxFrames: Int,
+    ): Int
+
+    @JvmStatic
+    private external fun nativeBassSeek(channel: Int, seconds: Double): Int
+
+    fun ensureNativeInit(context: Context) {
+        appContext = context.applicationContext
+        if (nativeReady) return
+        synchronized(lifecycleLock) {
+            if (nativeReady) return
+            try {
+                System.loadLibrary("coriander_usb")
+                val r = nativeRegisterClass()
+                nativeReady = (r == 0)
+                if (!nativeReady) {
+                    Log.w(TAG, "nativeRegisterClass returned $r")
+                }
+            } catch (e: Throwable) {
+                Log.w(TAG, "load coriander_usb for DirectPcm failed: ${e.message}")
+            }
+        }
+    }
+
+    private fun pushState() {
+        if (!nativeReady) return
+        try {
+            nativeUpdateState(
+                if (opened && started && !paused) 1 else 0,
+                if (drained) 1 else 0,
+                curRate,
+                curSourceRate,
+                curChannels,
+                curBits,
+                curEncCode,
+                if (curIsDirect) 1 else 0,
+                routingRev,
+                curDeviceName,
+            )
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun buildAudioAttributes(): AudioAttributes {
+        return AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .build()
+    }
+
+    private fun buildCandidates(sourceBits: Int): List<Candidate> {
+        val pcm16 = Candidate(AudioFormat.ENCODING_PCM_16BIT, ENC_PCM_16, 16, 2)
+        val pcmFloat = Candidate(AudioFormat.ENCODING_PCM_FLOAT, ENC_PCM_FLOAT, 32, 4)
+        val list = mutableListOf<Candidate>()
+        val hasApi31 = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        val pcm24 = if (hasApi31) {
+            Candidate(AudioFormat.ENCODING_PCM_24BIT_PACKED, ENC_PCM_24, 24, 3)
+        } else null
+        val pcm32 = if (hasApi31) {
+            Candidate(AudioFormat.ENCODING_PCM_32BIT, ENC_PCM_32, 32, 4)
+        } else null
+
+        if (sourceBits >= 32) {
+            if (pcm32 != null) list.add(pcm32)
+            list.add(pcmFloat)
+            if (pcm24 != null) list.add(pcm24)
+            list.add(pcm16)
+        } else if (sourceBits >= 24) {
+            if (pcm24 != null) list.add(pcm24)
+            if (pcm32 != null) list.add(pcm32)
+            list.add(pcmFloat)
+            list.add(pcm16)
+        } else {
+            // 16-bit 音源：若 HAL 允许 16-bit direct 则优先 16-bit；
+            // 否则在 Pass 1 中可命中 24-bit/32-bit/Float direct_pcm（无损零填充）。
+            list.add(pcm16)
+            if (pcm24 != null) list.add(pcm24)
+            if (pcm32 != null) list.add(pcm32)
+            list.add(pcmFloat)
+        }
+        return list
+    }
+
+    private fun isFormatDirectSupported(format: AudioFormat, attrs: AudioAttributes): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val am = appContext?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                if (am != null) {
+                    val support = am.getDirectPlaybackSupport(format, attrs)
+                    support != AudioManager.DIRECT_PLAYBACK_NOT_SUPPORTED
+                } else {
+                    false
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                @Suppress("DEPRECATION")
+                AudioTrack.isDirectPlaybackSupported(format, attrs)
+            } else {
+                false
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun tryBuildTrack(
+        rate: Int,
+        channelMask: Int,
+        channels: Int,
+        candidate: Candidate,
+        attrs: AudioAttributes,
+    ): AudioTrack? {
+        val format = try {
+            AudioFormat.Builder()
+                .setSampleRate(rate)
+                .setChannelMask(channelMask)
+                .setEncoding(candidate.androidEncoding)
+                .build()
+        } catch (_: Throwable) {
+            return null
+        }
+
+        val minBuf = try {
+            AudioTrack.getMinBufferSize(rate, channelMask, candidate.androidEncoding)
+        } catch (_: Throwable) {
+            return null
+        }
+        if (minBuf <= 0) return null
+
+        val frameBytes = channels * candidate.bytesPerSample
+        val targetBytes = ((rate.toLong() * 120L) / 1000L * frameBytes.toLong())
+            .coerceAtMost(2L * 1024L * 1024L)
+            .toInt()
+        val rawSize = maxOf(minBuf * 2, targetBytes)
+        val bufSize = ((rawSize + frameBytes - 1) / frameBytes) * frameBytes
+
+        val track = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val builder = AudioTrack.Builder()
+                    .setAudioAttributes(attrs)
+                    .setAudioFormat(format)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .setBufferSizeInBytes(bufSize)
+                // 关键：显式使用 PERFORMANCE_MODE_NONE，避免被系统强行拉入 FastMixer 重采样，
+                // 让 AudioPolicy 优先分配 direct_pcm / DirectOutputThread。
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_NONE)
+                }
+                builder.build()
+            } else {
+                AudioTrack(
+                    attrs,
+                    format,
+                    bufSize,
+                    AudioTrack.MODE_STREAM,
+                    AudioManager.AUDIO_SESSION_ID_GENERATE,
+                )
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "build AudioTrack(${rate}Hz, enc=${candidate.encCode}) failed: ${e.message}")
+            return null
+        }
+
+        if (track.state != AudioTrack.STATE_INITIALIZED) {
+            try {
+                track.release()
+            } catch (_: Throwable) {
+            }
+            return null
+        }
+        return track
+    }
+
+    private fun readRoutedDeviceName(track: AudioTrack): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return ""
+        return try {
+            val dev = track.routedDevice ?: return ""
+            val name = dev.productName?.toString()?.trim() ?: ""
+            if (name.isNotEmpty()) name else deviceTypeLabel(dev.type)
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    private fun deviceTypeLabel(type: Int): String {
+        return when (type) {
+            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "内置扬声器"
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "有线耳机"
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "蓝牙音频"
+            AudioDeviceInfo.TYPE_USB_DEVICE,
+            AudioDeviceInfo.TYPE_USB_HEADSET -> "USB 音频设备"
+            else -> ""
+        }
+    }
+
+    private fun closeLocked() {
+        if (!opened) return
+        val track = activeTrack
+        val thread = workerThread
+
+        running = false
+        started = false
+        paused = true
+        synchronized(cmdLock) {
+            cmdLock.notifyAll()
+        }
+        // 立刻 pause + flush 以解除音频线程中可能阻塞的 AudioTrack.write
+        if (track != null) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    (routingListener as? AudioRouting.OnRoutingChangedListener)?.let {
+                        track.removeOnRoutingChangedListener(it)
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+            routingListener = null
+            try {
+                track.pause()
+            } catch (_: Throwable) {
+            }
+            try {
+                track.flush()
+            } catch (_: Throwable) {
+            }
+        }
+
+        if (thread != null) {
+            try {
+                thread.join(2000)
+            } catch (_: Throwable) {
+            }
+        }
+        workerThread = null
+
+        if (track != null) {
+            try {
+                track.release()
+            } catch (_: Throwable) {
+            }
+        }
+        activeTrack = null
+        opened = false
+        drained = false
+        curChannel = 0
+        curRate = 0
+        curSourceRate = 0
+        curChannels = 0
+        curBits = 0
+        curEncCode = ENC_UNKNOWN
+        curIsDirect = false
+        curDeviceName = ""
+        pushState()
+    }
+
+    @JvmStatic
+    fun open(srcRate: Int, srcChans: Int, srcBits: Int, bassChannel: Int): Int {
+        synchronized(lifecycleLock) {
+            if (opened) closeLocked()
+            if (srcRate <= 0 || srcChans <= 0 || srcChans > 2 || bassChannel == 0) {
+                return ERR_INVALID_FORMAT
+            }
+            val channelMask = if (srcChans == 1) {
+                AudioFormat.CHANNEL_OUT_MONO
+            } else {
+                AudioFormat.CHANNEL_OUT_STEREO
+            }
+            val attrs = buildAudioAttributes()
+            val candidates = buildCandidates(srcBits)
+
+            var chosenTrack: AudioTrack? = null
+            var chosenCand: Candidate? = null
+            var chosenDirect = false
+
+            // Pass 1：优先选择系统明确支持 direct_pcm（DirectOutputThread）的高精度编码
+            for (cand in candidates) {
+                val fmt = try {
+                    AudioFormat.Builder()
+                        .setSampleRate(srcRate)
+                        .setChannelMask(channelMask)
+                        .setEncoding(cand.androidEncoding)
+                        .build()
+                } catch (_: Throwable) {
+                    continue
+                }
+                if (!isFormatDirectSupported(fmt, attrs)) continue
+                val t = tryBuildTrack(srcRate, channelMask, srcChans, cand, attrs)
+                if (t != null) {
+                    chosenTrack = t
+                    chosenCand = cand
+                    chosenDirect = true
+                    break
+                }
+            }
+
+            // Pass 2：若当前输出设备未声明 direct_pcm（如外放喇叭/部分蓝牙），
+            // 仍默认以音源原始采样率创建 AudioTrack，由系统音频策略决定实际输出采样率与路径。
+            if (chosenTrack == null) {
+                for (cand in candidates) {
+                    val t = tryBuildTrack(srcRate, channelMask, srcChans, cand, attrs)
+                    if (t != null) {
+                        chosenTrack = t
+                        chosenCand = cand
+                        val actualFmt = try {
+                            AudioFormat.Builder()
+                                .setSampleRate(t.sampleRate)
+                                .setChannelMask(channelMask)
+                                .setEncoding(cand.androidEncoding)
+                                .build()
+                        } catch (_: Throwable) {
+                            null
+                        }
+                        chosenDirect = actualFmt != null && isFormatDirectSupported(actualFmt, attrs)
+                        break
+                    }
+                }
+            }
+
+            val track = chosenTrack ?: return ERR_OPEN_FAILED
+            val cand = chosenCand ?: return ERR_OPEN_FAILED
+
+            // 防止异常 ROM 强行创建出与源采样率不同的 AudioTrack 导致播放变速；
+            // 若系统拒绝源采样率则返回失败，由 Dart 自动回退到 BASS 共享输出重采样。
+            val actualRate = track.sampleRate
+            if (actualRate != srcRate) {
+                Log.w(TAG, "AudioTrack rate mismatch: requested=$srcRate actual=$actualRate")
+                try {
+                    track.release()
+                } catch (_: Throwable) {
+                }
+                return ERR_OPEN_FAILED
+            }
+
+            activeTrack = track
+            curChannel = bassChannel
+            curSourceRate = srcRate
+            curRate = actualRate
+            curChannels = srcChans
+            curBits = cand.bits
+            curEncCode = cand.encCode
+            curAndroidEnc = cand.androidEncoding
+            curBytesPerSample = cand.bytesPerSample
+            curIsDirect = chosenDirect
+            curDeviceName = readRoutedDeviceName(track)
+            opened = true
+            running = true
+            started = false
+            paused = true
+            drained = false
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                val listener = AudioRouting.OnRoutingChangedListener { routing ->
+                    val t = routing as? AudioTrack ?: return@OnRoutingChangedListener
+                    if (t !== activeTrack) return@OnRoutingChangedListener
+                    val newName = readRoutedDeviceName(t)
+                    val fmt = try {
+                        AudioFormat.Builder()
+                            .setSampleRate(curRate)
+                            .setChannelMask(channelMask)
+                            .setEncoding(curAndroidEnc)
+                            .build()
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    val newDirect = fmt != null && isFormatDirectSupported(fmt, attrs)
+                    if (newName != curDeviceName || newDirect != curIsDirect) {
+                        curDeviceName = newName
+                        curIsDirect = newDirect
+                        routingRev++
+                        pushState()
+                    }
+                }
+                routingListener = listener
+                try {
+                    track.addOnRoutingChangedListener(listener, mainHandler)
+                } catch (_: Throwable) {
+                }
+            }
+
+            pushState()
+
+            val t = Thread({ audioLoop(track) }, "CorianderDirectPcm")
+            workerThread = t
+            t.start()
+
+            Log.i(
+                TAG,
+                "opened DirectPCM ${curRate}Hz/${curChannels}ch/${curBits}bit " +
+                    "enc=${curEncCode} direct=$curIsDirect device=$curDeviceName"
+            )
+            return OK
+        }
+    }
+
+    @JvmStatic
+    fun start(): Int {
+        synchronized(lifecycleLock) {
+            if (!opened) return ERR_NOT_OPEN
+            val track = activeTrack ?: return ERR_NOT_OPEN
+            paused = false
+            started = true
+            drained = false
+            try {
+                track.play()
+            } catch (e: Throwable) {
+                Log.w(TAG, "AudioTrack.play failed: ${e.message}")
+                return ERR_OPEN_FAILED
+            }
+            if (curDeviceName.isEmpty()) {
+                val dev = readRoutedDeviceName(track)
+                if (dev.isNotEmpty()) curDeviceName = dev
+            }
+            synchronized(cmdLock) {
+                cmdLock.notifyAll()
+            }
+            pushState()
+            return OK
+        }
+    }
+
+    @JvmStatic
+    fun pause(): Int {
+        synchronized(lifecycleLock) {
+            if (!opened) return ERR_NOT_OPEN
+            val track = activeTrack ?: return ERR_NOT_OPEN
+            paused = true
+            try {
+                track.pause()
+            } catch (e: Throwable) {
+                Log.w(TAG, "AudioTrack.pause failed: ${e.message}")
+            }
+            synchronized(cmdLock) {
+                cmdLock.notifyAll()
+            }
+            pushState()
+            return OK
+        }
+    }
+
+    private fun runSyncCommandLocked(type: Int, chArg: Int, seekArg: Double): Int {
+        if (!opened) return ERR_NOT_OPEN
+        val track = activeTrack
+        // 立刻暂停并清空硬件缓冲，既消除旧音尾音，又瞬间唤醒阻塞中的 AudioTrack.write
+        if (track != null) {
+            try {
+                track.pause()
+            } catch (_: Throwable) {
+            }
+            try {
+                track.flush()
+            } catch (_: Throwable) {
+            }
+        }
+        val targetSeq: Int
+        synchronized(cmdLock) {
+            cmdType = type
+            cmdChannelArg = chArg
+            cmdSeekArg = seekArg
+            cmdSeq++
+            targetSeq = cmdSeq
+            cmdLock.notifyAll()
+            val deadline = System.currentTimeMillis() + 2000L
+            while (running && cmdAckSeq < targetSeq) {
+                val rem = deadline - System.currentTimeMillis()
+                if (rem <= 0L) break
+                try {
+                    cmdLock.wait(rem)
+                } catch (_: InterruptedException) {
+                    break
+                }
+            }
+            return cmdResult
+        }
+    }
+
+    @JvmStatic
+    fun seek(seconds: Double): Int {
+        synchronized(lifecycleLock) {
+            if (!opened) return ERR_NOT_OPEN
+            if (seconds.isNaN() || seconds.isInfinite() || seconds < 0.0) {
+                return ERR_INVALID_FORMAT
+            }
+            return runSyncCommandLocked(CMD_SEEK, 0, seconds)
+        }
+    }
+
+    @JvmStatic
+    fun setChannel(bassChannel: Int): Int {
+        synchronized(lifecycleLock) {
+            if (!opened) return ERR_NOT_OPEN
+            return runSyncCommandLocked(CMD_SET_CHANNEL, bassChannel, 0.0)
+        }
+    }
+
+    @JvmStatic
+    fun close() {
+        synchronized(lifecycleLock) {
+            closeLocked()
+        }
+    }
+
+    private fun audioLoop(track: AudioTrack) {
+        try {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+        } catch (_: Throwable) {
+        }
+
+        val channels = curChannels
+        val encCode = curEncCode
+        val bytesPerSample = curBytesPerSample
+        val frameBytes = channels * bytesPerSample
+        val rate = curRate
+        // 每次拉取约 20ms 音频，兼顾低 CPU 占用与极速切歌/seek 响应
+        val chunkFrames = (rate / 50).coerceIn(256, 8192)
+        val outBuf = ByteArray(chunkFrames * frameBytes)
+
+        var eof = false
+        var framesWritten: Long = 0L
+        var drainDeadlineMs: Long = 0L
+
+        while (running) {
+            // 1. 优先响应同步控制命令（seek / setChannel）
+            var handledCmd = false
+            synchronized(cmdLock) {
+                if (cmdSeq > cmdAckSeq) {
+                    val type = cmdType
+                    val chArg = cmdChannelArg
+                    val seekArg = cmdSeekArg
+                    cmdType = CMD_NONE
+                    var res = OK
+                    if (type == CMD_SEEK) {
+                        val ch = curChannel
+                        res = if (ch != 0) nativeBassSeek(ch, seekArg) else ERR_NOT_OPEN
+                        if (res == OK) {
+                            eof = false
+                            drained = false
+                            framesWritten = 0L
+                            drainDeadlineMs = 0L
+                            if (!paused && started) {
+                                try {
+                                    track.play()
+                                } catch (_: Throwable) {
+                                }
+                            }
+                            pushState()
+                        }
+                    } else if (type == CMD_SET_CHANNEL) {
+                        curChannel = chArg
+                        eof = false
+                        drained = false
+                        framesWritten = 0L
+                        drainDeadlineMs = 0L
+                        if (chArg != 0 && !paused && started) {
+                            try {
+                                track.play()
+                            } catch (_: Throwable) {
+                            }
+                        }
+                        pushState()
+                    }
+                    cmdResult = res
+                    cmdAckSeq = cmdSeq
+                    cmdLock.notifyAll()
+                    handledCmd = true
+                }
+            }
+            if (handledCmd) continue
+
+            // 2. 暂停或无解码通道时休眠等待唤醒
+            val ch = curChannel
+            if (paused || !started || ch == 0) {
+                synchronized(cmdLock) {
+                    if (running && cmdSeq == cmdAckSeq && (paused || !started || curChannel == 0)) {
+                        try {
+                            cmdLock.wait(50)
+                        } catch (_: InterruptedException) {
+                        }
+                    }
+                }
+                continue
+            }
+
+            // 3. EOF 后等待硬件缓冲区平稳排空，再通知 Dart 切下一曲
+            if (eof) {
+                if (!drained) {
+                    val head = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+                    val now = System.currentTimeMillis()
+                    if (drainDeadlineMs == 0L) {
+                        val remFrames = (framesWritten - head).coerceIn(0L, rate.toLong())
+                        val remMs = (remFrames * 1000L) / rate.toLong()
+                        drainDeadlineMs = now + remMs.coerceAtMost(280L) + 60L
+                    }
+                    if (head >= framesWritten || now >= drainDeadlineMs) {
+                        drained = true
+                        pushState()
+                    }
+                }
+                synchronized(cmdLock) {
+                    if (running && cmdSeq == cmdAckSeq) {
+                        try {
+                            cmdLock.wait(20)
+                        } catch (_: InterruptedException) {
+                        }
+                    }
+                }
+                continue
+            }
+
+            // 4. 从 BASS 拉取 Float PCM 并在 C 层无分配打包为目标编码
+            val gotBytes = nativeBassDecode(ch, outBuf, encCode, channels, chunkFrames)
+            if (gotBytes < 0) {
+                eof = true
+                drainDeadlineMs = 0L
+                continue
+            }
+            if (gotBytes == 0) {
+                // 网络流暂时缓冲中，短暂休眠避免空转
+                synchronized(cmdLock) {
+                    if (running && cmdSeq == cmdAckSeq) {
+                        try {
+                            cmdLock.wait(10)
+                        } catch (_: InterruptedException) {
+                        }
+                    }
+                }
+                continue
+            }
+
+            // 5. 写入 AudioTrack（遇到暂停/切歌/seek 时立即中断本次写循环）
+            var offset = 0
+            while (offset < gotBytes && running && !paused && cmdSeq == cmdAckSeq) {
+                val written = try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        track.write(outBuf, offset, gotBytes - offset, AudioTrack.WRITE_BLOCKING)
+                    } else {
+                        track.write(outBuf, offset, gotBytes - offset)
+                    }
+                } catch (_: Throwable) {
+                    -1
+                }
+                if (written <= 0) {
+                    if (written == AudioTrack.ERROR_DEAD_OBJECT) {
+                        routingRev++
+                        pushState()
+                        synchronized(cmdLock) {
+                            if (running && cmdSeq == cmdAckSeq) {
+                                try {
+                                    cmdLock.wait(50)
+                                } catch (_: InterruptedException) {
+                                }
+                            }
+                        }
+                    }
+                    break
+                }
+                offset += written
+                framesWritten += (written / frameBytes).toLong()
+            }
+            if (curDeviceName.isEmpty() && framesWritten > 0L) {
+                val dev = readRoutedDeviceName(track)
+                if (dev.isNotEmpty()) {
+                    curDeviceName = dev
+                    pushState()
+                }
+            }
+        }
+    }
+}

@@ -1,4 +1,5 @@
 import 'package:coriander_player/play_service/audio_output_bridge.dart';
+import 'package:coriander_player/src/bass/direct_pcm.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -133,6 +134,69 @@ void main() {
         ),
         384000,
       );
+    });
+  });
+
+  group('DirectPcmStatus', () {
+    test('编码文案与命中直出摘要格式正确', () {
+      const s24 = DirectPcmStatus(
+        rate: 96000,
+        sourceRate: 96000,
+        channels: 2,
+        bitDepth: 24,
+        encoding: kDirectPcmEncPcm24,
+        isDirect: true,
+        deviceName: 'USB DAC',
+      );
+      expect(s24.rateLabel, '96 kHz');
+      expect(s24.encodingLabel, '24-bit PCM');
+      expect(s24.summary, '高清直出 (Direct PCM)：已命中 Direct PCM 直出 · 96 kHz / 24-bit PCM · USB DAC');
+
+      const sFloat = DirectPcmStatus(
+        rate: 44100,
+        sourceRate: 44100,
+        channels: 2,
+        bitDepth: 32,
+        encoding: kDirectPcmEncPcmFloat,
+        isDirect: false,
+        deviceName: '',
+      );
+      expect(sFloat.rateLabel, '44.1 kHz');
+      expect(sFloat.encodingLabel, '32-bit Float');
+      expect(sFloat.summary, '高清直出 (Direct PCM)：系统托管输出 · 44.1 kHz / 32-bit Float');
+    });
+
+    test('相等性与 hashCode 正确比较所有字段', () {
+      const a = DirectPcmStatus(
+        rate: 192000,
+        sourceRate: 192000,
+        channels: 2,
+        bitDepth: 32,
+        encoding: kDirectPcmEncPcm32,
+        isDirect: true,
+        deviceName: 'Hi-Fi DAC',
+      );
+      const b = DirectPcmStatus(
+        rate: 192000,
+        sourceRate: 192000,
+        channels: 2,
+        bitDepth: 32,
+        encoding: kDirectPcmEncPcm32,
+        isDirect: true,
+        deviceName: 'Hi-Fi DAC',
+      );
+      const c = DirectPcmStatus(
+        rate: 192000,
+        sourceRate: 192000,
+        channels: 2,
+        bitDepth: 32,
+        encoding: kDirectPcmEncPcm32,
+        isDirect: false,
+        deviceName: 'Hi-Fi DAC',
+      );
+      expect(a, equals(b));
+      expect(a.hashCode, equals(b.hashCode));
+      expect(a, isNot(equals(c)));
     });
   });
 }

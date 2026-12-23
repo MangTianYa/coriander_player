@@ -10,6 +10,7 @@ import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/play_service/system_volume_bridge.dart';
 import 'package:coriander_player/play_service/usb_exclusive_bridge.dart';
 import 'package:coriander_player/src/bass/bass_player.dart';
+import 'package:coriander_player/src/bass/direct_pcm.dart';
 import 'package:coriander_player/src/bass/usb_exclusive_format.dart';
 import 'package:coriander_player/src/rust/api/smtc_flutter.dart';
 import 'package:coriander_player/theme_provider.dart';
@@ -93,6 +94,8 @@ class PlaybackService extends ChangeNotifier {
     _player.setLoopCurrent(_pref.playMode == PlayMode.singleLoop);
     // 恢复 USB 独占音量方式（数字音量 / DAC 硬件音量）。
     _player.setUsbDigitalVolume(_pref.androidUsbDigitalVolume);
+    // 监听 Direct PCM 路由与协商状态变化
+    _player.onDirectPcmStateChanged = _updateDirectPcmStatus;
   }
 
   final _player = BassPlayer();
@@ -103,6 +106,14 @@ class PlaybackService extends ChangeNotifier {
 
   /// 当前 USB 独占输出状态（DAC 名称 / 采样率 / 位深 / 硬件音量）；未启用为 null。
   final ValueNotifier<UsbExclusiveStatus?> usbStatus = ValueNotifier(null);
+
+  /// 当前安卓高清直出（Direct PCM）实时状态；未启用或未打开时为 null。
+  final ValueNotifier<DirectPcmStatus?> directPcmStatus = ValueNotifier(null);
+
+  void _updateDirectPcmStatus() {
+    directPcmStatus.value = _player.directPcmStatus;
+    _sharedOutputRate.value = _player.sharedOutputRate;
+  }
 
   /// USB 设备接入 / 拔出时自增，供设置页刷新设备列表与状态。
   final ValueNotifier<int> usbDevicesRevision = ValueNotifier(0);
@@ -217,6 +228,7 @@ class PlaybackService extends ChangeNotifier {
     await _player.useExclusiveMode(exclusive);
     // 若独占启动失败自动回退到共享模式，同步真实状态
     _exclusiveMode.value = _player.exclusiveMode;
+    _updateDirectPcmStatus();
   }
 
   /// 安卓 USB 独占开关：先通过 Kotlin 桥打开设备拿 fd，再交给 [BassPlayer]。
@@ -230,10 +242,12 @@ class PlaybackService extends ChangeNotifier {
       if (!r.ok) {
         showTextOnSnackBar(r.errorText);
         _exclusiveMode.value = _player.exclusiveMode;
+        _updateDirectPcmStatus();
         return;
       }
       final ok = await _player.useExclusiveMode(true, usbFd: r.fd);
       _exclusiveMode.value = _player.exclusiveMode;
+      _updateDirectPcmStatus();
       if (!ok) {
         // 启动失败（已回退共享输出）：释放设备并清除偏好
         await _usbBridge.release();
@@ -252,6 +266,7 @@ class PlaybackService extends ChangeNotifier {
         _player.setUsbHwVolume(_player.volumeDsp);
       }
       _updateUsbStatus();
+      _updateDirectPcmStatus();
       return;
     }
 
@@ -268,6 +283,7 @@ class PlaybackService extends ChangeNotifier {
       },
     );
     _exclusiveMode.value = _player.exclusiveMode;
+    _updateDirectPcmStatus();
     if (_exclusiveMode.value) return; // 切换失败保持独占
     if (_usbBridge.isOpen) {
       // 兜底：极端情况下（BassPlayer 未进入退出流程）确保设备连接已释放
@@ -327,10 +343,12 @@ class PlaybackService extends ChangeNotifier {
       // 保持偏好：设置页显示「待连接 USB DAC」，用户插上后可直接开启
       LOGGER.i("[usb exclusive] startup restore skipped: ${r.error}");
       _updateUsbStatus();
+      _updateDirectPcmStatus();
       return;
     }
     final ok = await _player.useExclusiveMode(true, usbFd: r.fd);
     _exclusiveMode.value = _player.exclusiveMode;
+    _updateDirectPcmStatus();
     if (!ok) {
       await _usbBridge.release();
       _exclusiveMode.value = false;
@@ -433,7 +451,7 @@ class PlaybackService extends ChangeNotifier {
           _player.sharedDirectOutput) {
         _player.reapplySharedDirectOutput();
       }
-      _sharedOutputRate.value = _player.sharedOutputRate;
+      _updateDirectPcmStatus();
     });
   }
 
@@ -450,6 +468,7 @@ class PlaybackService extends ChangeNotifier {
     if (wasExclusive && !event.isActiveDevice) return;
     _player.onUsbDeviceDetached();
     _exclusiveMode.value = _player.exclusiveMode;
+    _updateDirectPcmStatus();
     usbStatus.value = null;
     if (wasExclusive) {
       _pref.androidUsbExclusive = false;
@@ -508,7 +527,7 @@ class PlaybackService extends ChangeNotifier {
     }
     final ok = _player.setAndroidOutput(mode);
     _androidOutput.value = _player.androidOutput;
-    _sharedOutputRate.value = _player.sharedOutputRate;
+    _updateDirectPcmStatus();
     if (ok) {
       _pref.androidOutput = _player.androidOutput;
       await AppPreference.instance.save();
@@ -694,6 +713,7 @@ class PlaybackService extends ChangeNotifier {
           final wantExclusive = _player.exclusiveMode;
           _player.start();
           _exclusiveMode.value = _player.exclusiveMode;
+          _updateDirectPcmStatus();
           _handleStartResult(wantedExclusive: wantExclusive);
           _smtc.updateState(state: SMTCState.playing);
         } else {
@@ -704,10 +724,14 @@ class PlaybackService extends ChangeNotifier {
         final wantExclusive = _player.exclusiveMode;
         _player.start();
         _exclusiveMode.value = _player.exclusiveMode;
+        _updateDirectPcmStatus();
         _handleStartResult(wantedExclusive: wantExclusive);
         _smtc.updateState(state: SMTCState.playing);
       }
-      if (Platform.isAndroid) _updateUsbStatus();
+      if (Platform.isAndroid) {
+        _updateUsbStatus();
+        _updateDirectPcmStatus();
+      }
       _sharedOutputRate.value = _player.sharedOutputRate;
 
       _smtc.updateDisplay(
@@ -1078,6 +1102,7 @@ class PlaybackService extends ChangeNotifier {
       final wantExclusive = _player.exclusiveMode;
       _player.start();
       _exclusiveMode.value = _player.exclusiveMode;
+      _updateDirectPcmStatus();
       _handleStartResult(wantedExclusive: wantExclusive);
       _smtc.updateState(state: SMTCState.playing);
       playService.desktopLyricService.canSendMessage.then((canSend) {

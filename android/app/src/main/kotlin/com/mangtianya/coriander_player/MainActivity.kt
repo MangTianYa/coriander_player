@@ -210,6 +210,8 @@ class MainActivity : FlutterFragmentActivity() {
             applicationContext,
             MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "coriander_player/usb")
         )
+        // 高清直出（Direct PCM）：注册 AudioTrack 原生输出桥接（早于 Dart 初始化）
+        DirectPcmEngine.ensureNativeInit(applicationContext)
         // 系统媒体音量（STREAM_MUSIC）：供独占模式数字音量与手机音量键双向同步
         setupSystemVolumeChannel(flutterEngine)
         // 共享输出设备信息：供非独占直通输出按源采样率请求系统 direct 输出
@@ -443,6 +445,12 @@ class MainActivity : FlutterFragmentActivity() {
         // 先销毁 FlutterEngine（终止 Dart isolate），再释放进程级全局的 BASS 资源，
         // 避免 Dart 侧在 BASS 释放期间并发调用原生接口。
         super.onDestroy()
+        // 高清直出（Direct PCM）：先停 AudioTrack 播放线程并释放音轨，再释放进程级全局 BASS 资源
+        try {
+            DirectPcmEngine.close()
+        } catch (e: Throwable) {
+            android.util.Log.w("CorianderPlayer", "direct pcm close failed: ${e.message}")
+        }
         // USB 独占：先停 native 等时引擎线程并释放接口，再释放进程级全局 BASS 资源
         try {
             UsbExclusiveBridge.shutdown()

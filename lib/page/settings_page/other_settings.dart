@@ -14,6 +14,7 @@ import 'package:coriander_player/play_service/auto_tag_service.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/play_service/usb_exclusive_bridge.dart';
 import 'package:coriander_player/src/bass/bass_player.dart';
+import 'package:coriander_player/src/bass/direct_pcm.dart';
 import 'package:coriander_player/src/bass/usb_exclusive_format.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -72,77 +73,80 @@ class AndroidOutputControl extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final playbackService = PlayService.instance.playbackService;
 
-    return ValueListenableBuilder<AndroidAudioOutput>(
-      valueListenable: playbackService.androidOutput,
-      builder: (context, mode, _) {
-        return ValueListenableBuilder<bool>(
-          valueListenable: playbackService.exclusiveMode,
-          builder: (context, exclusive, _) {
-            return ValueListenableBuilder<int>(
-              valueListenable: playbackService.sharedOutputRate,
-              builder: (context, rate, _) {
-                final String subtitle;
-                if (exclusive) {
-                  subtitle = "USB 独占期间不可切换共享输出后端";
-                } else if (mode == AndroidAudioOutput.direct) {
-                  subtitle = rate > 0
-                      ? "直通输出：当前请求 $rate Hz（按源采样率请求系统 direct 输出）"
-                      : "直通输出（仅安卓）：按源采样率请求系统 direct 输出；需连接 USB DAC，源采样率与混音器一致或设备不支持时自动回退系统混音";
-                } else {
-                  subtitle = "切换安卓音频输出后端，立即生效并自动保存";
-                }
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 10.0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        "音频输出模式",
-                        style: TextStyle(
-                          color: scheme.onSurface,
-                          fontSize: SaltTokens.bodySize,
-                          fontWeight: FontWeight.w500,
-                        ),
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        playbackService.androidOutput,
+        playbackService.exclusiveMode,
+        playbackService.sharedOutputRate,
+        playbackService.directPcmStatus,
+      ]),
+      builder: (context, _) {
+        final mode = playbackService.androidOutput.value;
+        final exclusive = playbackService.exclusiveMode.value;
+        final rate = playbackService.sharedOutputRate.value;
+        final DirectPcmStatus? dpStatus =
+            playbackService.directPcmStatus.value;
+        final String subtitle;
+        if (exclusive) {
+          subtitle = "USB 独占期间不可切换共享输出后端";
+        } else if (mode == AndroidAudioOutput.direct) {
+          if (dpStatus != null) {
+            subtitle = dpStatus.summary;
+          } else if (rate > 0) {
+            subtitle = "高清直出 (Direct PCM)：当前请求 $rate Hz，实际输出采样率由系统决定";
+          } else {
+            subtitle = "高清直出 (Direct PCM)：默认请求音源采样率，实际输出采样率由系统决定";
+          }
+        } else {
+          subtitle = "切换安卓音频输出后端，立即生效并自动保存";
+        }
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10.0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                "音频输出模式",
+                style: TextStyle(
+                  color: scheme.onSurface,
+                  fontSize: SaltTokens.bodySize,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(height: 2.0),
+              Text(
+                subtitle,
+                style: TextStyle(
+                  color: scheme.onSurfaceVariant,
+                  fontSize: SaltTokens.subTextSize,
+                  height: 1.35,
+                ),
+              ),
+              const SizedBox(height: 10.0),
+              SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<AndroidAudioOutput>(
+                  showSelectedIcon: false,
+                  expandedInsets: EdgeInsets.zero,
+                  segments: [
+                    for (final item in AndroidAudioOutput.values)
+                      ButtonSegment<AndroidAudioOutput>(
+                        value: item,
+                        label: Text(item.label),
                       ),
-                      const SizedBox(height: 2.0),
-                      Text(
-                        subtitle,
-                        style: TextStyle(
-                          color: scheme.onSurfaceVariant,
-                          fontSize: SaltTokens.subTextSize,
-                          height: 1.35,
-                        ),
-                      ),
-                      const SizedBox(height: 10.0),
-                      SizedBox(
-                        width: double.infinity,
-                        child: SegmentedButton<AndroidAudioOutput>(
-                          showSelectedIcon: false,
-                          expandedInsets: EdgeInsets.zero,
-                          segments: [
-                            for (final item in AndroidAudioOutput.values)
-                              ButtonSegment<AndroidAudioOutput>(
-                                value: item,
-                                label: Text(item.label),
-                              ),
-                          ],
-                          selected: {mode},
-                          onSelectionChanged: exclusive
-                              ? null
-                              : (selection) async {
-                                  final target = selection.first;
-                                  if (target == mode) return;
-                                  await playbackService
-                                      .setAndroidOutput(target);
-                                },
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              },
-            );
-          },
+                  ],
+                  selected: {mode},
+                  onSelectionChanged: exclusive
+                      ? null
+                      : (selection) async {
+                          final target = selection.first;
+                          if (target == mode) return;
+                          await playbackService.setAndroidOutput(target);
+                        },
+                ),
+              ),
+            ],
+          ),
         );
       },
     );

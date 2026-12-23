@@ -7,6 +7,7 @@ import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/play_service/audio_output_bridge.dart';
 import 'package:coriander_player/src/bass/bass_mix.dart' as BASS_MIX;
 import 'package:coriander_player/src/bass/bass_wasapi.dart' as BASS;
+import 'package:coriander_player/src/bass/direct_pcm.dart';
 import 'package:coriander_player/src/bass/exclusive_format.dart';
 import 'package:coriander_player/src/bass/usb_exclusive.dart';
 import 'package:coriander_player/src/bass/usb_exclusive_format.dart';
@@ -48,8 +49,8 @@ enum AndroidAudioOutput {
   /// OpenSL ES
   opensles,
 
-  /// Direct（仅安卓，实验性）：按源采样率请求系统 direct 输出，
-  /// 绕过 AudioFlinger MixerThread 重采样（底层使用 AAudio 后端）。
+  /// Direct（高清直出 Direct PCM，仅安卓）：BASS 纯解码 + 原生 AudioTrack，
+  /// 默认请求音源原始采样率与高精度位深，实际输出采样率与路由由系统决定。
   direct,
 
   /// AudioTrack
@@ -117,6 +118,24 @@ class BassPlayer {
   /// 安卓 USB 独占输出（位完美）的 native 封装；仅 Android 加载，缺失时为 null。
   AndroidUsbExclusiveOutput? _usbExclusive;
 
+  /// 安卓高清直出（Direct PCM）原生 AudioTrack 封装；仅 Android 加载，缺失时为 null。
+  AndroidDirectPcmOutput? _directPcm;
+
+  /// Direct PCM 引擎是否已成功 `direct_pcm_open`（暂停时仍为 true）。
+  bool _directPcmOpened = false;
+  int _directPcmRate = 0;
+  int _directPcmChannels = 0;
+  int _directPcmBits = 0;
+  int _directPcmRoutingRev = 0;
+  DirectPcmStatus? _lastDirectPcmSnapshot;
+
+  /// 当前曲目因系统拒绝该采样率的 AudioTrack 而临时回退到 BASS 共享输出时为 true；
+  /// 切歌或切换输出后端时自动复位，下一曲继续尝试 Direct PCM。
+  bool _directPcmTrackFallback = false;
+
+  /// Direct PCM 路由或协商状态发生变化时通知上层刷新界面。
+  void Function()? onDirectPcmStateChanged;
+
   /// USB 独占引擎是否已成功 `usb_open`（暂停时仍为 true）。
   bool _usbExclusiveOpened = false;
 
@@ -160,6 +179,21 @@ class BassPlayer {
   /// 当前是否处于非独占直通输出模式（仅安卓的 Direct 输出后端）。
   bool get sharedDirectOutput =>
       Platform.isAndroid && androidOutput == AndroidAudioOutput.direct;
+
+  /// 当前是否实际走原生 AudioTrack Direct PCM 引擎（而非旧 BASS 共享回退）。
+  bool get _useDirectPcmEngine =>
+      Platform.isAndroid &&
+      !exclusiveMode &&
+      androidOutput == AndroidAudioOutput.direct &&
+      !_directPcmTrackFallback &&
+      (_directPcm?.isAvailable ?? false);
+
+  /// 当前 BASS 通道是否以纯解码模式（BASS_STREAM_DECODE）创建。
+  bool get _usesDecodeChannel => exclusiveMode || _useDirectPcmEngine;
+
+  /// 当前 Direct PCM 激活状态快照；未启用或未打开时为 null。
+  DirectPcmStatus? get directPcmStatus =>
+      (_useDirectPcmEngine && _directPcmOpened) ? _directPcm?.snapshot() : null;
 
   /// 当前共享输出请求的采样率（0 = 设备原生采样率）。
   int _sharedOutputRate = 0;
@@ -225,6 +259,21 @@ class BassPlayer {
       return PlayerState.playing;
     }
 
+    if (_useDirectPcmEngine) {
+      final active = _bass.BASS_ChannelIsActive(_fstream!);
+      if (!_directPcmOpened) {
+        return active == BASS.BASS_ACTIVE_STOPPED
+            ? PlayerState.stopped
+            : PlayerState.paused;
+      }
+      final dp = _directPcm!;
+      if (!dp.isStarted) return PlayerState.paused;
+      if (active == BASS.BASS_ACTIVE_STOPPED) {
+        return dp.isDrained ? PlayerState.stopped : PlayerState.playing;
+      }
+      return PlayerState.playing;
+    }
+
     switch (_bass.BASS_ChannelIsActive(_fstream!)) {
       case BASS.BASS_ACTIVE_STOPPED:
         return PlayerState.stopped;
@@ -275,6 +324,23 @@ class BassPlayer {
     timer = Timer.periodic(
       const Duration(milliseconds: 50),
       (timer) {
+        if (_useDirectPcmEngine && _directPcmOpened) {
+          final dp = _directPcm;
+          if (dp != null) {
+            final rev = dp.routingRevision;
+            if (rev != _directPcmRoutingRev) {
+              _directPcmRoutingRev = rev;
+              reapplySharedDirectOutput();
+            } else {
+              final snap = dp.snapshot();
+              if (snap != _lastDirectPcmSnapshot) {
+                _lastDirectPcmSnapshot = snap;
+                onDirectPcmStateChanged?.call();
+              }
+            }
+          }
+        }
+
         final state = playerState;
 
         // 仅在播放中、进度变化（拖动/跳转）或状态变化时推送进度；
@@ -410,7 +476,8 @@ class BassPlayer {
   }
 
   /// 当前共享输出请求的采样率（0 表示设备原生采样率）。
-  int get sharedOutputRate => _sharedOutputRate;
+  int get sharedOutputRate =>
+      (_useDirectPcmEngine && _directPcmOpened) ? _directPcmRate : _sharedOutputRate;
 
   /// 当前 USB 输出设备名称（未连接为空）。
   String get sharedOutputDeviceName => _sharedUsbName;
@@ -436,9 +503,31 @@ class BassPlayer {
     );
   }
 
-  /// USB DAC 热插拔后重新评估当前正在播放/暂停的本地曲目是否需要切换 Direct 采样率。
+  /// 路由切换（插拔 USB DAC / 耳机 / 蓝牙）后重新评估 Direct 输出：
+  /// - 原生 Direct PCM 模式：保留当前 BASS 解码通道与精确字节位置，重建 AudioTrack
+  ///   让新路由设备重新协商 direct_pcm（本地与 Jellyfin 远程流均无缝生效）；
+  /// - 旧 BASS 回退模式：按新设备信息重新评估输出采样率。
   void reapplySharedDirectOutput() {
     if (!Platform.isAndroid || exclusiveMode || !sharedDirectOutput) return;
+    if (_useDirectPcmEngine) {
+      if (!_directPcmOpened || _fstream == null) return;
+      final prevState = playerState;
+      final wasPlaying = prevState == PlayerState.playing ||
+          prevState == PlayerState.stalled ||
+          prevState == PlayerState.pausedDevice;
+      _closeDirectPcmOutput();
+      if (wasPlaying) {
+        try {
+          _startAndroidDirectPcm();
+        } catch (err, trace) {
+          LOGGER.w("[direct pcm] reapply failed: $err", stackTrace: trace);
+          _fallbackDirectPcmTrack(reason: err);
+        }
+      } else {
+        onDirectPcmStateChanged?.call();
+      }
+      return;
+    }
     final h = _fstream;
     final lastPath = _fPath;
     if (h == null || lastPath == null || _fIsUrl) {
@@ -507,14 +596,14 @@ class BassPlayer {
 
   void _initAndroidOutput() {
     _sharedOutputRate = 0;
-    if (exclusiveMode) {
-      // USB 独占：BASS 只做解码，使用无声设备（device=0），避免占用系统音频输出；
-      // PCM 由 native 等时引擎经 usbfs 直接发往 DAC。
+    if (_usesDecodeChannel) {
+      // USB 独占 / 高清直出（Direct PCM）：BASS 只做纯解码，使用无声设备（device=0），
+      // 避免占用多余的系统音频流；PCM 由 native 引擎直接输出。
       if (_bass.BASS_Init(0, 48000, 0, ffi.nullptr, ffi.nullptr) == 0) {
         var code = _bass.BASS_ErrorGetCode();
         if (code == BASS.BASS_ERROR_ALREADY) {
           LOGGER.w(
-            "[bass android usb] output already initialized, freeing stale streams and retrying",
+            "[bass android decode] output already initialized, freeing stale streams and retrying",
           );
           _bass.BASS_Free();
           if (_bass.BASS_Init(0, 48000, 0, ffi.nullptr, ffi.nullptr) != 0) {
@@ -522,7 +611,7 @@ class BassPlayer {
           }
           code = _bass.BASS_ErrorGetCode();
         }
-        throw FormatException("安卓 USB 独占初始化失败（无声设备，错误码 $code）。");
+        throw FormatException("安卓音频解码设备初始化失败（无声设备，错误码 $code）。");
       }
       return;
     }
@@ -584,6 +673,8 @@ class BassPlayer {
     }
 
     try {
+      _closeDirectPcmOutput();
+      _directPcmTrackFallback = false;
       if (_fstream != null) {
         _positionUpdater?.cancel();
         freeFStream();
@@ -644,10 +735,14 @@ class BassPlayer {
         }
       }
 
-      // USB 独占原生库（libcoriander_usb.so）：缺失时不影响共享输出
+      // USB 独占与高清直出（Direct PCM）原生库（libcoriander_usb.so）
       _usbExclusive = AndroidUsbExclusiveOutput.load();
       if (_usbExclusive == null) {
         LOGGER.w("[usb exclusive] libcoriander_usb.so 不可用，USB 独占功能禁用");
+      }
+      _directPcm = AndroidDirectPcmOutput.load();
+      if (_directPcm == null) {
+        LOGGER.w("[direct pcm] libcoriander_usb.so 不可用，Direct PCM 将回退 BASS 共享输出");
       }
     } else {
       final bassLibPath = path.join(
@@ -833,6 +928,8 @@ class BassPlayer {
       _positionUpdater?.cancel();
       _positionUpdater = null;
       _closeUsbOutput();
+      _closeDirectPcmOutput();
+      _directPcmTrackFallback = false;
       if (_fstream != null) {
         freeFStream();
         _fstream = null;
@@ -901,6 +998,18 @@ class BassPlayer {
       _positionUpdater?.cancel();
       _positionUpdater = null;
       freeFStream();
+      _fstream = null;
+    }
+    // 若上一曲临时回退了 BASS 共享输出，切新歌时恢复 Direct PCM 尝试
+    if (Platform.isAndroid &&
+        !exclusiveMode &&
+        androidOutput == AndroidAudioOutput.direct &&
+        _directPcmTrackFallback) {
+      _directPcmTrackFallback = false;
+      try {
+        _bass.BASS_Free();
+      } catch (_) {}
+      _bassInit();
     }
     final bool useUnicode = Platform.isWindows;
 
@@ -909,8 +1018,8 @@ class BassPlayer {
     final flags = BASS.BASS_SAMPLE_FLOAT |
         BASS.BASS_ASYNCFILE |
         (useUnicode ? BASS.BASS_UNICODE : 0);
-    final exclusiveFlags = flags | BASS.BASS_STREAM_DECODE;
-    final usedFlags = exclusiveMode ? exclusiveFlags : flags;
+    final decodeFlags = flags | BASS.BASS_STREAM_DECODE;
+    final usedFlags = _usesDecodeChannel ? decodeFlags : flags;
 
     int createLocalStream() {
       final p = useUnicode
@@ -928,11 +1037,11 @@ class BassPlayer {
           : path.toNativeUtf8().cast<ffi.Void>();
       final urlFlags =
           BASS.BASS_SAMPLE_FLOAT | (useUnicode ? BASS.BASS_UNICODE : 0);
-      final urlExclusiveFlags = urlFlags | BASS.BASS_STREAM_DECODE;
+      final urlDecodeFlags = urlFlags | BASS.BASS_STREAM_DECODE;
       final h = _bass.BASS_StreamCreateURL(
         pathPointer,
         0,
-        exclusiveMode ? urlExclusiveFlags : urlFlags,
+        _usesDecodeChannel ? urlDecodeFlags : urlFlags,
         ffi.nullptr,
         ffi.nullptr,
       );
@@ -942,13 +1051,12 @@ class BassPlayer {
 
     int handle = isUrl ? createUrlStream() : createLocalStream();
 
-    // 安卓非独占直通输出：按源采样率请求系统 direct 输出（避免 AudioFlinger 重采样）。
-    // 在创建流后即可读到真实采样率；需要改变输出采样率时重建 BASS 输出设备
-    // 并重新创建流（此时尚未开始播放，位置为 0，无断流风险）。
+    // 仅当原生 Direct PCM 引擎不可用时，保留旧 BASS 共享采样率协商回退路径。
     if (handle != 0 &&
         Platform.isAndroid &&
         !exclusiveMode &&
-        sharedDirectOutput) {
+        sharedDirectOutput &&
+        !_useDirectPcmEngine) {
       final freq = _channelFormat(handle).freq;
       final target = resolveSharedOutputRate(freq);
       if (target != _sharedOutputRate) {
@@ -965,6 +1073,7 @@ class BassPlayer {
       _applyLoopFlag();
       _applyVolume();
       _attachUsbChannel(handle);
+      _attachDirectPcmChannel(handle);
     } else {
       _fstream = null;
       _fPath = null;
@@ -1030,12 +1139,22 @@ class BassPlayer {
       _fstream = null;
       _fPath = null;
     }
+    if (Platform.isAndroid &&
+        !exclusiveMode &&
+        androidOutput == AndroidAudioOutput.direct &&
+        _directPcmTrackFallback) {
+      _directPcmTrackFallback = false;
+      try {
+        _bass.BASS_Free();
+      } catch (_) {}
+      _bassInit();
+    }
 
     final bool useUnicode = Platform.isWindows;
     final urlFlags =
         BASS.BASS_SAMPLE_FLOAT | (useUnicode ? BASS.BASS_UNICODE : 0);
-    final urlExclusiveFlags = urlFlags | BASS.BASS_STREAM_DECODE;
-    final usedFlags = exclusiveMode ? urlExclusiveFlags : urlFlags;
+    final urlDecodeFlags = urlFlags | BASS.BASS_STREAM_DECODE;
+    final usedFlags = _usesDecodeChannel ? urlDecodeFlags : urlFlags;
 
     final bassLibPath = _resolveBassLibPath();
     final url = path;
@@ -1070,11 +1189,12 @@ class BassPlayer {
       return;
     }
 
-    // 安卓非独占直通输出：网络流同样按源采样率协商输出采样率，避免被重采样。
+    // 仅当原生 Direct PCM 引擎不可用时，保留旧 BASS 共享采样率协商回退路径。
     if (handle != 0 &&
         Platform.isAndroid &&
         !exclusiveMode &&
-        sharedDirectOutput) {
+        sharedDirectOutput &&
+        !_useDirectPcmEngine) {
       final freq = _channelFormat(handle).freq;
       final target = resolveSharedOutputRate(freq);
       if (target != _sharedOutputRate) {
@@ -1099,6 +1219,7 @@ class BassPlayer {
       _applyLoopFlag();
       _applyVolume();
       _attachUsbChannel(handle);
+      _attachDirectPcmChannel(handle);
     } else {
       _fstream = null;
       _fPath = null;
@@ -1165,6 +1286,10 @@ class BassPlayer {
           : 1.0;
       final gain = (baseGain * _duckGain).clamp(0.0, 1.0).toDouble();
       _usbExclusive?.setGain(gain);
+    } else if (_useDirectPcmEngine) {
+      // 高清直出（Direct PCM）：响度由系统媒体音量控制，解码端保持 1.0（关闭平衡且无 duck
+      // 时位透明），开启音量平衡或短暂语音提示 duck 时施加对应增益。
+      effective = (_balanceGain * _duckGain).clamp(0.0, 16.0).toDouble();
     } else if (Platform.isAndroid) {
       // 共享输出：响度由系统媒体音量控制，解码端只保留音量平衡增益，
       // 不再叠加用户音量，避免「应用音量 × 系统音量」双重衰减。
@@ -1344,6 +1469,142 @@ class BassPlayer {
       "${_usbRate}Hz/${_usbChannels}ch/${_usbBitDepth}bit), reopening engine",
     );
     _closeUsbOutput(handback: false);
+  }
+
+  // ---------------------------------------------------------------------
+  // 安卓高清直出（Direct PCM · 原生 AudioTrack）
+  // ---------------------------------------------------------------------
+
+  void _attachDirectPcmChannel(int handle) {
+    if (!_useDirectPcmEngine || !_directPcmOpened) return;
+    final dp = _directPcm;
+    if (dp == null) return;
+    final fmt = _channelFormat(handle);
+    final freq = fmt.freq > 0 ? fmt.freq : 48000;
+    final chans = fmt.chans > 0 ? fmt.chans : 2;
+    if (freq == _directPcmRate &&
+        chans == _directPcmChannels &&
+        fmt.bits == _directPcmBits) {
+      final r = dp.setChannel(handle);
+      if (r != 0) {
+        LOGGER.w("[direct pcm] setChannel failed: $r");
+        _closeDirectPcmOutput();
+      }
+      return;
+    }
+    LOGGER.i(
+      "[direct pcm] source format changed "
+      "(${freq}Hz/${chans}ch/${fmt.bits}bit vs "
+      "${_directPcmRate}Hz/${_directPcmChannels}ch/${_directPcmBits}bit), reopening AudioTrack",
+    );
+    _closeDirectPcmOutput();
+  }
+
+  void _closeDirectPcmOutput() {
+    if (_directPcmOpened) {
+      final dp = _directPcm;
+      if (dp != null) {
+        try {
+          dp.setChannel(0);
+        } catch (err) {
+          LOGGER.w("[direct pcm] detach channel failed: $err");
+        }
+        try {
+          dp.close();
+        } catch (err) {
+          LOGGER.w("[direct pcm] close failed: $err");
+        }
+      }
+    }
+    _directPcmOpened = false;
+    _directPcmRate = 0;
+    _directPcmChannels = 0;
+    _directPcmBits = 0;
+    _lastDirectPcmSnapshot = null;
+  }
+
+  void _startAndroidDirectPcm() {
+    final dp = _directPcm;
+    if (dp == null || !dp.isAvailable) {
+      throw const FormatException("Direct PCM 原生引擎不可用");
+    }
+    if (!_directPcmOpened) {
+      final fmt = _channelFormat(_fstream!);
+      final freq = fmt.freq > 0 ? fmt.freq : 48000;
+      final chans = fmt.chans > 0 ? fmt.chans : 2;
+      final code = dp.open(
+        sourceRate: freq,
+        sourceChannels: chans,
+        sourceBits: fmt.bits,
+        bassChannel: _fstream!,
+      );
+      if (code != 0) {
+        throw FormatException("系统不支持该音源的 Direct PCM 输出（$freq Hz，错误码 $code）");
+      }
+      _directPcmOpened = true;
+      _directPcmRate = dp.rate;
+      _directPcmChannels = dp.channels;
+      _directPcmBits = fmt.bits;
+      _directPcmRoutingRev = dp.routingRevision;
+      _lastDirectPcmSnapshot = dp.snapshot();
+      LOGGER.i(
+        "[direct pcm] opened ${_directPcmRate}Hz/${_directPcmChannels}ch/"
+        "${dp.bitDepth}bit direct=${dp.isDirect} device=${dp.deviceName}",
+      );
+    }
+    final r = dp.start();
+    if (r != 0) {
+      throw FormatException("Direct PCM 启动失败（错误码 $r）");
+    }
+    _lastDirectPcmSnapshot = dp.snapshot();
+    onDirectPcmStateChanged?.call();
+    _playerStateStreamController.add(playerState);
+    _positionUpdater?.cancel();
+    _positionUpdater = _getPositionUpdater();
+  }
+
+  void _pauseAndroidDirectPcm() {
+    if (_directPcmOpened) {
+      final r = _directPcm?.pause() ?? 0;
+      if (r != 0) {
+        LOGGER.w("[direct pcm] pause failed: $r");
+      }
+    }
+    _positionUpdater?.cancel();
+    _positionUpdater = null;
+    _playerStateStreamController.add(playerState);
+    _emitPosition();
+  }
+
+  /// 当前曲目无法以 Direct PCM 打开（如老旧 ROM 拒绝超高采样率）时，
+  /// 临时回退到 BASS 共享输出无缝续播；下一曲自动重新尝试 Direct PCM。
+  void _fallbackDirectPcmTrack({Object? reason}) {
+    final lastPath = _fPath;
+    final lastUrl = _fIsUrl;
+    final lastPos = position;
+    _closeDirectPcmOutput();
+    if (_fstream != null) {
+      freeFStream();
+      _fstream = null;
+    }
+    _directPcmTrackFallback = true;
+    try {
+      try {
+        _bass.BASS_Free();
+      } catch (_) {}
+      _bassInit();
+      if (lastPath != null) {
+        setSource(lastPath, isUrl: lastUrl);
+        if (lastPos > 0) seek(lastPos);
+        start();
+      }
+    } catch (err, trace) {
+      LOGGER.e("[direct pcm fallback] restore failed: $err", stackTrace: trace);
+    }
+    onDirectPcmStateChanged?.call();
+    if (reason != null) {
+      LOGGER.w("[direct pcm] track fallback to BASS shared output: $reason");
+    }
   }
 
   /// 关闭 USB 独占引擎（join native 线程、切 alt 0），但**不**释放 Kotlin 设备连接。
@@ -1760,6 +2021,16 @@ class BassPlayer {
       }
     }
 
+    if (_useDirectPcmEngine) {
+      try {
+        return _startAndroidDirectPcm();
+      } catch (err, trace) {
+        LOGGER.e("[direct pcm] start failed: $err", stackTrace: trace);
+        _fallbackDirectPcmTrack(reason: err);
+        return;
+      }
+    }
+
     // 已经处于播放状态且轮询在运行时直接返回：
     // 重复 start() 会创建多个进度轮询定时器，未被取消的旧定时器会在曲目结束时
     // 重复发送 completed，导致「下一首刚响一下又切到再下一首」。
@@ -1804,6 +2075,10 @@ class BassPlayer {
     if (exclusiveMode) {
       if (Platform.isAndroid) return _pauseAndroidUsbExclusive();
       return _pause_wasapiExclusive();
+    }
+
+    if (_useDirectPcmEngine) {
+      return _pauseAndroidDirectPcm();
     }
 
     if (_bass.BASS_ChannelPause(_fstream!) == 0) {
@@ -1851,6 +2126,18 @@ class BassPlayer {
       if (r != 0) {
         LOGGER.w(
             "[usb exclusive] seek to ${target.toStringAsFixed(3)}s failed: $r");
+        return false;
+      }
+      _emitPosition();
+      return true;
+    }
+
+    // 高清直出（Direct PCM）：由音频播放线程同步执行 seek + 清硬件缓冲
+    if (_useDirectPcmEngine && _directPcmOpened) {
+      final r = _directPcm!.seek(target);
+      if (r != 0) {
+        LOGGER.w(
+            "[direct pcm] seek to ${target.toStringAsFixed(3)}s failed: $r");
         return false;
       }
       _emitPosition();
@@ -1905,6 +2192,14 @@ class BassPlayer {
       }
     }
 
+    if (_directPcmOpened) {
+      try {
+        _directPcm?.setChannel(0);
+      } catch (err) {
+        LOGGER.w("[direct pcm] detach channel failed: $err");
+      }
+    }
+
     if (_exclusiveMixer != null) {
       // 先停止并释放独占输出，避免 WASAPI 回调继续读取即将释放的混音流
       try {
@@ -1935,7 +2230,8 @@ class BassPlayer {
   /// Also free the bass.dll.
   void free() {
     if (Platform.isAndroid) {
-      // 先停 USB 引擎线程（join），确保 BASS_Free 前没有 native 线程在读 BASS 句柄
+      // 先停 USB 与 Direct PCM 原生线程（join），确保 BASS_Free 前没有线程在读 BASS 句柄
+      _closeDirectPcmOutput();
       _closeUsbOutput();
       _usbFd = null;
     }
