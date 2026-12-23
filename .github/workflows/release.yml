@@ -411,7 +411,14 @@ jobs:
       # release 与 debug 分别构建：release 使用上方配置的正式 keystore 签名，
       # debug 由 Android Gradle 插件使用自动生成的调试 keystore 签名（signingConfigs.debug）。
       - name: Build Android APK (release, release signing)
-        run: flutter build apk --release
+        run: |
+          set -o pipefail
+          flutter build apk --release 2>&1 | tee /tmp/android_release_build.log || {
+            grep -E '^(e:|FAILURE:|Execution failed|\* What went wrong:|Error:|error:|.*:[0-9]+:[0-9]+: error:|Missing class|.*NewApi.*|.*DirectPcmEngine.*|.*direct_pcm.*|.*usb_exclusive.*|.*uac\.c.*|.*iso\.c.*)' /tmp/android_release_build.log | tail -n 30 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          }
 
       - name: Build Android APK (debug, debug signing)
         run: flutter build apk --debug

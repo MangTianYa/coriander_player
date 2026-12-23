@@ -209,6 +209,9 @@ class _UsbExclusiveSettingsPageState extends State<UsbExclusiveSettingsPage> {
       }
       return "数字音量";
     }
+    if (usb != null && usb.isDsdPassthrough && !usb.hasHwVolume) {
+      return "DSD 直通（固定音量）";
+    }
     return "DAC 硬件音量";
   }
 

@@ -1,5 +1,6 @@
 package com.mangtianya.coriander_player
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
@@ -129,7 +130,7 @@ object DirectPcmEngine {
 
     private external fun nativeBassSeek(channel: Int, seconds: Double): Int
 
-    fun ensureNativeInit(context: Context) {
+    fun ensureNativeInit(@Suppress("UNUSED_PARAMETER") context: Context) {
         if (nativeReady) return
         synchronized(lifecycleLock) {
             if (nativeReady) return
@@ -172,6 +173,7 @@ object DirectPcmEngine {
             .build()
     }
 
+    @SuppressLint("NewApi")
     private fun buildCandidates(sourceBits: Int): List<Candidate> {
         val pcm16 = Candidate(AudioFormat.ENCODING_PCM_16BIT, ENC_PCM_16, 16, 2)
         val pcmFloat = Candidate(AudioFormat.ENCODING_PCM_FLOAT, ENC_PCM_FLOAT, 32, 4)
@@ -204,6 +206,7 @@ object DirectPcmEngine {
         return list
     }
 
+    @SuppressLint("NewApi")
     private fun isFormatDirectSupported(format: AudioFormat, attrs: AudioAttributes): Boolean {
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -220,6 +223,7 @@ object DirectPcmEngine {
         }
     }
 
+    @SuppressLint("NewApi")
     private fun tryBuildTrack(
         rate: Int,
         channelMask: Int,
@@ -265,6 +269,7 @@ object DirectPcmEngine {
                 }
                 builder.build()
             } else {
+                @Suppress("DEPRECATION")
                 AudioTrack(
                     attrs,
                     format,
@@ -288,6 +293,7 @@ object DirectPcmEngine {
         return track
     }
 
+    @SuppressLint("NewApi")
     private fun readRoutedDeviceName(track: AudioTrack): String {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return ""
         return try {
@@ -299,6 +305,7 @@ object DirectPcmEngine {
         }
     }
 
+    @SuppressLint("NewApi")
     private fun deviceTypeLabel(type: Int): String {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return ""
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
@@ -316,6 +323,7 @@ object DirectPcmEngine {
         }
     }
 
+    @SuppressLint("NewApi")
     private fun closeLocked() {
         if (!opened) return
         val track = activeTrack
@@ -380,6 +388,7 @@ object DirectPcmEngine {
     }
 
     @JvmStatic
+    @SuppressLint("NewApi")
     fun open(srcRate: Int, srcChans: Int, srcBits: Int, bassChannel: Int): Int {
         synchronized(lifecycleLock) {
             if (opened) closeLocked()
@@ -475,25 +484,27 @@ object DirectPcmEngine {
             drained = false
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                val listener = AudioRouting.OnRoutingChangedListener { routing ->
-                    val t = routing as? AudioTrack ?: return@OnRoutingChangedListener
-                    if (t !== activeTrack) return@OnRoutingChangedListener
-                    val newName = readRoutedDeviceName(t)
-                    val fmt = try {
-                        AudioFormat.Builder()
-                            .setSampleRate(curRate)
-                            .setChannelMask(channelMask)
-                            .setEncoding(curAndroidEnc)
-                            .build()
-                    } catch (_: Throwable) {
-                        null
-                    }
-                    val newDirect = fmt != null && isFormatDirectSupported(fmt, attrs)
-                    if (newName != curDeviceName || newDirect != curIsDirect) {
-                        curDeviceName = newName
-                        curIsDirect = newDirect
-                        routingRev++
-                        pushState()
+                val listener = object : AudioRouting.OnRoutingChangedListener {
+                    override fun onRoutingChanged(router: AudioRouting?) {
+                        val t = router as? AudioTrack ?: return
+                        if (t !== activeTrack) return
+                        val newName = readRoutedDeviceName(t)
+                        val fmt = try {
+                            AudioFormat.Builder()
+                                .setSampleRate(curRate)
+                                .setChannelMask(channelMask)
+                                .setEncoding(curAndroidEnc)
+                                .build()
+                        } catch (_: Throwable) {
+                            null
+                        }
+                        val newDirect = fmt != null && isFormatDirectSupported(fmt, attrs)
+                        if (newName != curDeviceName || newDirect != curIsDirect) {
+                            curDeviceName = newName
+                            curIsDirect = newDirect
+                            routingRev++
+                            pushState()
+                        }
                     }
                 }
                 routingListener = listener
@@ -634,6 +645,7 @@ object DirectPcmEngine {
         }
     }
 
+    @SuppressLint("NewApi")
     private fun audioLoop(track: AudioTrack) {
         try {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
