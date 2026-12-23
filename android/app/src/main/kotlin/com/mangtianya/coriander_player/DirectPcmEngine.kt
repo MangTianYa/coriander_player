@@ -215,13 +215,8 @@ object DirectPcmEngine {
     private fun isFormatDirectSupported(format: AudioFormat, attrs: AudioAttributes): Boolean {
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val am = appContext?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                if (am != null) {
-                    val support = am.getDirectPlaybackSupport(format, attrs)
-                    support != AudioManager.DIRECT_PLAYBACK_NOT_SUPPORTED
-                } else {
-                    false
-                }
+                val support = AudioManager.getDirectPlaybackSupport(format, attrs)
+                support != AudioManager.DIRECT_PLAYBACK_NOT_SUPPORTED
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 @Suppress("DEPRECATION")
                 AudioTrack.isDirectPlaybackSupported(format, attrs)
