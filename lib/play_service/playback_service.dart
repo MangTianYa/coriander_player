@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:coriander_player/app_preference.dart';
+import 'package:coriander_player/app_settings.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/library/jellyfin/jellyfin_source.dart';
 import 'package:coriander_player/play_service/audio_output_bridge.dart';
@@ -418,9 +419,11 @@ class PlaybackService extends ChangeNotifier {
     await AppPreference.instance.save();
   }
 
-  /// 当前音频信号路径实时快照（音源 → DSP → 输出）。
+  /// 当前音频信号路径实时快照（音源 → BASS CORE → 播放流 → 采样率转换 → DSP → 输出）。
   SignalPathSnapshot get signalPathSnapshot {
     final np = nowPlaying;
+    final usbStats = _player.usbTransportStats;
+    final liveDpStatus = _player.directPcmStatus ?? directPcmStatus.value;
     return buildSignalPathSnapshot(
       isAndroid: Platform.isAndroid,
       nowPlaying: np == null
@@ -439,7 +442,7 @@ class PlaybackService extends ChangeNotifier {
       usbStatus: usbStatus.value,
       usbUsesDigitalVolume: _player.usbUsesDigitalVolume,
       usbExclusiveOpened: _player.usbExclusiveOpened,
-      directPcmStatus: directPcmStatus.value,
+      directPcmStatus: liveDpStatus,
       directPcmTrackFallback: _player.directPcmTrackFallback,
       sharedOutputRate: _player.sharedOutputRate,
       sharedMixRate: _player.sharedOutputMixRate,
@@ -451,6 +454,10 @@ class PlaybackService extends ChangeNotifier {
       balanceGainDb: balanceGainDb.value,
       volumeDsp: _player.volumeDsp,
       duckGain: _player.duckGain,
+      bassVersion: _player.bassVersionLabel,
+      appVersion: AppSettings.version,
+      usbBufferedMs: usbStats != null ? usbStats.bufferedMs.round() : 0,
+      usbDsdMode: _pref.androidUsbDsdMode,
     );
   }
 

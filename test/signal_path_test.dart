@@ -21,25 +21,27 @@ SignalPathTrackInfo _makeAudio({
   );
 }
 
+String? _fieldValue(List<SignalPathField> fields, String label) {
+  for (final f in fields) {
+    if (f.label == label) return f.value;
+  }
+  return null;
+}
+
 void main() {
   group("resolveAudioCodecLabel", () {
     test("maps BASS ctypes accurately", () {
       expect(resolveAudioCodecLabel(ctype: 0x10900), "FLAC");
-      expect(resolveAudioCodecLabel(ctype: bass_const.BASS_CTYPE_STREAM_DSD), "DSD");
+      expect(
+          resolveAudioCodecLabel(ctype: bass_const.BASS_CTYPE_STREAM_DSD), "DSD");
       expect(resolveAudioCodecLabel(ctype: 0x10E00), "ALAC");
       expect(resolveAudioCodecLabel(ctype: 0x10005), "MP3");
       expect(resolveAudioCodecLabel(ctype: 0x40001), "WAV");
     });
 
     test("falls back to file extension when ctype is unknown", () {
-      expect(
-        resolveAudioCodecLabel(path: "/music/song.flac"),
-        "FLAC",
-      );
-      expect(
-        resolveAudioCodecLabel(path: "/music/song.dsf"),
-        "DSD",
-      );
+      expect(resolveAudioCodecLabel(path: "/music/song.flac"), "FLAC");
+      expect(resolveAudioCodecLabel(path: "/music/song.dsf"), "DSD");
       expect(
         resolveAudioCodecLabel(path: "jellyfin://abc", isRemote: true),
         "网络流",
@@ -77,22 +79,26 @@ void main() {
       expect(snap.outputAvailable, isFalse);
       expect(snap.outputName, "输出不可用");
       expect(snap.sourceBitDepthLabel, "位深未知");
+      expect(snap.engineFields, isNotEmpty);
+      expect(snap.streamFields, isNotEmpty);
+      expect(snap.resampleFields, isNotEmpty);
     });
 
-    test("Android Direct PCM hit reports direct bit-perfect path", () {
+    test("Android Direct PCM 32-bit float populates all 6 stages accurately", () {
       final audio = _makeAudio(
-        path: "/storage/emulated/0/Music/hi_res.flac",
-        sampleRate: 96000,
-        bitrate: 2948,
+        path: "/storage/emulated/0/Music/saewool.flac",
+        sampleRate: 48000,
+        bitrate: 1683,
       );
       final snap = buildSignalPathSnapshot(
         isAndroid: true,
         nowPlaying: audio,
         sourceFormat: const BassSourceFormat(
-          freq: 96000,
+          freq: 48000,
           chans: 2,
           origBits: 24,
           ctype: 0x10900,
+          streamBitrateKbps: 1698,
         ),
         streamLoaded: true,
         exclusiveMode: false,
@@ -101,16 +107,18 @@ void main() {
         usbUsesDigitalVolume: false,
         usbExclusiveOpened: false,
         directPcmStatus: const DirectPcmStatus(
-          rate: 96000,
-          sourceRate: 96000,
+          rate: 48000,
+          sourceRate: 48000,
           channels: 2,
-          bitDepth: 24,
-          encoding: kDirectPcmEncPcm24,
+          bitDepth: 32,
+          encoding: kDirectPcmEncPcmFloat,
           isDirect: true,
           deviceName: "USB DAC",
+          sessionId: 7273,
+          bufferMs: 152,
         ),
         directPcmTrackFallback: false,
-        sharedOutputRate: 96000,
+        sharedOutputRate: 48000,
         sharedMixRate: 48000,
         sharedOutputDeviceName: "USB DAC",
         wasapiOutputRate: 0,
@@ -120,18 +128,38 @@ void main() {
         balanceGainDb: null,
         volumeDsp: 1.0,
         duckGain: 1.0,
+        bassVersion: "2.4.17",
+        appVersion: "1.6.54",
       );
 
       expect(snap.hasSource, isTrue);
       expect(snap.sourceCodec, "FLAC");
-      expect(snap.sourceSampleRateLabel, "96 kHz");
-      expect(snap.sourceBitDepthLabel, "24 bit");
-      expect(snap.sourceBitrateLabel, "2948 kbps");
+      expect(snap.sourceSampleRateLabel, "48 kHz");
+      expect(snap.sourceBitDepthLabel, "24 位");
+      expect(snap.sourceBitrateLabel, "1683 kbps");
       expect(snap.isBitPerfect, isTrue);
       expect(snap.dspActive, isFalse);
-      expect(snap.outputName, "Direct PCM（直出）");
-      expect(snap.outputSampleRateLabel, "96 kHz");
-      expect(snap.outputChannelsLabel, "2 (立体声)");
+      expect(snap.outputIconKind, SignalPathOutputIconKind.directPcm);
+      expect(snap.dspHeaderSubtitle, "Original Sound");
+
+      // BASS CORE stage
+      expect(_fieldValue(snap.engineFields, "当前版本"), "BASS 2.4.17 · v1.6.54");
+      expect(_fieldValue(snap.engineFields, "解码器"), "BASSFLAC 解码器");
+      expect(_fieldValue(snap.engineFields, "音频会话"), "7273");
+      expect(_fieldValue(snap.engineFields, "解码格式"), "32 位浮点 PCM");
+      expect(_fieldValue(snap.engineFields, "DSP 浮点处理"), "已禁用");
+
+      // Stream & Resample stages
+      expect(_fieldValue(snap.streamFields, "比特率"), "1698 kbps");
+      expect(_fieldValue(snap.streamFields, "通道数"), "2 声道");
+      expect(_fieldValue(snap.resampleFields, "插值算法"), "—");
+
+      // Output stage
+      expect(_fieldValue(snap.outputFields, "音频输出模式"), "Direct PCM");
+      expect(_fieldValue(snap.outputFields, "缓冲区水位"), "152 ms");
+      expect(_fieldValue(snap.outputFields, "请求输出标志"), "DIRECT");
+      expect(_fieldValue(snap.outputFields, "输出格式"), "32 位浮点 PCM");
+      expect(_fieldValue(snap.outputFields, "输出标志"), "DIRECT");
     });
 
     test("Android USB Exclusive Native DSD128 passthrough", () {
@@ -177,6 +205,8 @@ void main() {
         balanceGainDb: null,
         volumeDsp: 0.7,
         duckGain: 1.0,
+        usbBufferedMs: 118,
+        usbDsdMode: UsbDsdMode.native,
       );
 
       expect(snap.isDsd, isTrue);
@@ -184,7 +214,9 @@ void main() {
       expect(snap.isBitPerfect, isTrue);
       expect(snap.dspActive, isFalse);
       expect(snap.outputCardBadge, "Native DSD");
-      expect(snap.outputName, "USB 独占 · Fiio KA13");
+      expect(snap.outputIconKind, SignalPathOutputIconKind.dsd);
+      expect(_fieldValue(snap.outputFields, "缓冲区水位"), "118 ms");
+      expect(_fieldValue(snap.outputFields, "输出标志"), "NATIVE DSD");
     });
 
     test("USB Exclusive digital volume + ReplayGain marks DSP active", () {
@@ -232,6 +264,7 @@ void main() {
       expect(snap.isBitPerfect, isFalse);
       expect(snap.dspCardSubtitle, contains("音量平衡 -2.5 dB"));
       expect(snap.dspCardSubtitle, contains("数字音量 65%"));
+      expect(_fieldValue(snap.engineFields, "DSP 浮点处理"), "已启用");
     });
 
     test("Windows WASAPI exclusive reports resampled output rate", () {
@@ -274,7 +307,7 @@ void main() {
       expect(snap.outputName, "WASAPI 独占");
       expect(snap.outputSampleRateLabel, "48 kHz");
       expect(snap.dspActive, isTrue);
-      expect(snap.dspCardSubtitle, contains("重采样"));
+      expect(_fieldValue(snap.resampleFields, "插值算法"), "BASSMIX 线性重采样");
     });
   });
 }

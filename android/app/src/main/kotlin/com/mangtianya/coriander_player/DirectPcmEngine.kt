@@ -84,6 +84,9 @@ object DirectPcmEngine {
     private var curBytesPerSample: Int = 2
     private var curIsDirect: Boolean = false
     private var curDeviceName: String = ""
+    private var curSessionId: Int = 0
+    private var curBufferMs: Int = 0
+    private var curBufferCapacityFrames: Long = 0L
     private var routingRev: Int = 0
 
     private const val CMD_NONE = 0
@@ -117,13 +120,24 @@ object DirectPcmEngine {
         encoding: Int,
         isDirect: Int,
         routingRev: Int,
+        sessionId: Int,
+        bufferMs: Int,
         deviceName: String?,
     )
+
+    private external fun nativeUpdateBufferMs(bufferMs: Int)
 
     private external fun nativeBassDecode(
         channel: Int,
         outBytes: ByteArray,
         encoding: Int,
+        channels: Int,
+        maxFrames: Int,
+    ): Int
+
+    private external fun nativeBassDecodeFloat(
+        channel: Int,
+        outFloats: FloatArray,
         channels: Int,
         maxFrames: Int,
     ): Int
@@ -161,6 +175,8 @@ object DirectPcmEngine {
                 curEncCode,
                 if (curIsDirect) 1 else 0,
                 routingRev,
+                curSessionId,
+                curBufferMs,
                 curDeviceName,
             )
         } catch (_: Throwable) {
@@ -186,23 +202,22 @@ object DirectPcmEngine {
             Candidate(AudioFormat.ENCODING_PCM_32BIT, ENC_PCM_32, 32, 4)
         } else null
 
+        // 优先尝试 32 位浮点 PCM（API 21+ 全版本原生支持，与 BASS 32-bit Float
+        // 解码输出零量化直连，可无损承载 16/24/32 位音源并保留响度平衡动态余量）；
+        // 若 HAL 仅对整型编码开放 direct_pcm，Pass 1 会按序自动匹配 24/32/16 位整型。
+        list.add(pcmFloat)
         if (sourceBits >= 32) {
             if (pcm32 != null) list.add(pcm32)
-            list.add(pcmFloat)
             if (pcm24 != null) list.add(pcm24)
             list.add(pcm16)
         } else if (sourceBits >= 24) {
             if (pcm24 != null) list.add(pcm24)
             if (pcm32 != null) list.add(pcm32)
-            list.add(pcmFloat)
             list.add(pcm16)
         } else {
-            // 16-bit 音源：若 HAL 允许 16-bit direct 则优先 16-bit；
-            // 否则在 Pass 1 中可命中 24-bit/32-bit/Float direct_pcm（无损零填充）。
-            list.add(pcm16)
             if (pcm24 != null) list.add(pcm24)
             if (pcm32 != null) list.add(pcm32)
-            list.add(pcmFloat)
+            list.add(pcm16)
         }
         return list
     }
@@ -385,6 +400,9 @@ object DirectPcmEngine {
         curEncCode = ENC_UNKNOWN
         curIsDirect = false
         curDeviceName = ""
+        curSessionId = 0
+        curBufferMs = 0
+        curBufferCapacityFrames = 0L
         pushState()
     }
 
@@ -478,6 +496,26 @@ object DirectPcmEngine {
             curBytesPerSample = cand.bytesPerSample
             curIsDirect = chosenDirect
             curDeviceName = readRoutedDeviceName(track)
+            curSessionId = try {
+                track.audioSessionId
+            } catch (_: Throwable) {
+                0
+            }
+            val capFrames = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                try {
+                    track.bufferSizeInFrames.toLong()
+                } catch (_: Throwable) {
+                    0L
+                }
+            } else {
+                0L
+            }
+            curBufferCapacityFrames = capFrames
+            curBufferMs = if (capFrames > 0L && actualRate > 0) {
+                ((capFrames * 1000L) / actualRate.toLong()).toInt()
+            } else {
+                0
+            }
             opened = true
             running = true
             started = false
@@ -660,11 +698,15 @@ object DirectPcmEngine {
         val rate = curRate
         // 每次拉取约 20ms 音频，兼顾低 CPU 占用与极速切歌/seek 响应
         val chunkFrames = (rate / 50).coerceIn(256, 8192)
-        val outBuf = ByteArray(chunkFrames * frameBytes)
+        val isFloatEnc = (encCode == ENC_PCM_FLOAT)
+        val outBuf = if (isFloatEnc) ByteArray(0) else ByteArray(chunkFrames * frameBytes)
+        val outFloats = if (isFloatEnc) FloatArray(chunkFrames * channels) else FloatArray(0)
 
         var eof = false
         var framesWritten: Long = 0L
         var drainDeadlineMs: Long = 0L
+        var lastBufReportMs: Long = 0L
+        val capFrames = curBufferCapacityFrames
 
         while (running) {
             // 1. 优先响应同步控制命令（seek / setChannel）
@@ -764,60 +806,135 @@ object DirectPcmEngine {
             }
 
             // 4. 从 BASS 拉取 Float PCM 并在 C 层无分配打包为目标编码
-            val gotBytes = nativeBassDecode(ch, outBuf, encCode, channels, chunkFrames)
-            if (gotBytes < 0) {
-                eof = true
-                drainDeadlineMs = 0L
-                continue
-            }
-            if (gotBytes == 0) {
-                // 网络流暂时缓冲中，短暂休眠避免空转
-                cmdLock.lock()
-                try {
-                    if (running && cmdSeq == cmdAckSeq) {
-                        try {
-                            cmdCond.await(10, TimeUnit.MILLISECONDS)
-                        } catch (_: InterruptedException) {
-                        }
-                    }
-                } finally {
-                    cmdLock.unlock()
+            if (isFloatEnc) {
+                val gotFloats = nativeBassDecodeFloat(ch, outFloats, channels, chunkFrames)
+                if (gotFloats < 0) {
+                    eof = true
+                    drainDeadlineMs = 0L
+                    continue
                 }
-                continue
-            }
-
-            // 5. 写入 AudioTrack（遇到暂停/切歌/seek 时立即中断本次写循环）
-            var offset = 0
-            while (offset < gotBytes && running && !paused && cmdSeq == cmdAckSeq) {
-                val written = try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        track.write(outBuf, offset, gotBytes - offset, AudioTrack.WRITE_BLOCKING)
-                    } else {
-                        track.write(outBuf, offset, gotBytes - offset)
-                    }
-                } catch (_: Throwable) {
-                    -1
-                }
-                if (written <= 0) {
-                    if (written == ERR_DEAD_OBJECT) {
-                        routingRev++
-                        pushState()
-                        cmdLock.lock()
-                        try {
-                            if (running && cmdSeq == cmdAckSeq) {
-                                try {
-                                    cmdCond.await(50, TimeUnit.MILLISECONDS)
-                                } catch (_: InterruptedException) {
-                                }
+                if (gotFloats == 0) {
+                    cmdLock.lock()
+                    try {
+                        if (running && cmdSeq == cmdAckSeq) {
+                            try {
+                                cmdCond.await(10, TimeUnit.MILLISECONDS)
+                            } catch (_: InterruptedException) {
                             }
-                        } finally {
-                            cmdLock.unlock()
+                        }
+                    } finally {
+                        cmdLock.unlock()
+                    }
+                    continue
+                }
+
+                // 5a. 32 位浮点 PCM 必须走 AudioTrack.write(float[], ...)（API 21+）
+                var fOffset = 0
+                while (fOffset < gotFloats && running && !paused && cmdSeq == cmdAckSeq) {
+                    val written = try {
+                        track.write(
+                            outFloats,
+                            fOffset,
+                            gotFloats - fOffset,
+                            AudioTrack.WRITE_BLOCKING,
+                        )
+                    } catch (_: Throwable) {
+                        -1
+                    }
+                    if (written <= 0) {
+                        if (written == ERR_DEAD_OBJECT) {
+                            routingRev++
+                            pushState()
+                            cmdLock.lock()
+                            try {
+                                if (running && cmdSeq == cmdAckSeq) {
+                                    try {
+                                        cmdCond.await(50, TimeUnit.MILLISECONDS)
+                                    } catch (_: InterruptedException) {
+                                    }
+                                }
+                            } finally {
+                                cmdLock.unlock()
+                            }
+                        }
+                        break
+                    }
+                    fOffset += written
+                    framesWritten += (written / channels).toLong()
+                }
+            } else {
+                val gotBytes = nativeBassDecode(ch, outBuf, encCode, channels, chunkFrames)
+                if (gotBytes < 0) {
+                    eof = true
+                    drainDeadlineMs = 0L
+                    continue
+                }
+                if (gotBytes == 0) {
+                    // 网络流暂时缓冲中，短暂休眠避免空转
+                    cmdLock.lock()
+                    try {
+                        if (running && cmdSeq == cmdAckSeq) {
+                            try {
+                                cmdCond.await(10, TimeUnit.MILLISECONDS)
+                            } catch (_: InterruptedException) {
+                            }
+                        }
+                    } finally {
+                        cmdLock.unlock()
+                    }
+                    continue
+                }
+
+                // 5b. 整型 PCM（16/24/32-bit）写入 AudioTrack
+                var offset = 0
+                while (offset < gotBytes && running && !paused && cmdSeq == cmdAckSeq) {
+                    val written = try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            track.write(outBuf, offset, gotBytes - offset, AudioTrack.WRITE_BLOCKING)
+                        } else {
+                            track.write(outBuf, offset, gotBytes - offset)
+                        }
+                    } catch (_: Throwable) {
+                        -1
+                    }
+                    if (written <= 0) {
+                        if (written == ERR_DEAD_OBJECT) {
+                            routingRev++
+                            pushState()
+                            cmdLock.lock()
+                            try {
+                                if (running && cmdSeq == cmdAckSeq) {
+                                    try {
+                                        cmdCond.await(50, TimeUnit.MILLISECONDS)
+                                    } catch (_: InterruptedException) {
+                                    }
+                                }
+                            } finally {
+                                cmdLock.unlock()
+                            }
+                        }
+                        break
+                    }
+                    offset += written
+                    framesWritten += (written / frameBytes).toLong()
+                }
+            }
+            if (rate > 0) {
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastBufReportMs >= 200L) {
+                    lastBufReportMs = nowMs
+                    val head = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+                    val maxF = if (capFrames > 0L) capFrames else rate.toLong()
+                    val bufferedF = (framesWritten - head).coerceIn(0L, maxF)
+                    val ms = ((bufferedF * 1000L) / rate.toLong()).toInt()
+                    curBufferMs = ms
+                    if (nativeReady) {
+                        try {
+                            nativeUpdateBufferMs(ms)
+                        } catch (_: Throwable) {
                         }
                     }
-                    break
                 }
-                offset += written
-                framesWritten += (written / frameBytes).toLong()
             }
             if (curDeviceName.isEmpty() && framesWritten > 0L) {
                 val dev = readRoutedDeviceName(track)

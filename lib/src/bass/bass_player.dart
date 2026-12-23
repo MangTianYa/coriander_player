@@ -108,6 +108,7 @@ class BassSourceFormat {
     required this.ctype,
     this.dsdBitRate = 0,
     this.isDsdRaw = false,
+    this.streamBitrateKbps = 0,
   });
 
   /// 解码采样率（Hz）；DSD 原始流时为字节帧率，真实码率见 [dsdBitRate]。
@@ -127,6 +128,9 @@ class BassSourceFormat {
 
   /// 当前流是否以 `BASS_DSD_RAW` 原始 1-bit 模式打开。
   final bool isDsdRaw;
+
+  /// BASS 通道实时报告的流比特率（kbps；0 表示不可用）。
+  final int streamBitrateKbps;
 
   bool get isDsd => ctype == BASS.BASS_CTYPE_STREAM_DSD || dsdBitRate >= 2000000;
 }
@@ -1521,17 +1525,44 @@ class BassPlayer {
   /// 当前音频焦点 duck 线性增益（1.0 = 未压低）。
   double get duckGain => _duckGain;
 
+  /// BASS 原生库版本（如 `"2.4.17"`）；读取失败返回空串。
+  String get bassVersionLabel {
+    try {
+      final fn = _bassLib
+          .lookupFunction<ffi.Uint32 Function(), int Function()>(
+              "BASS_GetVersion");
+      final v = fn();
+      final major = (v >> 24) & 0xFF;
+      final minor = (v >> 16) & 0xFF;
+      final rev = (v >> 8) & 0xFF;
+      return "$major.$minor.$rev";
+    } catch (_) {
+      return "";
+    }
+  }
+
   /// 当前已加载解码通道的真实音频格式快照；无流时返回 null。
   BassSourceFormat? get currentSourceFormat {
     final handle = _fstream;
     if (handle == null) return null;
     final info = ffi.calloc<BASS.BASS_CHANNELINFO>();
+    final brPtr = ffi.calloc<ffi.Float>();
     try {
       if (_bass.BASS_ChannelGetInfo(handle, info) == 0) return null;
       final ctype = info.ref.ctype;
       var dsdBitRate = _fDsdBitRate;
       if (dsdBitRate == 0 && ctype == BASS.BASS_CTYPE_STREAM_DSD) {
         dsdBitRate = _readDsdBitRate(handle);
+      }
+      var streamBitrate = 0;
+      if (_bass.BASS_ChannelGetAttribute(
+            handle,
+            BASS.BASS_ATTRIB_BITRATE,
+            brPtr,
+          ) !=
+          0) {
+        final br = brPtr.value;
+        if (br.isFinite && br > 0) streamBitrate = br.round();
       }
       return BassSourceFormat(
         freq: info.ref.freq,
@@ -1540,12 +1571,14 @@ class BassPlayer {
         ctype: ctype,
         dsdBitRate: dsdBitRate,
         isDsdRaw: _fDsdPlan.isPassthrough,
+        streamBitrateKbps: streamBitrate,
       );
     } catch (err) {
       LOGGER.w("[bass source format] $err");
       return null;
     } finally {
       ffi.calloc.free(info);
+      ffi.calloc.free(brPtr);
     }
   }
 

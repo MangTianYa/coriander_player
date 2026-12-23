@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/play_service/playback_service.dart';
 import 'package:coriander_player/play_service/signal_path.dart';
@@ -17,7 +20,7 @@ Listenable _signalPathListenable(PlaybackService ps) => Listenable.merge([
       ps.volumeDspNotifier,
     ]);
 
-/// 弹出「信号路径」详情底部面板（音源 → DSP → 输出）。
+/// 弹出「信号路径」详情底部面板（完整 6 级音频链路）。
 Future<void> showSignalPathSheet(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
@@ -74,10 +77,9 @@ class SignalPathCard extends StatelessWidget {
                         size: 24.0,
                         color: snap.isBitPerfect
                             ? Theme.of(context).colorScheme.primary
-                            : Theme.of(context)
-                                .colorScheme
-                                .onSurface
-                                .withValues(alpha: snap.outputAvailable ? 0.85 : 0.45),
+                            : Theme.of(context).colorScheme.onSurface.withValues(
+                                  alpha: snap.outputAvailable ? 0.85 : 0.45,
+                                ),
                       ),
                       title: "输出",
                       subtitle: snap.outputCardSubtitle,
@@ -228,16 +230,61 @@ class _OverviewNodeRow extends StatelessWidget {
   }
 }
 
-/// 底部弹窗：完整信号路径明细（音源 → DSP → 输出）。
-class _SignalPathBottomSheet extends StatelessWidget {
+/// 底部弹窗：完整 6 级信号路径明细
+/// （音源 → BASS CORE → 播放流 → 采样率转换 → 数字信号处理 (DSP) → 输出）。
+class _SignalPathBottomSheet extends StatefulWidget {
   const _SignalPathBottomSheet();
 
   @override
+  State<_SignalPathBottomSheet> createState() => _SignalPathBottomSheetState();
+}
+
+class _SignalPathBottomSheetState extends State<_SignalPathBottomSheet> {
+  Timer? _liveTicker;
+
+  @override
+  void initState() {
+    super.initState();
+    // 面板打开期间每 500 ms 轻刷新一次实时缓冲区水位与流状态，关闭即释放。
+    _liveTicker = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _liveTicker?.cancel();
+    super.dispose();
+  }
+
+  Widget _buildOutputCircleIcon(
+    SignalPathSnapshot snap,
+    ColorScheme scheme,
+  ) {
+    final fg = snap.isBitPerfect
+        ? scheme.primary
+        : (snap.outputAvailable ? scheme.onSurface : scheme.onSurfaceVariant);
+    switch (snap.outputIconKind) {
+      case SignalPathOutputIconKind.directPcm:
+        return _StackedBadgeIcon(top: "DIRECT", bottom: "PCM", color: fg);
+      case SignalPathOutputIconKind.usbExclusive:
+        return _StackedBadgeIcon(top: "USB", bottom: "DAC", color: fg);
+      case SignalPathOutputIconKind.dsd:
+        return _StackedBadgeIcon(
+          top: "NATIVE",
+          bottom: "DSD",
+          color: const Color(0xFFFFB020),
+        );
+      case SignalPathOutputIconKind.waveform:
+        return _OutputWaveIcon(size: 22.0, color: fg);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+    final scheme = Theme.of(context).colorScheme;
     final playbackService = PlayService.instance.playbackService;
-    final maxHeight = MediaQuery.sizeOf(context).height * 0.82;
+    final maxHeight = MediaQuery.sizeOf(context).height * 0.90;
 
     return Container(
       constraints: BoxConstraints(maxHeight: maxHeight),
@@ -292,10 +339,11 @@ class _SignalPathBottomSheet extends StatelessWidget {
                 ),
                 Flexible(
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(18.0, 8.0, 22.0, 26.0),
+                    padding: const EdgeInsets.fromLTRB(12.0, 6.0, 20.0, 28.0),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        // 1. 音源
                         _TimelineStageRow(
                           stageLabel: "音源",
                           icon: Icon(
@@ -309,26 +357,84 @@ class _SignalPathBottomSheet extends StatelessWidget {
                           connectTop: false,
                           connectBottom: true,
                         ),
+                        // 2. BASS CORE
                         _TimelineStageRow(
-                          stageLabel: "DSP",
+                          stageLabel: "BASS CORE",
+                          icon: _CoreTargetIcon(
+                            size: 23.0,
+                            color: scheme.onSurface.withValues(alpha: 0.9),
+                          ),
+                          fields: snap.engineFields,
+                          connectTop: true,
+                          connectBottom: true,
+                        ),
+                        // 3. 播放流
+                        _TimelineStageRow(
+                          stageLabel: "播放流",
+                          icon: _OutputWaveIcon(
+                            size: 22.0,
+                            color: snap.hasSource
+                                ? scheme.onSurface
+                                : scheme.onSurfaceVariant,
+                          ),
+                          fields: snap.streamFields,
+                          connectTop: true,
+                          connectBottom: true,
+                        ),
+                        // 4. 采样率转换
+                        _TimelineStageRow(
+                          stageLabel: "采样率转换",
+                          icon: _ResampleWaveIcon(
+                            size: 22.0,
+                            color: scheme.onSurface.withValues(alpha: 0.88),
+                          ),
+                          fields: snap.resampleFields,
+                          connectTop: true,
+                          connectBottom: true,
+                        ),
+                        // 5. 数字信号处理 (DSP)
+                        _TimelineStageRow(
+                          stageLabel: "数字信号处理\n(DSP)",
                           icon: _DspInfinityMark(
                             active: snap.dspActive,
-                            size: 22.0,
+                            size: 24.0,
+                          ),
+                          headerWidget: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                snap.dspHeaderTitle,
+                                style: TextStyle(
+                                  color: scheme.onSurface,
+                                  fontSize: 14.0,
+                                  fontWeight: FontWeight.w700,
+                                  height: 1.3,
+                                ),
+                              ),
+                              Text(
+                                snap.dspHeaderSubtitle,
+                                style: TextStyle(
+                                  color: snap.dspActive
+                                      ? scheme.primary
+                                      : scheme.onSurface.withValues(alpha: 0.85),
+                                  fontSize: 13.5,
+                                  fontStyle: FontStyle.italic,
+                                  fontWeight: FontWeight.w600,
+                                  height: 1.3,
+                                ),
+                              ),
+                              const SizedBox(height: 6.0),
+                            ],
                           ),
                           fields: snap.dspFields,
                           connectTop: true,
                           connectBottom: true,
                         ),
+                        // 6. 输出
                         _TimelineStageRow(
                           stageLabel: "输出",
-                          icon: _OutputWaveIcon(
-                            size: 22.0,
-                            color: snap.isBitPerfect
-                                ? scheme.primary
-                                : (snap.outputAvailable
-                                    ? scheme.onSurface
-                                    : scheme.onSurfaceVariant),
-                          ),
+                          icon: _buildOutputCircleIcon(snap, scheme),
                           fields: snap.outputFields,
                           connectTop: true,
                           connectBottom: false,
@@ -353,6 +459,7 @@ class _TimelineStageRow extends StatelessWidget {
     required this.fields,
     required this.connectTop,
     required this.connectBottom,
+    this.headerWidget,
   });
 
   final String stageLabel;
@@ -360,35 +467,38 @@ class _TimelineStageRow extends StatelessWidget {
   final List<SignalPathField> fields;
   final bool connectTop;
   final bool connectBottom;
+  final Widget? headerWidget;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final lineColor = scheme.onSurfaceVariant.withValues(alpha: 0.32);
+    final lineColor = scheme.onSurfaceVariant.withValues(alpha: 0.30);
 
     return IntrinsicHeight(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 左侧阶段名（与圆形节点中心对齐）
+          // 左侧阶段名（支持单行 / 双行右对齐，与圆形节点垂直居中对齐）
           SizedBox(
-            width: 44.0,
+            width: 88.0,
             child: Align(
               alignment: Alignment.centerRight,
               child: Text(
                 stageLabel,
+                textAlign: TextAlign.right,
                 style: TextStyle(
                   color: scheme.onSurface,
-                  fontSize: 15.0,
+                  fontSize: 13.5,
                   fontWeight: FontWeight.w600,
+                  height: 1.25,
                 ),
               ),
             ),
           ),
-          const SizedBox(width: 14.0),
+          const SizedBox(width: 12.0),
           // 中间圆形节点 + 上下竖向连线
           SizedBox(
-            width: 48.0,
+            width: 46.0,
             child: Column(
               children: [
                 Expanded(
@@ -399,8 +509,8 @@ class _TimelineStageRow extends StatelessWidget {
                       : const SizedBox.shrink(),
                 ),
                 Container(
-                  width: 46.0,
-                  height: 46.0,
+                  width: 44.0,
+                  height: 44.0,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     color: scheme.onSurface.withValues(alpha: 0.06),
@@ -421,7 +531,7 @@ class _TimelineStageRow extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(width: 16.0),
+          const SizedBox(width: 14.0),
           // 右侧键值明细
           Expanded(
             child: Padding(
@@ -434,6 +544,7 @@ class _TimelineStageRow extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.center,
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (headerWidget != null) headerWidget!,
                   for (var i = 0; i < fields.length; i++) ...[
                     if (i > 0) const SizedBox(height: 5.0),
                     _FieldLine(field: fields[i]),
@@ -456,7 +567,6 @@ class _FieldLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    // 长路径自动换行显示在标签下方，短键值单行紧凑排布
     final isMultiline = field.label == "路径" && field.value.length > 20;
     if (isMultiline) {
       return Column(
@@ -492,7 +602,7 @@ class _FieldLine extends StatelessWidget {
             text: "${field.label} ",
             style: TextStyle(
               color: scheme.onSurfaceVariant,
-              fontSize: 13.5,
+              fontSize: 13.0,
               fontWeight: FontWeight.w500,
               height: 1.4,
             ),
@@ -610,6 +720,153 @@ class _MiniSpectrumBars extends StatelessWidget {
       ],
     );
   }
+}
+
+/// 输出节点双行徽标（如 `DIRECT / PCM`、`USB / DAC`、`NATIVE / DSD`）。
+class _StackedBadgeIcon extends StatelessWidget {
+  const _StackedBadgeIcon({
+    required this.top,
+    required this.bottom,
+    required this.color,
+  });
+
+  final String top;
+  final String bottom;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4.0),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              top,
+              style: TextStyle(
+                color: color.withValues(alpha: 0.82),
+                fontSize: 6.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.6,
+                height: 1.0,
+              ),
+            ),
+            const SizedBox(height: 1.0),
+            Text(
+              bottom,
+              style: TextStyle(
+                color: color,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w900,
+                fontStyle: FontStyle.italic,
+                letterSpacing: -0.3,
+                height: 1.0,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 核心引擎同心环图标（对应 BASS CORE 节点）。
+class _CoreTargetIcon extends StatelessWidget {
+  const _CoreTargetIcon({required this.size, required this.color});
+
+  final double size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: Size.square(size),
+      painter: _CoreTargetPainter(color),
+    );
+  }
+}
+
+class _CoreTargetPainter extends CustomPainter {
+  const _CoreTargetPainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final r = size.width / 2;
+    final stroke = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8;
+    canvas.drawCircle(center, r * 0.88, stroke);
+    canvas.drawCircle(center, r * 0.56, stroke..strokeWidth = 1.6);
+    canvas.drawCircle(
+      center,
+      r * 0.24,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.fill,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_CoreTargetPainter oldDelegate) =>
+      oldDelegate.color != color;
+}
+
+/// 采样率转换正弦波图标。
+class _ResampleWaveIcon extends StatelessWidget {
+  const _ResampleWaveIcon({required this.size, required this.color});
+
+  final double size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: Size.square(size),
+      painter: _ResampleWavePainter(color),
+    );
+  }
+}
+
+class _ResampleWavePainter extends CustomPainter {
+  const _ResampleWavePainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final path = Path();
+    const steps = 28;
+    final cy = size.height / 2.0;
+    final amp = size.height * 0.26;
+    for (var i = 0; i <= steps; i++) {
+      final t = i / steps;
+      final x = size.width * (0.08 + 0.84 * t);
+      final y = cy - math.sin(t * math.pi * 2.0) * amp;
+      if (i == 0) {
+        path.moveTo(x, y);
+      } else {
+        path.lineTo(x, y);
+      }
+    }
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(_ResampleWavePainter oldDelegate) =>
+      oldDelegate.color != color;
 }
 
 /// DSP 无限符号图标（蓝紫渐变）。

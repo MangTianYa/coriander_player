@@ -22,6 +22,7 @@ const int BASS_SAMPLE_LOOP = 4;
 const int BASS_DSD_RAW = 0x200;
 const int BASS_CTYPE_STREAM_DSD = 0x11700;
 const int BASS_ATTRIB_DSD_RATE = 0x14001;
+const int BASS_ATTRIB_BITRATE = 12;
 
 const int BASS_ERROR_POSITION = 7;
 

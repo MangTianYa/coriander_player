@@ -43,6 +43,8 @@ int direct_pcm_get_bit_depth(void);
 int direct_pcm_get_encoding(void);
 int direct_pcm_is_direct(void);
 int direct_pcm_get_routing_revision(void);
+int direct_pcm_get_session_id(void);
+int direct_pcm_get_buffer_ms(void);
 const char *direct_pcm_get_device_name(void);
 
 #ifdef __cplusplus

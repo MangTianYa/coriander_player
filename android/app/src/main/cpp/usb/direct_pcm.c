@@ -62,6 +62,8 @@ static _Atomic int g_dp_bits = 0;
 static _Atomic int g_dp_encoding = DIRECT_PCM_ENC_UNKNOWN;
 static _Atomic int g_dp_is_direct = 0;
 static _Atomic int g_dp_routing_rev = 0;
+static _Atomic int g_dp_session_id = 0;
+static _Atomic int g_dp_buffer_ms = 0;
 
 static pthread_mutex_t g_dp_name_lock = PTHREAD_MUTEX_INITIALIZER;
 static char g_dp_device_name[128] = "";
@@ -313,6 +315,8 @@ int direct_pcm_is_direct(void) { return atomic_load(&g_dp_is_direct); }
 int direct_pcm_get_routing_revision(void) {
   return atomic_load(&g_dp_routing_rev);
 }
+int direct_pcm_get_session_id(void) { return atomic_load(&g_dp_session_id); }
+int direct_pcm_get_buffer_ms(void) { return atomic_load(&g_dp_buffer_ms); }
 
 const char *direct_pcm_get_device_name(void) {
   return g_dp_device_name;
@@ -371,7 +375,7 @@ JNIEXPORT void JNICALL
 Java_com_mangtianya_coriander_1player_DirectPcmEngine_nativeUpdateState(
     JNIEnv *env, jobject thiz, jint started, jint drained, jint rate,
     jint sourceRate, jint channels, jint bits, jint encoding, jint isDirect,
-    jint routingRev, jstring deviceName) {
+    jint routingRev, jint sessionId, jint bufferMs, jstring deviceName) {
   (void)thiz;
   atomic_store(&g_dp_started, started ? 1 : 0);
   atomic_store(&g_dp_drained, drained ? 1 : 0);
@@ -382,6 +386,8 @@ Java_com_mangtianya_coriander_1player_DirectPcmEngine_nativeUpdateState(
   atomic_store(&g_dp_encoding, (int)encoding);
   atomic_store(&g_dp_is_direct, isDirect ? 1 : 0);
   atomic_store(&g_dp_routing_rev, (int)routingRev);
+  atomic_store(&g_dp_session_id, (int)sessionId);
+  atomic_store(&g_dp_buffer_ms, (int)bufferMs);
 
   pthread_mutex_lock(&g_dp_name_lock);
   if (deviceName != NULL) {
@@ -397,6 +403,14 @@ Java_com_mangtianya_coriander_1player_DirectPcmEngine_nativeUpdateState(
     g_dp_device_name[0] = '\0';
   }
   pthread_mutex_unlock(&g_dp_name_lock);
+}
+
+JNIEXPORT void JNICALL
+Java_com_mangtianya_coriander_1player_DirectPcmEngine_nativeUpdateBufferMs(
+    JNIEnv *env, jobject thiz, jint bufferMs) {
+  (void)env;
+  (void)thiz;
+  atomic_store(&g_dp_buffer_ms, (int)bufferMs);
 }
 
 /*
@@ -472,6 +486,67 @@ Java_com_mangtianya_coriander_1player_DirectPcmEngine_nativeBassDecode(
 
   (*env)->ReleasePrimitiveArrayCritical(env, outBytes, dst_ptr, 0);
   return (jint)out_len;
+}
+
+/*
+ * Pulls up to `maxFrames` from BASS decoding channel directly as 32-bit IEEE
+ * float samples into `outFloats` (for AudioTrack.write(float[], ...) with
+ * AudioFormat.ENCODING_PCM_FLOAT).
+ * Returns float sample count written (>0), 0 on momentary empty/stall,
+ * or -1 on EOF / error.
+ */
+JNIEXPORT jint JNICALL
+Java_com_mangtianya_coriander_1player_DirectPcmEngine_nativeBassDecodeFloat(
+    JNIEnv *env, jobject thiz, jint channel, jfloatArray outFloats,
+    jint channels, jint maxFrames) {
+  (void)thiz;
+  if (channel == 0 || !outFloats || channels <= 0 || maxFrames <= 0) return -1;
+  if (dp_bass_resolve() != 0 || !g_dp_bass_get_data) return -1;
+
+  size_t total_samples = (size_t)maxFrames * (size_t)channels;
+  jsize arr_len = (*env)->GetArrayLength(env, outFloats);
+  if ((size_t)arr_len < total_samples) {
+    maxFrames = (int)((size_t)arr_len / (size_t)channels);
+    if (maxFrames <= 0) return -1;
+    total_samples = (size_t)maxFrames * (size_t)channels;
+  }
+  size_t float_bytes = total_samples * sizeof(float);
+
+  if (total_samples > g_dp_float_cap) {
+    float *nb = (float *)realloc(g_dp_float_buf, float_bytes);
+    if (!nb) return -1;
+    g_dp_float_buf = nb;
+    g_dp_float_cap = total_samples;
+  }
+
+  uint32_t got = g_dp_bass_get_data(
+      (uint32_t)channel, g_dp_float_buf,
+      (uint32_t)float_bytes | DP_BASS_DATA_FLOAT);
+  if (got == 0xFFFFFFFFu) {
+    return -1;
+  }
+  if (got == 0) {
+    if (g_dp_bass_is_active && g_dp_bass_is_active((uint32_t)channel) == 0) {
+      return -1;
+    }
+    return 0;
+  }
+
+  size_t got_samples = got / sizeof(float);
+  size_t got_frames = got_samples / (size_t)channels;
+  if (got_frames == 0) return 0;
+  got_samples = got_frames * (size_t)channels;
+
+  for (size_t i = 0; i < got_samples; i++) {
+    float f = g_dp_float_buf[i];
+    if (!(f == f)) g_dp_float_buf[i] = 0.0f;
+  }
+
+  jfloat *dst_ptr = (*env)->GetPrimitiveArrayCritical(env, outFloats, NULL);
+  if (!dst_ptr) return -1;
+  memcpy(dst_ptr, g_dp_float_buf, got_samples * sizeof(float));
+  (*env)->ReleasePrimitiveArrayCritical(env, outFloats, dst_ptr, 0);
+  return (jint)got_samples;
 }
 
 JNIEXPORT jint JNICALL

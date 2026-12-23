@@ -34,6 +34,12 @@ class DirectPcmStatus {
   /// 当前路由到的音频输出设备名称（可能为空）。
   final String deviceName;
 
+  /// Android AudioTrack 会话 ID（0 表示未知）。
+  final int sessionId;
+
+  /// 当前 AudioTrack 硬件缓冲区水位（毫秒，0 表示未知）。
+  final int bufferMs;
+
   const DirectPcmStatus({
     required this.rate,
     required this.sourceRate,
@@ -42,6 +48,8 @@ class DirectPcmStatus {
     required this.encoding,
     required this.isDirect,
     required this.deviceName,
+    this.sessionId = 0,
+    this.bufferMs = 0,
   });
 
   String get rateLabel => usbRateLabel(rate);
@@ -81,7 +89,9 @@ class DirectPcmStatus {
         other.bitDepth == bitDepth &&
         other.encoding == encoding &&
         other.isDirect == isDirect &&
-        other.deviceName == deviceName;
+        other.deviceName == deviceName &&
+        other.sessionId == sessionId &&
+        other.bufferMs == bufferMs;
   }
 
   @override
@@ -93,6 +103,8 @@ class DirectPcmStatus {
         encoding,
         isDirect,
         deviceName,
+        sessionId,
+        bufferMs,
       );
 }
 
@@ -219,6 +231,26 @@ class AndroidDirectPcmOutput {
       _lib.lookupFunction<ffi.Int32 Function(), int Function()>(
           "direct_pcm_get_routing_revision");
 
+  int get sessionId => _getSessionId?.call() ?? 0;
+
+  late final int Function()? _getSessionId = _tryLookupInt(
+    "direct_pcm_get_session_id",
+  );
+
+  int get bufferMs => _getBufferMs?.call() ?? 0;
+
+  late final int Function()? _getBufferMs = _tryLookupInt(
+    "direct_pcm_get_buffer_ms",
+  );
+
+  int Function()? _tryLookupInt(String symbol) {
+    try {
+      return _lib.lookupFunction<ffi.Int32 Function(), int Function()>(symbol);
+    } catch (_) {
+      return null;
+    }
+  }
+
   String get deviceName {
     final p = _getDeviceName();
     if (p == ffi.nullptr) return "";
@@ -239,6 +271,8 @@ class AndroidDirectPcmOutput {
       encoding: encoding,
       isDirect: isDirect,
       deviceName: deviceName,
+      sessionId: sessionId,
+      bufferMs: bufferMs,
     );
   }
 }
