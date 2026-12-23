@@ -41,13 +41,11 @@ object DirectPcmEngine {
     private const val ERR_OPEN_FAILED = -3
     private const val ERR_NOT_OPEN = -4
     private const val ERR_SEEK_FAILED = -5
+    private const val ERR_DEAD_OBJECT = -6 // AudioTrack.ERROR_DEAD_OBJECT (API 24)
 
     private val lifecycleLock = Any()
     private val cmdLock = ReentrantLock()
     private val cmdCond = cmdLock.newCondition()
-
-    @Volatile
-    private var appContext: Context? = null
 
     @Volatile
     private var nativeReady = false
@@ -106,10 +104,8 @@ object DirectPcmEngine {
         val bytesPerSample: Int,
     )
 
-    @JvmStatic
     private external fun nativeRegisterClass(): Int
 
-    @JvmStatic
     private external fun nativeUpdateState(
         started: Int,
         drained: Int,
@@ -123,7 +119,6 @@ object DirectPcmEngine {
         deviceName: String?,
     )
 
-    @JvmStatic
     private external fun nativeBassDecode(
         channel: Int,
         outBytes: ByteArray,
@@ -132,11 +127,9 @@ object DirectPcmEngine {
         maxFrames: Int,
     ): Int
 
-    @JvmStatic
     private external fun nativeBassSeek(channel: Int, seconds: Double): Int
 
     fun ensureNativeInit(context: Context) {
-        appContext = context.applicationContext
         if (nativeReady) return
         synchronized(lifecycleLock) {
             if (nativeReady) return
@@ -183,11 +176,10 @@ object DirectPcmEngine {
         val pcm16 = Candidate(AudioFormat.ENCODING_PCM_16BIT, ENC_PCM_16, 16, 2)
         val pcmFloat = Candidate(AudioFormat.ENCODING_PCM_FLOAT, ENC_PCM_FLOAT, 32, 4)
         val list = mutableListOf<Candidate>()
-        val hasApi31 = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-        val pcm24 = if (hasApi31) {
+        val pcm24 = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             Candidate(AudioFormat.ENCODING_PCM_24BIT_PACKED, ENC_PCM_24, 24, 3)
         } else null
-        val pcm32 = if (hasApi31) {
+        val pcm32 = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             Candidate(AudioFormat.ENCODING_PCM_32BIT, ENC_PCM_32, 32, 4)
         } else null
 
@@ -308,13 +300,18 @@ object DirectPcmEngine {
     }
 
     private fun deviceTypeLabel(type: Int): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return ""
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            type == AudioDeviceInfo.TYPE_USB_HEADSET
+        ) {
+            return "USB 音频设备"
+        }
         return when (type) {
             AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "内置扬声器"
             AudioDeviceInfo.TYPE_WIRED_HEADSET,
             AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "有线耳机"
             AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "蓝牙音频"
-            AudioDeviceInfo.TYPE_USB_DEVICE,
-            AudioDeviceInfo.TYPE_USB_HEADSET -> "USB 音频设备"
+            AudioDeviceInfo.TYPE_USB_DEVICE -> "USB 音频设备"
             else -> ""
         }
     }
@@ -789,7 +786,7 @@ object DirectPcmEngine {
                     -1
                 }
                 if (written <= 0) {
-                    if (written == AudioTrack.ERROR_DEAD_OBJECT) {
+                    if (written == ERR_DEAD_OBJECT) {
                         routingRev++
                         pushState()
                         cmdLock.lock()

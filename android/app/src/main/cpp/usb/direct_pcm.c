@@ -325,9 +325,14 @@ const char *direct_pcm_get_device_name(void) {
 #ifdef __ANDROID__
 JNIEXPORT jint JNICALL
 Java_com_mangtianya_coriander_1player_DirectPcmEngine_nativeRegisterClass(
-    JNIEnv *env, jclass clazz) {
+    JNIEnv *env, jobject thiz) {
   pthread_mutex_lock(&g_dp_jni_lock);
   if ((*env)->GetJavaVM(env, &g_dp_jvm) != JNI_OK) {
+    pthread_mutex_unlock(&g_dp_jni_lock);
+    return -1;
+  }
+  jclass local_cls = (*env)->GetObjectClass(env, thiz);
+  if (!local_cls) {
     pthread_mutex_unlock(&g_dp_jni_lock);
     return -1;
   }
@@ -335,7 +340,8 @@ Java_com_mangtianya_coriander_1player_DirectPcmEngine_nativeRegisterClass(
     (*env)->DeleteGlobalRef(env, g_dp_cls);
     g_dp_cls = NULL;
   }
-  g_dp_cls = (jclass)(*env)->NewGlobalRef(env, clazz);
+  g_dp_cls = (jclass)(*env)->NewGlobalRef(env, local_cls);
+  (*env)->DeleteLocalRef(env, local_cls);
   if (!g_dp_cls) {
     pthread_mutex_unlock(&g_dp_jni_lock);
     return -1;
@@ -363,10 +369,10 @@ Java_com_mangtianya_coriander_1player_DirectPcmEngine_nativeRegisterClass(
 
 JNIEXPORT void JNICALL
 Java_com_mangtianya_coriander_1player_DirectPcmEngine_nativeUpdateState(
-    JNIEnv *env, jclass clazz, jint started, jint drained, jint rate,
+    JNIEnv *env, jobject thiz, jint started, jint drained, jint rate,
     jint sourceRate, jint channels, jint bits, jint encoding, jint isDirect,
     jint routingRev, jstring deviceName) {
-  (void)clazz;
+  (void)thiz;
   atomic_store(&g_dp_started, started ? 1 : 0);
   atomic_store(&g_dp_drained, drained ? 1 : 0);
   atomic_store(&g_dp_rate, (int)rate);
@@ -401,9 +407,9 @@ Java_com_mangtianya_coriander_1player_DirectPcmEngine_nativeUpdateState(
  */
 JNIEXPORT jint JNICALL
 Java_com_mangtianya_coriander_1player_DirectPcmEngine_nativeBassDecode(
-    JNIEnv *env, jclass clazz, jint channel, jbyteArray outBytes,
+    JNIEnv *env, jobject thiz, jint channel, jbyteArray outBytes,
     jint encoding, jint channels, jint maxFrames) {
-  (void)clazz;
+  (void)thiz;
   if (channel == 0 || !outBytes || channels <= 0 || maxFrames <= 0) return -1;
   if (dp_bass_resolve() != 0 || !g_dp_bass_get_data) return -1;
 
@@ -470,9 +476,9 @@ Java_com_mangtianya_coriander_1player_DirectPcmEngine_nativeBassDecode(
 
 JNIEXPORT jint JNICALL
 Java_com_mangtianya_coriander_1player_DirectPcmEngine_nativeBassSeek(
-    JNIEnv *env, jclass clazz, jint channel, jdouble seconds) {
+    JNIEnv *env, jobject thiz, jint channel, jdouble seconds) {
   (void)env;
-  (void)clazz;
+  (void)thiz;
   if (channel == 0) return DIRECT_PCM_ERR_NOT_OPEN;
   if (dp_bass_resolve() != 0 || !g_dp_bass_set_pos || !g_dp_bass_sec2bytes) {
     return DIRECT_PCM_ERR_UNAVAILABLE;
