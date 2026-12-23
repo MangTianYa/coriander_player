@@ -1,4 +1,3 @@
-import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/play_service/signal_path.dart';
 import 'package:coriander_player/src/bass/bass.dart' as bass_const;
 import 'package:coriander_player/src/bass/bass_player.dart';
@@ -6,27 +5,19 @@ import 'package:coriander_player/src/bass/direct_pcm.dart';
 import 'package:coriander_player/src/bass/usb_exclusive_format.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Audio _makeAudio({
+SignalPathTrackInfo _makeAudio({
   String title = "Track",
   String path = "/storage/emulated/0/Music/test.flac",
   int? sampleRate = 96000,
   int? bitrate = 2948,
-  AudioSourceType source = AudioSourceType.local,
+  bool isRemote = false,
 }) {
-  return Audio(
-    title,
-    "Artist",
-    "Album",
-    1,
-    240,
-    bitrate,
-    sampleRate,
-    path,
-    0,
-    0,
-    null,
-    source: source,
-    sourceId: source == AudioSourceType.jellyfin ? "item-1" : null,
+  return SignalPathTrackInfo(
+    title: title,
+    path: path,
+    isRemote: isRemote,
+    sampleRate: sampleRate,
+    bitrate: bitrate,
   );
 }
 

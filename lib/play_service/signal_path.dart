@@ -1,8 +1,24 @@
-import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/src/bass/bass.dart' as bass_const;
 import 'package:coriander_player/src/bass/bass_player.dart';
 import 'package:coriander_player/src/bass/direct_pcm.dart';
 import 'package:coriander_player/src/bass/usb_exclusive_format.dart';
+
+/// 信号路径所需的曲目元信息快照（与 `Audio`/`AppSettings` 解耦，便于无依赖单测）。
+class SignalPathTrackInfo {
+  const SignalPathTrackInfo({
+    required this.title,
+    required this.path,
+    this.isRemote = false,
+    this.sampleRate,
+    this.bitrate,
+  });
+
+  final String title;
+  final String path;
+  final bool isRemote;
+  final int? sampleRate;
+  final int? bitrate;
+}
 
 /// 信号路径详情中的单项键值行。
 class SignalPathField {
@@ -212,7 +228,7 @@ String formatDsdRateLabel(int dsdBitRate) {
 /// 构建实时音频信号路径快照。
 SignalPathSnapshot buildSignalPathSnapshot({
   required bool isAndroid,
-  required Audio? nowPlaying,
+  required SignalPathTrackInfo? nowPlaying,
   required BassSourceFormat? sourceFormat,
   required bool streamLoaded,
   required bool exclusiveMode,
