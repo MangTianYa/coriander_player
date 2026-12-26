@@ -1,7 +1,10 @@
 import 'dart:io';
 
+import 'package:coriander_player/play_service/play_queue_logic.dart';
 import 'package:coriander_player/play_service/play_service.dart';
+import 'package:coriander_player/utils.dart';
 import 'package:flutter/material.dart';
+import 'package:material_symbols_icons/symbols.dart';
 
 class CurrentPlaylistView extends StatefulWidget {
   const CurrentPlaylistView({super.key});
@@ -60,14 +63,82 @@ class _CurrentPlaylistViewState extends State<CurrentPlaylistView> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20.0, 14.0, 64.0, 6.0),
-            child: Text(
-              "播放列表",
-              style: TextStyle(
-                color: scheme.onSecondaryContainer,
-                fontSize: 22,
-                fontWeight: FontWeight.bold,
-              ),
+            padding: const EdgeInsets.fromLTRB(20.0, 14.0, 20.0, 8.0),
+            child: ListenableBuilder(
+              listenable: Listenable.merge([
+                playbackService.playlist,
+                playbackService.playMode,
+                playbackService.shuffle,
+              ]),
+              builder: (context, _) {
+                final count = playbackService.playlist.value.length;
+                final mode = playbackService.unifiedPlayMode;
+                final icon = switch (mode) {
+                  UnifiedPlayMode.loop => Symbols.repeat,
+                  UnifiedPlayMode.singleLoop => Symbols.repeat_one,
+                  UnifiedPlayMode.shuffle => Symbols.shuffle,
+                  UnifiedPlayMode.forward => Symbols.playlist_play,
+                };
+                return Row(
+                  children: [
+                    Text(
+                      "播放列表",
+                      style: TextStyle(
+                        color: scheme.onSecondaryContainer,
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(width: 8.0),
+                    Text(
+                      "$count",
+                      style: TextStyle(
+                        color: scheme.onSecondaryContainer
+                            .withValues(alpha: 0.65),
+                        fontSize: 15,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const Spacer(),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(999.0),
+                      onTap: () {
+                        final next = playbackService.cycleUnifiedPlayMode();
+                        showTextOnSnackBar("播放模式：${next.label}");
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10.0,
+                          vertical: 5.0,
+                        ),
+                        decoration: BoxDecoration(
+                          color: scheme.onSurface.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(999.0),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              icon,
+                              size: 16.0,
+                              color: scheme.primary,
+                            ),
+                            const SizedBox(width: 5.0),
+                            Text(
+                              mode.label,
+                              style: TextStyle(
+                                color: scheme.onSecondaryContainer,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
           Expanded(

@@ -7,6 +7,7 @@ import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/library/jellyfin/jellyfin_source.dart';
 import 'package:coriander_player/play_service/audio_output_bridge.dart';
 import 'package:coriander_player/play_service/loudness_service.dart';
+import 'package:coriander_player/play_service/play_queue_logic.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/play_service/signal_path.dart';
 import 'package:coriander_player/play_service/system_volume_bridge.dart';
@@ -19,23 +20,8 @@ import 'package:coriander_player/theme_provider.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:flutter/foundation.dart';
 
-enum PlayMode {
-  /// 顺序播放到播放列表结尾
-  forward,
-
-  /// 循环整个播放列表
-  loop,
-
-  /// 循环播放单曲
-  singleLoop;
-
-  static PlayMode? fromString(String playMode) {
-    for (var value in PlayMode.values) {
-      if (value.name == playMode) return value;
-    }
-    return null;
-  }
-}
+export 'package:coriander_player/play_service/play_queue_logic.dart'
+    show PlayMode, UnifiedPlayMode;
 
 /// 只通知 now playing 变更
 class PlaybackService extends ChangeNotifier {
@@ -664,6 +650,40 @@ class PlaybackService extends ChangeNotifier {
     this.playMode.value = playMode;
     _pref.playMode = playMode;
     _player.setLoopCurrent(playMode == PlayMode.singleLoop);
+    unawaited(AppPreference.instance.save());
+  }
+
+  /// 当前合并播放模式（用于安卓端统一展示列表循环 / 单曲循环 / 随机播放 / 顺序播放）。
+  UnifiedPlayMode get unifiedPlayMode =>
+      resolveUnifiedPlayMode(playMode.value, shuffle.value);
+
+  /// 切换到指定的统一播放模式并同步持久化。
+  void setUnifiedPlayMode(UnifiedPlayMode mode) {
+    switch (mode) {
+      case UnifiedPlayMode.loop:
+        setPlayMode(PlayMode.loop);
+        useShuffle(false);
+        break;
+      case UnifiedPlayMode.singleLoop:
+        setPlayMode(PlayMode.singleLoop);
+        useShuffle(false);
+        break;
+      case UnifiedPlayMode.shuffle:
+        setPlayMode(PlayMode.loop);
+        useShuffle(true);
+        break;
+      case UnifiedPlayMode.forward:
+        setPlayMode(PlayMode.forward);
+        useShuffle(false);
+        break;
+    }
+  }
+
+  /// 安卓端一键循环切换播放模式（列表循环 → 单曲循环 → 随机播放 → 顺序播放），返回切换后的模式。
+  UnifiedPlayMode cycleUnifiedPlayMode() {
+    final next = nextUnifiedPlayMode(unifiedPlayMode);
+    setUnifiedPlayMode(next);
+    return next;
   }
 
   late final _shuffle = ValueNotifier(false);
@@ -1076,84 +1096,124 @@ class PlaybackService extends ChangeNotifier {
 
   /// 播放当前播放列表的第几项，只能用在播放列表界面
   void playIndexOfPlaylist(int audioIndex) {
-    _loadAndPlay(audioIndex, playlist.value);
+    final list = playlist.value;
+    if (list.isEmpty) return;
+    final safeIdx = audioIndex.clamp(0, list.length - 1);
+    _loadAndPlay(safeIdx, list);
   }
 
   /// 播放playlist[audioIndex]并设置播放列表为playlist
   void play(int audioIndex, List<Audio> playlist) {
-    if (shuffle.value) {
-      this.playlist.value = List.from(playlist);
-      final willPlay = this.playlist.value.removeAt(audioIndex);
-      this.playlist.value.shuffle();
-      this.playlist.value.insert(0, willPlay);
-      _playlistBackup = List.from(playlist);
-      _loadAndPlay(0, this.playlist.value);
-    } else {
-      _loadAndPlay(audioIndex, playlist);
-      this.playlist.value = List.from(playlist);
-      _playlistBackup = List.from(playlist);
-    }
+    if (playlist.isEmpty) return;
+    final built = buildQueueForPlay<Audio>(
+      playlist,
+      audioIndex,
+      shuffle: shuffle.value,
+    );
+    _playlistBackup = built.backup;
+    this.playlist.value = built.queue;
+    _loadAndPlay(built.index, built.queue);
   }
 
   void shuffleAndPlay(List<Audio> audios) {
-    playlist.value = List.from(audios);
-    playlist.value.shuffle();
-    _playlistBackup = List.from(audios);
-
+    if (audios.isEmpty) return;
+    // 从列表点「随机播放」时若之前处于单曲循环，自动切回列表循环，
+    // 否则播完第一首会一直原地单曲循环而不会随机切歌。
+    if (playMode.value == PlayMode.singleLoop) {
+      setPlayMode(PlayMode.loop);
+    }
+    final shuffled = List<Audio>.from(audios)..shuffle();
+    _playlistBackup = List<Audio>.from(audios);
+    playlist.value = shuffled;
     shuffle.value = true;
+    _pref.lastPlayedShuffle = true;
+    unawaited(AppPreference.instance.save());
 
-    _loadAndPlay(0, playlist.value);
+    _loadAndPlay(0, shuffled);
   }
 
   /// 下一首播放
   void addToNext(Audio audio) {
-    if (_playlistIndex != null) {
-      playlist.value.insert(_playlistIndex! + 1, audio);
-      playlist.value = List.of(playlist.value);
-      _playlistBackup = List.from(playlist.value);
+    final current = List<Audio>.from(playlist.value);
+    if (current.isEmpty || _playlistIndex == null) {
+      final next = [audio];
+      playlist.value = next;
+      if (!shuffle.value) {
+        _playlistBackup = List<Audio>.from(next);
+      } else if (!_playlistBackup.any((a) => a.path == audio.path)) {
+        _playlistBackup.add(audio);
+      }
+      return;
+    }
+    final insertAt = (_playlistIndex! + 1).clamp(0, current.length);
+    current.insert(insertAt, audio);
+    playlist.value = current;
+    if (!shuffle.value) {
+      // 顺序模式下保持备份与当前队列一致
+      _playlistBackup = List<Audio>.from(current);
+    } else if (!_playlistBackup.any((a) => a.path == audio.path)) {
+      // 随机模式下绝不拿打乱后的队列覆盖原始备份，仅补充新加入的曲目
+      _playlistBackup.add(audio);
     }
   }
 
   void useShuffle(bool flag) {
-    if (nowPlaying == null) return;
     if (flag == shuffle.value) return;
 
-    if (flag) {
-      playlist.value.shuffle();
-      playlist.value.remove(nowPlaying!);
-      playlist.value.insert(0, nowPlaying!);
-      _playlistIndex = 0;
-      shuffle.value = true;
-    } else {
-      playlist.value = List.from(_playlistBackup);
-      _playlistIndex = playlist.value.indexOf(nowPlaying!);
-      shuffle.value = false;
+    // 开启随机播放时，若当前是单曲循环则切回列表循环，避免随机无效
+    if (flag && playMode.value == PlayMode.singleLoop) {
+      setPlayMode(PlayMode.loop);
     }
+
+    if (playlist.value.isNotEmpty || _playlistBackup.isNotEmpty) {
+      if (flag && _playlistBackup.isEmpty) {
+        _playlistBackup = List<Audio>.from(playlist.value);
+      }
+      final toggled = toggleQueueShuffle<Audio>(
+        currentQueue: playlist.value,
+        backupQueue: _playlistBackup,
+        currentItem: nowPlaying,
+        keyOf: (a) => a.path,
+        enableShuffle: flag,
+      );
+      playlist.value = toggled.queue;
+      _playlistIndex = toggled.index;
+    }
+
+    shuffle.value = flag;
+    _pref.lastPlayedShuffle = flag;
+    unawaited(AppPreference.instance.save());
+    notifyListeners();
   }
 
   void _nextAudio_forward() {
     if (_playlistIndex == null) return;
-
-    if (_playlistIndex! < playlist.value.length - 1) {
-      _loadAndPlay(_playlistIndex! + 1, playlist.value);
+    final nextIdx = nextIndexOnAutoComplete(
+      currentIndex: _playlistIndex!,
+      length: playlist.value.length,
+      playMode: PlayMode.forward,
+    );
+    if (nextIdx != null) {
+      _loadAndPlay(nextIdx, playlist.value);
     }
   }
 
   void _nextAudio_loop() {
-    if (_playlistIndex == null) return;
-
-    int newIndex = _playlistIndex! + 1;
-    if (newIndex >= playlist.value.length) {
-      newIndex = 0;
+    if (_playlistIndex == null || playlist.value.isEmpty) return;
+    final nextIdx = nextIndexOnAutoComplete(
+      currentIndex: _playlistIndex!,
+      length: playlist.value.length,
+      playMode: PlayMode.loop,
+    );
+    if (nextIdx != null) {
+      _loadAndPlay(nextIdx, playlist.value);
     }
-
-    _loadAndPlay(newIndex, playlist.value);
   }
 
   void _nextAudio_singleLoop() {
-    if (_playlistIndex == null) return;
-
-    _loadAndPlay(_playlistIndex!, playlist.value);
+    if (_playlistIndex == null || playlist.value.isEmpty) return;
+    final safeIdx = _playlistIndex!.clamp(0, playlist.value.length - 1);
+    _loadAndPlay(safeIdx, playlist.value);
   }
 
   DateTime _lastAutoNextAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -1185,7 +1245,7 @@ class PlaybackService extends ChangeNotifier {
 
   /// 手动上一曲时默认循环播放列表
   void lastAudio() {
-    if (_playlistIndex == null) return;
+    if (_playlistIndex == null || playlist.value.isEmpty) return;
 
     int newIndex = _playlistIndex! - 1;
     if (newIndex < 0) {
@@ -1213,6 +1273,10 @@ class PlaybackService extends ChangeNotifier {
 
   /// 恢复播放
   void start() {
+    if (playerState == PlayerState.completed) {
+      playAgain();
+      return;
+    }
     try {
       final wantExclusive = _player.exclusiveMode;
       _player.start();

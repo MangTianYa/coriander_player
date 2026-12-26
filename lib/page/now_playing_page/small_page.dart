@@ -235,7 +235,6 @@ class _NowPlayingPage_SmallState extends State<_NowPlayingPage_Small> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceAround,
                   children: [
-                    const _NowPlayingShuffleSwitch(),
                     const _NowPlayingPlayModeSwitch(),
                     const _NowPlayingVolDspSlider(),
                     const _VolumeBalanceSwitch(),

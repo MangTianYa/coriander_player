@@ -16,12 +16,27 @@ class LyricService extends ChangeNotifier {
   final PlayService playService;
 
   late StreamSubscription _positionStreamSubscription;
+  double _lastPosition = 0.0;
+
   LyricService(this.playService) {
     _positionStreamSubscription =
         playService.playbackService.positionStream.listen((pos) {
       // 直接使用已缓存的歌词对象，避免每 50ms 创建一次 Future.then 链
       final value = _currLyric;
-      if (value == null) return;
+      if (value == null) {
+        _lastPosition = pos;
+        return;
+      }
+
+      // 单曲循环（BASS_SAMPLE_LOOP）在曲末无缝回绕到 00:00 时不会触发
+      // completed / updateLyric；检测到进度明显回跳时立即重新定位歌词行。
+      if (pos + 1.0 < _lastPosition) {
+        _lastPosition = pos;
+        _locateCurrLyricLine(value);
+        return;
+      }
+      _lastPosition = pos;
+
       if (_nextLyricLine >= value.lines.length) return;
 
       if ((pos * 1000) > value.lines[_nextLyricLine].start.inMilliseconds) {
@@ -94,7 +109,10 @@ class LyricService extends ChangeNotifier {
     future.then((value) {
       if (gen != _lyricGeneration) return;
       _currLyric = value;
-      if (resetLine) _nextLyricLine = 0;
+      if (resetLine) {
+        _nextLyricLine = 0;
+        _lastPosition = 0.0;
+      }
       if (value != null && value.lines.isNotEmpty) {
         if (locateLine || playService.playbackService.position > 0.2) {
           _locateCurrLyricLine(value);

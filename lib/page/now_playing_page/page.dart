@@ -25,6 +25,7 @@ import 'package:coriander_player/page/now_playing_page/component/filled_icon_but
 import 'package:coriander_player/page/now_playing_page/component/vertical_lyric_view.dart';
 import 'package:coriander_player/page/now_playing_more_page.dart';
 import 'package:coriander_player/app_paths.dart' as app_paths;
+import 'package:coriander_player/play_service/play_queue_logic.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/play_service/playback_service.dart';
 import 'package:coriander_player/src/bass/bass_player.dart';
@@ -747,6 +748,37 @@ class _NowPlayingPlayModeSwitch extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final playbackService = PlayService.instance.playbackService;
 
+    if (Platform.isAndroid) {
+      // 安卓端统一单按钮循环切换：列表循环 → 单曲循环 → 随机播放 → 顺序播放，
+      // 解决竖屏播放页缺失随机入口、以及随机与单曲循环状态冲突的问题。
+      return ListenableBuilder(
+        listenable: Listenable.merge([
+          playbackService.playMode,
+          playbackService.shuffle,
+        ]),
+        builder: (context, _) {
+          final mode = playbackService.unifiedPlayMode;
+          final icon = switch (mode) {
+            UnifiedPlayMode.loop => Symbols.repeat,
+            UnifiedPlayMode.singleLoop => Symbols.repeat_one,
+            UnifiedPlayMode.shuffle => Symbols.shuffle,
+            UnifiedPlayMode.forward => Symbols.playlist_play,
+          };
+          final active = mode != UnifiedPlayMode.forward;
+          return SaltIconButton(
+            tooltip: "播放模式：${mode.label}",
+            active: active,
+            icon: icon,
+            iconFill: active ? 1.0 : 0.0,
+            onPressed: () {
+              final next = playbackService.cycleUnifiedPlayMode();
+              showTextOnSnackBar("播放模式：${next.label}");
+            },
+          );
+        },
+      );
+    }
+
     return ValueListenableBuilder(
       valueListenable: playbackService.playMode,
       builder: (context, playMode, _) {
@@ -775,15 +807,6 @@ class _NowPlayingPlayModeSwitch extends StatelessWidget {
           PlayMode.singleLoop => "单曲循环",
         }}";
 
-        if (Platform.isAndroid) {
-          return SaltIconButton(
-            tooltip: tooltip,
-            active: playMode != PlayMode.forward,
-            icon: result,
-            iconFill: playMode == PlayMode.forward ? 0.0 : 1.0,
-            onPressed: onPressed,
-          );
-        }
         return IconButton(
           tooltip: tooltip,
           onPressed: onPressed,
