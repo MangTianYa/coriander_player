@@ -42,25 +42,6 @@ Future<void> initWindow() async {
   });
 }
 
-Future<void> loadPrefFont() async {
-  final settings = AppSettings.instance;
-  if (settings.fontFamily != null) {
-    try {
-      final fontLoader = FontLoader(settings.fontFamily!);
-
-      fontLoader.addFont(
-        File(settings.fontPath!).readAsBytes().then((value) {
-          return ByteData.sublistView(value);
-        }),
-      );
-      await fontLoader.load();
-      ThemeProvider.instance.changeFontFamily(settings.fontFamily!);
-    } catch (err, trace) {
-      LOGGER.e(err, stackTrace: trace);
-    }
-  }
-}
-
 /// 安卓端启动初始化（替代 UpdatingPage 的加载流程）：
 /// 更新索引 → 载入曲库 / 歌单 / 歌词来源 / 响度数据 → 恢复上次播放状态。
 Future<void> initAndroidStartup(String supportPath) async {
@@ -206,11 +187,8 @@ Future<void> main() async {
   final supportPath = (await getAppDataDir()).path;
   if (File(path.join(supportPath, "settings.json")).existsSync()) {
     await AppSettings.readFromJson();
-    // 安卓端与桌面端都加载自定义背景；自定义字体仅桌面端支持
+    // 安卓端与桌面端均加载自定义背景；字体统一使用内置 Google Sans 粗体
     BackgroundProvider.instance.loadFromSettings();
-    if (!Platform.isAndroid) {
-      await loadPrefFont();
-    }
   }
   if (File(path.join(supportPath, "app_preference.json")).existsSync()) {
     await AppPreference.read();

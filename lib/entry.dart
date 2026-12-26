@@ -22,16 +22,13 @@ import 'package:coriander_player/page/now_playing_detail_page.dart';
 import 'package:coriander_player/page/now_playing_more_page.dart';
 import 'package:coriander_player/page/playlist_detail_page.dart';
 import 'package:coriander_player/page/playlists_page.dart';
-import 'package:coriander_player/page/search_page/search_page.dart';
-import 'package:coriander_player/page/search_page/search_result_page.dart';
-import 'package:coriander_player/page/settings_page/create_issue.dart';
 import 'package:coriander_player/page/settings_page/page.dart';
 import 'package:coriander_player/page/settings_page/media_sources_page.dart';
 import 'package:coriander_player/page/settings_page/usb_exclusive_settings.dart';
 import 'package:coriander_player/page/updating_page.dart';
 import 'package:coriander_player/page/welcoming_page.dart';
 import 'package:coriander_player/library/playlist.dart';
-import 'package:coriander_player/salt_ui.dart';
+import 'package:coriander_player/mochi_ui.dart';
 import 'package:coriander_player/theme_provider.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:flutter/material.dart';
@@ -167,6 +164,218 @@ Widget _androidDetailTransitionsBuilder(
   );
 }
 
+/// 安卓顶级底栏 Tab 切换转场（Material 3 Fade-Through）：
+/// 旧页先在前半程（0.0 → 0.35）平滑淡出至完全透明，新页再在后半程（0.30 → 1.0）
+/// 伴随极轻缩放与上浮淡入，即使在自定义透明壁纸背景下也绝不产生双页重影或标题重叠。
+class TabTransitionPage<T> extends CustomTransitionPage<T> {
+  TabTransitionPage({
+    required super.child,
+    super.name,
+    super.arguments,
+    super.restorationId,
+    super.key,
+  }) : super(
+          transitionsBuilder: _transitionsBuilder,
+          transitionDuration: Platform.isAndroid
+              ? const Duration(milliseconds: 240)
+              : const Duration(milliseconds: 150),
+          reverseTransitionDuration: Platform.isAndroid
+              ? const Duration(milliseconds: 180)
+              : const Duration(milliseconds: 150),
+        );
+
+  static Widget _transitionsBuilder(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (!Platform.isAndroid) {
+      return SlideTransitionPage._legacyTransitionsBuilder(
+        context,
+        animation,
+        secondaryAnimation,
+        child,
+      );
+    }
+    final fadeIn = CurvedAnimation(
+      parent: animation,
+      curve: const Interval(0.30, 1.0, curve: Curves.easeOutCubic),
+    );
+    final fadeOut = Tween<double>(begin: 1.0, end: 0.0).animate(
+      CurvedAnimation(
+        parent: secondaryAnimation,
+        curve: const Interval(0.0, 0.35, curve: Curves.easeInCubic),
+      ),
+    );
+    final scaleIn = Tween<double>(begin: 0.985, end: 1.0).animate(
+      CurvedAnimation(
+        parent: animation,
+        curve: const Interval(0.30, 1.0, curve: Curves.easeOutCubic),
+      ),
+    );
+    return FadeTransition(
+      opacity: fadeOut,
+      child: FadeTransition(
+        opacity: fadeIn,
+        child: ScaleTransition(
+          scale: scaleIn,
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+/// 120fps 懒加载常驻标签栈（带方向感轻滑 + 丝滑淡入淡出）：
+/// 首次访问某导航分支时才挂载（不影响冷启动），之后常驻内存并用 [RepaintBoundary]
+/// 缓存每个页面的 GPU 图层；切换底栏时跳过重新排序与列表重建，仅对已缓存图层执行
+/// 200ms 轻盈同向微滑与无重影淡切（旧页前 35% 柔和淡出、新页后 80% 同向滑入淡入），
+/// 兼顾 120Hz 满帧流畅度与自然细腻的切换手感。
+class _MochiLazyTabStack extends StatefulWidget {
+  const _MochiLazyTabStack({
+    required this.currentIndex,
+    required this.children,
+  });
+
+  final int currentIndex;
+  final List<Widget> children;
+
+  @override
+  State<_MochiLazyTabStack> createState() => _MochiLazyTabStackState();
+}
+
+class _MochiLazyTabStackState extends State<_MochiLazyTabStack>
+    with SingleTickerProviderStateMixin {
+  final Set<int> _activated = <int>{};
+  late final AnimationController _controller;
+  int? _outgoingIndex;
+  double _direction = 1.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _activated.add(widget.currentIndex);
+    _controller = AnimationController(
+      vsync: this,
+      duration: Duration(milliseconds: Platform.isAndroid ? 210 : 140),
+      value: 1.0,
+    );
+    _controller.addStatusListener((status) {
+      if (status == AnimationStatus.completed && _outgoingIndex != null) {
+        if (mounted) {
+          setState(() => _outgoingIndex = null);
+        }
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _MochiLazyTabStack oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _activated.add(widget.currentIndex);
+    if (oldWidget.currentIndex != widget.currentIndex) {
+      _outgoingIndex = oldWidget.currentIndex;
+      _direction = widget.currentIndex > oldWidget.currentIndex ? 1.0 : -1.0;
+      _controller.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fadeIn = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.18, 1.0, curve: Curves.easeOutCubic),
+    );
+    final fadeOut = Tween<double>(begin: 1.0, end: 0.0).animate(
+      CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.0, 0.34, curve: Curves.easeInCubic),
+      ),
+    );
+    final slideIn = Tween<Offset>(
+      begin: Platform.isAndroid
+          ? Offset(0.032 * _direction, 0.0)
+          : Offset.zero,
+      end: Offset.zero,
+    ).animate(
+      CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.12, 1.0, curve: Curves.easeOutCubic),
+      ),
+    );
+    final slideOut = Tween<Offset>(
+      begin: Offset.zero,
+      end: Platform.isAndroid
+          ? Offset(-0.018 * _direction, 0.0)
+          : Offset.zero,
+    ).animate(
+      CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.0, 0.34, curve: Curves.easeInCubic),
+      ),
+    );
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        for (int i = 0; i < widget.children.length; i++)
+          if (_activated.contains(i))
+            _buildBranch(
+              i,
+              fadeIn: fadeIn,
+              fadeOut: fadeOut,
+              slideIn: slideIn,
+              slideOut: slideOut,
+            )
+          else
+            const SizedBox.shrink(),
+      ],
+    );
+  }
+
+  Widget _buildBranch(
+    int index, {
+    required Animation<double> fadeIn,
+    required Animation<double> fadeOut,
+    required Animation<Offset> slideIn,
+    required Animation<Offset> slideOut,
+  }) {
+    final isCurrent = index == widget.currentIndex;
+    final isOutgoing = index == _outgoingIndex && !isCurrent;
+    final visible = isCurrent || isOutgoing;
+    Widget child = RepaintBoundary(child: widget.children[index]);
+
+    if (isCurrent && _outgoingIndex != null) {
+      child = FadeTransition(
+        opacity: fadeIn,
+        child: SlideTransition(position: slideIn, child: child),
+      );
+    } else if (isOutgoing) {
+      child = IgnorePointer(
+        child: FadeTransition(
+          opacity: fadeOut,
+          child: SlideTransition(position: slideOut, child: child),
+        ),
+      );
+    }
+
+    return Offstage(
+      offstage: !visible,
+      child: TickerMode(
+        enabled: isCurrent,
+        child: child,
+      ),
+    );
+  }
+}
+
 class SlideTransitionPage<T> extends CustomTransitionPage<T> {
   SlideTransitionPage({
     required super.child,
@@ -219,13 +428,13 @@ class SlideTransitionPage<T> extends CustomTransitionPage<T> {
   ) {
     final navigator = Navigator.maybeOf(context);
     final tween = Tween(
-      begin: const Offset(0, 0.10),
-      end: const Offset(0, 0),
+      begin: const Offset(0, 0.03),
+      end: Offset.zero,
     );
     final slide = tween.animate(
-      CurvedAnimation(parent: animation, curve: Curves.fastOutSlowIn),
+      CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
     );
-    final fade = CurvedAnimation(parent: animation, curve: Curves.easeOut);
+    final fade = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
     final transition = AnimatedBuilder(
       animation: Listenable.merge([
         slide,
@@ -313,12 +522,14 @@ class Entry extends StatelessWidget {
         return MaterialApp.router(
           scaffoldMessengerKey: SCAFFOLD_MESSAGER,
           debugShowCheckedModeBanner: false,
-          theme: buildSaltTheme(
+          themeAnimationDuration: const Duration(milliseconds: 420),
+          themeAnimationCurve: Curves.easeOutCubic,
+          theme: buildMochiTheme(
             brightness: Brightness.light,
             colorScheme: theme.lightScheme,
             fontFamily: theme.fontFamily,
           ),
-          darkTheme: buildSaltTheme(
+          darkTheme: buildMochiTheme(
             brightness: Brightness.dark,
             colorScheme: theme.darkScheme,
             fontFamily: theme.fontFamily,
@@ -412,13 +623,17 @@ class Entry extends StatelessWidget {
         : app_paths.START_PAGES[AppPreference.instance.startPage
             .clamp(0, app_paths.START_PAGES.length - 1)],
     routes: [
-      ShellRoute(
-        pageBuilder: (context, state, navigator) => CustomTransitionPage(
+      StatefulShellRoute(
+        navigatorContainerBuilder: (context, navigationShell, children) =>
+            _MochiLazyTabStack(
+          currentIndex: navigationShell.currentIndex,
+          children: children,
+        ),
+        pageBuilder: (context, state, navigationShell) => CustomTransitionPage(
           key: state.pageKey,
           transitionDuration: const Duration(milliseconds: 300),
           reverseTransitionDuration: const Duration(milliseconds: 300),
           transitionsBuilder: (context, animation, secondaryAnimation, child) {
-            // 底部导航切换动画：新页面淡入并轻微上移
             final navigator = Navigator.maybeOf(context);
             final fade =
                 CurvedAnimation(parent: animation, curve: Curves.easeOut);
@@ -432,57 +647,15 @@ class Entry extends StatelessWidget {
               opacity: fade,
               child: SlideTransition(position: slide, child: child),
             );
-            // 安卓端：播放页是通过底部滑入的 sheet 覆盖在主界面之上（见
-            // NowPlayingSheetRoute），主界面在播放页打开 / 下滑 / 上滑期间保持静止，
-            // 不做缩放、压暗或淡出，与 Salt Player 的下滑动画一致。
             if (Platform.isAndroid) return animatedChild;
-            // 打开播放页时主界面快速淡出隐藏，避免透过半透明播放页看到
-            // 重影；关闭播放页时在末尾淡入恢复。
-            // 预测性返回手势进行中保持主界面可见（播放页随手指下滑时露出主界面）。
-            // 每帧动态判断背景状态，兼容「先打开页面再启用背景」的情况。
-            // 安卓播放页打开/关闭时：主界面在播放页下方轻微缩小并上移，
-            // 关闭播放页时随播放页下滑重新放大复原，形成连贯的返回过渡。
             return AnimatedBuilder(
               animation: Listenable.merge([
                 secondaryAnimation,
                 if (navigator != null) navigator.userGestureInProgressNotifier,
-                if (Platform.isAndroid) nowPlayingRouteActive,
               ]),
               child: animatedChild,
               builder: (context, child) {
                 final backGesture = navigator?.userGestureInProgress ?? false;
-                if (Platform.isAndroid && nowPlayingRouteActive.value) {
-                  final s = secondaryAnimation.value;
-                  if (s <= 0.0) return child!;
-                  // 与播放页转场进度保持同步：进入与返回共用同一个
-                  // 「1 - easeOutCubic(s)」映射（不按动画方向切换曲线），
-                  // 进入结束与返回起始在 s = 1 处取值一致，打断时画面不跳变。
-                  final eased =
-                      1.0 - Curves.easeOutCubic.transform(s.clamp(0.0, 1.0));
-                  final scale = 0.94 + 0.06 * eased;
-                  final dy = 10.0 * (1.0 - eased);
-                  final dim = 0.40 * (1.0 - eased);
-                  // 使用半透明遮罩代替整页 Opacity（避免每帧 saveLayer 掉帧），
-                  // 缩放层外再包 RepaintBoundary 缓存主界面纹理，保证返回顺滑。
-                  return Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Transform.translate(
-                        offset: Offset(0.0, dy),
-                        child: Transform.scale(
-                          scale: scale,
-                          child: RepaintBoundary(child: child),
-                        ),
-                      ),
-                      if (dim > 0.001)
-                        IgnorePointer(
-                          child: ColoredBox(
-                            color: Colors.black.withValues(alpha: dim),
-                          ),
-                        ),
-                    ],
-                  );
-                }
                 if (!BackgroundProvider.instance.isActive) return child!;
                 if (backGesture) return child!;
                 final s = secondaryAnimation.value;
@@ -495,224 +668,242 @@ class Entry extends StatelessWidget {
               },
             );
           },
-          child: AppShell(page: navigator),
+          child: AppShell(page: navigationShell),
         ),
-        routes: [
-          /// audios page
-          GoRoute(
-            path: app_paths.AUDIOS_PAGE,
-            pageBuilder: (context, state) {
-              if (state.extra != null) {
-                return SlideTransitionPage(
-                    key: state.pageKey,
-                    child: AudiosPage(locateTo: state.extra as Audio));
-              }
-              return SlideTransitionPage(
-                  key: state.pageKey, child: const AudiosPage());
-            },
+        branches: [
+          /// 0: audios page
+          StatefulShellBranch(
             routes: [
               GoRoute(
-                path: "detail",
+                path: app_paths.AUDIOS_PAGE,
                 pageBuilder: (context, state) {
-                  final extra = state.extra;
-                  if (extra is! Audio) {
-                    return SecondaryTransitionPage(
-                      key: state.pageKey,
-                      child: const AudiosPage(),
-                    );
+                  if (state.extra != null) {
+                    return TabTransitionPage(
+                        key: state.pageKey,
+                        child: AudiosPage(locateTo: state.extra as Audio));
                   }
-                  return SecondaryTransitionPage(
-                    key: state.pageKey,
-                    child: AudioDetailPage(audio: extra),
-                  );
+                  return TabTransitionPage(
+                      key: state.pageKey, child: const AudiosPage());
                 },
-              ),
-            ],
-          ),
-
-          /// artists page
-          GoRoute(
-            path: app_paths.ARTISTS_PAGE,
-            pageBuilder: (context, state) => SlideTransitionPage(
-              key: state.pageKey,
-              child: const ArtistsPage(),
-            ),
-            routes: [
-              GoRoute(
-                path: "detail",
-                pageBuilder: (context, state) {
-                  final extra = state.extra;
-                  if (extra is! Artist) {
-                    return SecondaryTransitionPage(
-                      key: state.pageKey,
-                      child: const ArtistsPage(),
-                    );
-                  }
-                  return SecondaryTransitionPage(
-                    key: state.pageKey,
-                    child: ArtistDetailPage(artist: extra),
-                  );
-                },
-              ),
-            ],
-          ),
-
-          /// albums page
-          GoRoute(
-            path: app_paths.ALBUMS_PAGE,
-            pageBuilder: (context, state) => SlideTransitionPage(
-              key: state.pageKey,
-              child: const AlbumsPage(),
-            ),
-            routes: [
-              GoRoute(
-                path: "detail",
-                pageBuilder: (context, state) {
-                  final extra = state.extra;
-                  if (extra is! Album) {
-                    return SecondaryTransitionPage(
-                      key: state.pageKey,
-                      child: const AlbumsPage(),
-                    );
-                  }
-                  return SecondaryTransitionPage(
-                    key: state.pageKey,
-                    child: AlbumDetailPage(album: extra),
-                  );
-                },
-              ),
-            ],
-          ),
-
-          /// folders page
-          GoRoute(
-            path: app_paths.FOLDERS_PAGE,
-            pageBuilder: (context, state) => SlideTransitionPage(
-              key: state.pageKey,
-              child: const FoldersPage(),
-            ),
-            routes: [
-              /// folder detail page
-              GoRoute(
-                path: "detail",
-                pageBuilder: (context, state) {
-                  final folder = state.extra;
-                  if (folder is! AudioFolder) {
-                    return SecondaryTransitionPage(
-                      key: state.pageKey,
-                      child: const FoldersPage(),
-                    );
-                  }
-                  return SecondaryTransitionPage(
-                    key: state.pageKey,
-                    child: FolderDetailPage(folder: folder),
-                  );
-                },
-              ),
-            ],
-          ),
-
-          /// playlists page
-          GoRoute(
-            path: app_paths.PLAYLISTS_PAGE,
-            pageBuilder: (context, state) => SlideTransitionPage(
-              key: state.pageKey,
-              child: const PlaylistsPage(),
-            ),
-            routes: [
-              GoRoute(
-                path: "detail",
-                pageBuilder: (context, state) {
-                  final playlist = state.extra;
-                  if (playlist is! Playlist) {
-                    return SecondaryTransitionPage(
-                      key: state.pageKey,
-                      child: const PlaylistsPage(),
-                    );
-                  }
-                  return SecondaryTransitionPage(
-                    key: state.pageKey,
-                    child: PlaylistDetailPage(playlist: playlist),
-                  );
-                },
-              ),
-            ],
-          ),
-
-          /// jellyfin page
-          GoRoute(
-            path: app_paths.JELLYFIN_PAGE,
-            pageBuilder: (context, state) => SlideTransitionPage(
-              key: state.pageKey,
-              child: const JellyfinPage(),
-            ),
-          ),
-
-          /// search page
-          GoRoute(
-            path: app_paths.SEARCH_PAGE,
-            pageBuilder: (context, state) => SlideTransitionPage(
-              key: state.pageKey,
-              child: const SearchPage(),
-            ),
-            routes: [
-              GoRoute(
-                path: "result",
-                pageBuilder: (context, state) {
-                  final result = state.extra;
-                  if (result is! UnionSearchResult) {
-                    return SecondaryTransitionPage(
-                      key: state.pageKey,
-                      child: const SearchPage(),
-                    );
-                  }
-                  return SecondaryTransitionPage(
-                    key: state.pageKey,
-                    child: SearchResultPage(searchResult: result),
-                  );
-                },
-              ),
-            ],
-          ),
-
-          /// settings page
-          GoRoute(
-              path: app_paths.SETTINGS_PAGE,
-              pageBuilder: (context, state) => SlideTransitionPage(
-                    key: state.pageKey,
-                    child: const SettingsPage(),
+                routes: [
+                  GoRoute(
+                    path: "detail",
+                    pageBuilder: (context, state) {
+                      final extra = state.extra;
+                      if (extra is! Audio) {
+                        return SecondaryTransitionPage(
+                          key: state.pageKey,
+                          child: const AudiosPage(),
+                        );
+                      }
+                      return SecondaryTransitionPage(
+                        key: state.pageKey,
+                        child: AudioDetailPage(audio: extra),
+                      );
+                    },
                   ),
-              routes: [
-                GoRoute(
-                  path: "issue",
-                  pageBuilder: (context, state) => SecondaryTransitionPage(
-                    key: state.pageKey,
-                    child: const SettingsIssuePage(),
-                  ),
+                ],
+              ),
+            ],
+          ),
+
+          /// 1: albums page
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: app_paths.ALBUMS_PAGE,
+                pageBuilder: (context, state) => TabTransitionPage(
+                  key: state.pageKey,
+                  child: const AlbumsPage(),
                 ),
-                GoRoute(
-                  path: "usb_exclusive",
-                  pageBuilder: (context, state) => SecondaryTransitionPage(
-                    key: state.pageKey,
-                    child: const UsbExclusiveSettingsPage(),
+                routes: [
+                  GoRoute(
+                    path: "detail",
+                    pageBuilder: (context, state) {
+                      final extra = state.extra;
+                      if (extra is! Album) {
+                        return SecondaryTransitionPage(
+                          key: state.pageKey,
+                          child: const AlbumsPage(),
+                        );
+                      }
+                      return SecondaryTransitionPage(
+                        key: state.pageKey,
+                        child: AlbumDetailPage(album: extra),
+                      );
+                    },
                   ),
-                ),
-                GoRoute(
-                  path: "media_sources",
-                  pageBuilder: (context, state) => SecondaryTransitionPage(
-                    key: state.pageKey,
-                    child: const MediaSourcesPage(),
-                  ),
-                ),
-              ]),
+                ],
+              ),
+            ],
+          ),
 
-          /// hidden audios page
-          GoRoute(
-            path: app_paths.HIDDEN_AUDIOS_PAGE,
-            pageBuilder: (context, state) => SlideTransitionPage(
-              key: state.pageKey,
-              child: const HiddenAudiosPage(),
-            ),
+          /// 2: playlists page
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: app_paths.PLAYLISTS_PAGE,
+                pageBuilder: (context, state) => TabTransitionPage(
+                  key: state.pageKey,
+                  child: const PlaylistsPage(),
+                ),
+                routes: [
+                  GoRoute(
+                    path: "detail",
+                    pageBuilder: (context, state) {
+                      final playlist = state.extra;
+                      if (playlist is! Playlist) {
+                        return SecondaryTransitionPage(
+                          key: state.pageKey,
+                          child: const PlaylistsPage(),
+                        );
+                      }
+                      return SecondaryTransitionPage(
+                        key: state.pageKey,
+                        child: PlaylistDetailPage(playlist: playlist),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ),
+
+          /// 3: settings page
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: app_paths.SETTINGS_PAGE,
+                pageBuilder: (context, state) => TabTransitionPage(
+                  key: state.pageKey,
+                  child: const SettingsPage(),
+                ),
+                routes: [
+                  GoRoute(
+                    path: "usb_exclusive",
+                    pageBuilder: (context, state) => SecondaryTransitionPage(
+                      key: state.pageKey,
+                      child: const UsbExclusiveSettingsPage(),
+                    ),
+                  ),
+                  GoRoute(
+                    path: "media_sources",
+                    pageBuilder: (context, state) => SecondaryTransitionPage(
+                      key: state.pageKey,
+                      child: const MediaSourcesPage(),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+
+          /// 4: artists page
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: app_paths.ARTISTS_PAGE,
+                pageBuilder: (context, state) => Platform.isAndroid
+                    ? SecondaryTransitionPage(
+                        key: state.pageKey,
+                        child: const ArtistsPage(),
+                      )
+                    : SlideTransitionPage(
+                        key: state.pageKey,
+                        child: const ArtistsPage(),
+                      ),
+                routes: [
+                  GoRoute(
+                    path: "detail",
+                    pageBuilder: (context, state) {
+                      final extra = state.extra;
+                      if (extra is! Artist) {
+                        return SecondaryTransitionPage(
+                          key: state.pageKey,
+                          child: const ArtistsPage(),
+                        );
+                      }
+                      return SecondaryTransitionPage(
+                        key: state.pageKey,
+                        child: ArtistDetailPage(artist: extra),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ),
+
+          /// 5: folders page
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: app_paths.FOLDERS_PAGE,
+                pageBuilder: (context, state) => Platform.isAndroid
+                    ? SecondaryTransitionPage(
+                        key: state.pageKey,
+                        child: const FoldersPage(),
+                      )
+                    : SlideTransitionPage(
+                        key: state.pageKey,
+                        child: const FoldersPage(),
+                      ),
+                routes: [
+                  GoRoute(
+                    path: "detail",
+                    pageBuilder: (context, state) {
+                      final folder = state.extra;
+                      if (folder is! AudioFolder) {
+                        return SecondaryTransitionPage(
+                          key: state.pageKey,
+                          child: const FoldersPage(),
+                        );
+                      }
+                      return SecondaryTransitionPage(
+                        key: state.pageKey,
+                        child: FolderDetailPage(folder: folder),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ),
+
+          /// 6: jellyfin page
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: app_paths.JELLYFIN_PAGE,
+                pageBuilder: (context, state) => Platform.isAndroid
+                    ? SecondaryTransitionPage(
+                        key: state.pageKey,
+                        child: const JellyfinPage(),
+                      )
+                    : SlideTransitionPage(
+                        key: state.pageKey,
+                        child: const JellyfinPage(),
+                      ),
+              ),
+            ],
+          ),
+
+          /// 7: hidden audios page
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: app_paths.HIDDEN_AUDIOS_PAGE,
+                pageBuilder: (context, state) => Platform.isAndroid
+                    ? SecondaryTransitionPage(
+                        key: state.pageKey,
+                        child: const HiddenAudiosPage(),
+                      )
+                    : SlideTransitionPage(
+                        key: state.pageKey,
+                        child: const HiddenAudiosPage(),
+                      ),
+              ),
+            ],
           ),
         ],
       ),

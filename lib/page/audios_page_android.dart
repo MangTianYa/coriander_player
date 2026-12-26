@@ -1,22 +1,21 @@
 import 'package:coriander_player/app_paths.dart' as app_paths;
 import 'package:coriander_player/app_preference.dart';
-import 'package:coriander_player/component/android_drawer.dart';
-import 'package:coriander_player/component/predictive_back_transition.dart';
 import 'package:coriander_player/library/audio_library.dart';
-import 'package:coriander_player/page/salt_audio_actions_page.dart';
+import 'package:coriander_player/library/library_refresh.dart';
+import 'package:coriander_player/mochi_ui.dart';
+import 'package:coriander_player/page/audio_actions_sheet.dart';
 import 'package:coriander_player/page/uni_page.dart' show SortOrder;
 import 'package:coriander_player/play_service/play_service.dart';
-import 'package:coriander_player/salt_ui.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
-/// Salt Player 风格的安卓歌曲列表页：
-/// 顶部圆形菜单/搜索按钮 + 「随机播放 + 数量 / 排序 / 刷新」工具行 +
-/// 带音质徽标的歌曲行（右侧 + 与 ⋮）+ 右侧字母索引条 + 右下角定位按钮。
-class SaltAudiosPage extends StatefulWidget {
-  const SaltAudiosPage({
+/// Mochi Material 3 Expressive 风格安卓歌曲页：
+/// 顶部圆钮工具栏（搜索 / 排序胶囊 / 更多曲库 / 扫描刷新）+ 32px 大标题 +
+/// 双胶囊主按钮（播放全部 / 随机播放）+ 26dp G2 连续圆角分组列表卡片。
+class MochiAudiosPage extends StatefulWidget {
+  const MochiAudiosPage({
     super.key,
     this.locateTo,
     this.onRefresh,
@@ -28,10 +27,10 @@ class SaltAudiosPage extends StatefulWidget {
   final bool refreshing;
 
   @override
-  State<SaltAudiosPage> createState() => _SaltAudiosPageState();
+  State<MochiAudiosPage> createState() => _MochiAudiosPageState();
 }
 
-class _SaltAudiosPageState extends State<SaltAudiosPage> {
+class _MochiAudiosPageState extends State<MochiAudiosPage> {
   static const double _rowHeight = 68.0;
 
   final _scrollController = ScrollController();
@@ -57,7 +56,7 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
   @override
   void initState() {
     super.initState();
-    saltLibraryRefreshTick.addListener(_onLibraryRefreshed);
+    libraryRefreshTick.addListener(_onLibraryRefreshed);
     _rebuild();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final target = widget.locateTo;
@@ -71,7 +70,7 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
   }
 
   @override
-  void didUpdateWidget(covariant SaltAudiosPage oldWidget) {
+  void didUpdateWidget(covariant MochiAudiosPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.locateTo != widget.locateTo && widget.locateTo != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -82,7 +81,7 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
 
   @override
   void dispose() {
-    saltLibraryRefreshTick.removeListener(_onLibraryRefreshed);
+    libraryRefreshTick.removeListener(_onLibraryRefreshed);
     _scrollController.dispose();
     _searchController.dispose();
     _searchFocus.dispose();
@@ -114,7 +113,6 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
         all.sort((a, b) => a.title.localeCompareTo(b.title));
     }
     if (_sortOrder == SortOrder.decending) {
-      // 降序反转，但保持按首字母索引的稳定性
       final reversed = List<Audio>.from(all.reversed);
       all
         ..clear()
@@ -149,54 +147,14 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
     });
   }
 
-  /// 打开二级菜单：全屏覆盖主页面，收纳刷新、排序方式、排序方向与切换视图。
-  /// 使用根导航器推入独立路由，并接入预测性返回手势。
-  Future<void> _openMenu(BuildContext context) async {
-    final navigator = Navigator.of(context, rootNavigator: true);
-    await navigator.push<void>(
-      PageRouteBuilder<void>(
-        opaque: true,
-        transitionDuration: const Duration(milliseconds: 280),
-        reverseTransitionDuration: const Duration(milliseconds: 240),
-        pageBuilder: (routeContext, animation, secondaryAnimation) {
-          return _SaltAudiosMenuPage(
-            sortMethod: _sortMethod,
-            sortOrder: _sortOrder,
-            refreshing: widget.refreshing,
-            onRefresh: widget.onRefresh,
-            onSelectSort: _setSort,
-            onSelectOrder: _setSortOrder,
-            onSwitchView: () {},
-          );
-        },
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          final slide = Tween(
-            begin: const Offset(0.0, 1.0),
-            end: Offset.zero,
-          ).animate(
-            CurvedAnimation(
-              parent: animation,
-              curve: Curves.easeOutCubic,
-              reverseCurve: Curves.easeInCubic,
-            ),
-          );
-          // 接入 Android 预测性返回：返回手势进行时页面随手指下滑，可取消。
-          return PredictiveBackTransition(
-            child: SlideTransition(position: slide, child: child),
-          );
-        },
-      ),
-    );
-  }
-
   void _scrollToIndex(int index) {
     if (!_scrollController.hasClients || index < 0) return;
-    final target = (index * _rowHeight - 120.0)
+    final target = (index * _rowHeight + 130.0)
         .clamp(0.0, _scrollController.position.maxScrollExtent)
         .toDouble();
     _scrollController.animateTo(
       target,
-      duration: const Duration(milliseconds: 220),
+      duration: const Duration(milliseconds: 240),
       curve: Curves.easeOutCubic,
     );
   }
@@ -207,9 +165,7 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
   }
 
   void _openSearch() {
-    setState(() {
-      _searching = true;
-    });
+    setState(() => _searching = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _searchFocus.requestFocus();
     });
@@ -225,162 +181,412 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
     });
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Future<void> _openSortSheet() async {
     final scheme = Theme.of(context).colorScheme;
-    final playbackService = PlayService.instance.playbackService;
-
-    return SafeArea(
-      bottom: false,
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16.0, 8.0, 16.0, 6.0),
-            child:
-                _searching ? _buildSearchRow(scheme) : _buildTitleRow(scheme),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(10.0, 6.0, 16.0, 4.0),
-            child: _buildToolbar(scheme),
-          ),
-          Expanded(
-            child: ListenableBuilder(
-              listenable: playbackService,
-              builder: (context, _) {
-                final nowPath = playbackService.nowPlaying?.path;
-                return Stack(
+    await showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      useSafeArea: true,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          return Container(
+            decoration: ShapeDecoration(
+              color: MochiTokens.sheetSurfaceColor(ctx),
+              shape: MochiTokens.topSheetShape(MochiTokens.sheetCorner),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 10.0, bottom: 18.0),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (_list.isEmpty)
-                      Center(
-                        child: _searching && _query.trim().isNotEmpty
-                            ? Text(
-                                "没有找到匹配的内容",
-                                style:
-                                    TextStyle(color: scheme.onSurfaceVariant),
-                              )
-                            : Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Symbols.inventory_2,
-                                    size: 64.0,
-                                    color: scheme.onSurfaceVariant
-                                        .withValues(alpha: 0.45),
-                                  ),
-                                  const SizedBox(height: 18.0),
-                                  FilledButton.icon(
-                                    onPressed: () => context.push(
-                                      app_paths.SETTINGS_MEDIA_SOURCES_PAGE,
-                                    ),
-                                    icon: const Icon(Symbols.refresh,
-                                        size: 20.0),
-                                    label: const Text("扫描音乐"),
-                                    style: FilledButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 24.0,
-                                        vertical: 12.0,
-                                      ),
-                                      shape: const StadiumBorder(),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                      )
-                    else
-                      ListView.builder(
-                        controller: _scrollController,
-                        padding: const EdgeInsets.only(top: 4.0, bottom: 96.0),
-                        itemExtent: _rowHeight,
-                        itemCount: _list.length,
-                        itemBuilder: (context, i) {
-                          final audio = _list[i];
-                          return _SaltAudioRow(
-                            audio: audio,
-                            playing: audio.path == nowPath,
-                            showFileSize: _sortMethod == 5,
-                            onTap: () => playbackService.play(i, _list),
-                            onLongPress: () =>
-                                showSaltAudioActions(context, audio),
-                            onMore: () => showSaltAudioActions(context, audio),
-                            onAddNext: () {
-                              playbackService.addToNext(audio);
-                              showTextOnSnackBar("已添加为下一首播放");
-                            },
-                          );
-                        },
-                      ),
-                    // 右下角定位当前播放歌曲
-                    Positioned(
-                      right: 16.0,
-                      bottom: 16.0,
-                      child: Material(
-                        color: scheme.surfaceContainerHigh,
-                        shape: const CircleBorder(),
-                        elevation: 0,
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: () {
-                            final playing = playbackService.nowPlaying;
-                            if (playing == null) {
-                              showTextOnSnackBar("当前没有正在播放的歌曲");
-                              return;
-                            }
-                            _scrollToAudio(playing);
-                          },
-                          child: SizedBox(
-                            width: 44.0,
-                            height: 44.0,
-                            child: Icon(
-                              Symbols.gps_fixed,
-                              size: 22.0,
-                              color: scheme.onSurface,
-                            ),
-                          ),
+                    Center(
+                      child: Container(
+                        width: 36.0,
+                        height: 4.0,
+                        decoration: BoxDecoration(
+                          color: scheme.onSurfaceVariant.withValues(alpha: 0.35),
+                          borderRadius: BorderRadius.circular(999.0),
                         ),
                       ),
                     ),
+                    const MochiSectionHeader(title: "排序方式"),
+                    MochiSection(
+                      padding: EdgeInsets.zero,
+                      showDividers: true,
+                      dividerIndent: 52.0,
+                      children: [
+                        for (int i = 0; i < _sortOptions.length; i++)
+                          _SortOptionRow(
+                            icon: _sortOptions[i].icon,
+                            label: _sortOptions[i].name,
+                            selected: i == _sortMethod,
+                            onTap: () {
+                              _setSort(i);
+                              setSheetState(() {});
+                            },
+                          ),
+                      ],
+                    ),
+                    const MochiSectionHeader(title: "排序方向"),
+                    MochiSection(
+                      padding: EdgeInsets.zero,
+                      showDividers: true,
+                      dividerIndent: 52.0,
+                      children: [
+                        _SortOptionRow(
+                          icon: Symbols.arrow_upward,
+                          label: "升序",
+                          selected: _sortOrder == SortOrder.ascending,
+                          onTap: () {
+                            _setSortOrder(SortOrder.ascending);
+                            setSheetState(() {});
+                          },
+                        ),
+                        _SortOptionRow(
+                          icon: Symbols.arrow_downward,
+                          label: "降序",
+                          selected: _sortOrder == SortOrder.decending,
+                          onTap: () {
+                            _setSortOrder(SortOrder.decending);
+                            setSheetState(() {});
+                          },
+                        ),
+                      ],
+                    ),
                   ],
-                );
-              },
+                ),
+              ),
             ),
-          ),
-        ],
+          );
+        },
       ),
     );
   }
 
-  Widget _buildTitleRow(ColorScheme scheme) {
-    return Row(
-      children: [
-        _CircleButton(
-          icon: Symbols.menu,
-          tooltip: "打开导航栏",
-          onTap: () {
-            final scaffold = Scaffold.maybeOf(context);
-            if (scaffold != null && scaffold.hasDrawer) scaffold.openDrawer();
-          },
+  /// 曲库更多入口面板：艺术家 / 文件夹 / Jellyfin / 隐藏歌曲 / 定位当前播放 / 媒体来源。
+  Future<void> _openLibraryHubSheet() async {
+    final scheme = Theme.of(context).colorScheme;
+    final parentCtx = context;
+    await showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        decoration: ShapeDecoration(
+          color: MochiTokens.sheetSurfaceColor(ctx),
+          shape: MochiTokens.topSheetShape(MochiTokens.sheetCorner),
         ),
-        const SizedBox(width: 14.0),
-        Expanded(
-          child: Text(
-            "歌曲",
-            style: TextStyle(
-              color: scheme.onSurface,
-              fontSize: 22.0,
-              fontWeight: FontWeight.w600,
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 10.0, bottom: 18.0),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36.0,
+                    height: 4.0,
+                    decoration: BoxDecoration(
+                      color: scheme.onSurfaceVariant.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(999.0),
+                    ),
+                  ),
+                ),
+                const MochiSectionHeader(title: "浏览曲库"),
+                MochiSection(
+                  padding: EdgeInsets.zero,
+                  showDividers: true,
+                  dividerIndent: 56.0,
+                  children: [
+                    _HubRow(
+                      icon: Symbols.artist,
+                      color: const Color(0xFF7C3AED),
+                      title: "艺术家",
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        parentCtx.push(app_paths.ARTISTS_PAGE);
+                      },
+                    ),
+                    _HubRow(
+                      icon: Symbols.folder,
+                      color: const Color(0xFF0D9488),
+                      title: "文件夹",
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        parentCtx.push(app_paths.FOLDERS_PAGE);
+                      },
+                    ),
+                    _HubRow(
+                      icon: Symbols.cloud,
+                      color: const Color(0xFF2563EB),
+                      title: "Jellyfin 媒体库",
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        parentCtx.push(app_paths.JELLYFIN_PAGE);
+                      },
+                    ),
+                    _HubRow(
+                      icon: Symbols.visibility_off,
+                      color: const Color(0xFFD97706),
+                      title: "已隐藏的歌曲",
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        parentCtx.push(app_paths.HIDDEN_AUDIOS_PAGE);
+                      },
+                    ),
+                  ],
+                ),
+                const MochiSectionHeader(title: "曲库操作"),
+                MochiSection(
+                  padding: EdgeInsets.zero,
+                  showDividers: true,
+                  dividerIndent: 56.0,
+                  children: [
+                    _HubRow(
+                      icon: Symbols.gps_fixed,
+                      color: scheme.primary,
+                      title: "定位当前播放歌曲",
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        final np = PlayService.instance.playbackService.nowPlaying;
+                        if (np == null) {
+                          showQuickToast(parentCtx, "当前没有正在播放的歌曲");
+                          return;
+                        }
+                        _scrollToAudio(np);
+                      },
+                    ),
+                    _HubRow(
+                      icon: Symbols.library_add,
+                      color: const Color(0xFF059669),
+                      title: "媒体来源与扫描音乐",
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        parentCtx.push(app_paths.SETTINGS_MEDIA_SOURCES_PAGE);
+                      },
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
         ),
-        _CircleButton(
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final playbackService = PlayService.instance.playbackService;
+    final sortLabel =
+        _sortOptions[_sortMethod.clamp(0, _sortOptions.length - 1)].name;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+
+    return ListenableBuilder(
+      listenable: playbackService,
+      builder: (context, _) {
+        final nowPath = playbackService.nowPlaying?.path;
+        return CustomScrollView(
+          controller: _scrollController,
+          slivers: [
+            // 顶部圆形工具栏 + 大标题 + 播放全部 / 随机播放双胶囊
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16.0, 10.0, 16.0, 12.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _searching
+                        ? _buildSearchBar(scheme)
+                        : _buildTopUtilityRow(scheme, sortLabel),
+                    const SizedBox(height: 14.0),
+                    Text(
+                      "歌曲",
+                      style: TextStyle(
+                        color: scheme.onSurface,
+                        fontSize: 32.0,
+                        fontWeight: FontWeight.w700,
+                        height: 1.15,
+                        letterSpacing: -0.5,
+                      ),
+                    ),
+                    const SizedBox(height: 3.0),
+                    Text(
+                      "共 ${_list.length} 首 · 本地音乐库",
+                      style: TextStyle(
+                        color: scheme.onSurfaceVariant,
+                        fontSize: 13.0,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 14.0),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: _list.isEmpty
+                                ? null
+                                : () => playbackService.play(0, _list),
+                            icon: const Icon(Symbols.play_arrow,
+                                size: 20.0, fill: 1.0),
+                            label: const Text("播放全部"),
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size.fromHeight(46.0),
+                              shape: const StadiumBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10.0),
+                        Expanded(
+                          child: FilledButton.tonalIcon(
+                            onPressed: _list.isEmpty
+                                ? null
+                                : () => playbackService
+                                    .shuffleAndPlay(List<Audio>.from(_list)),
+                            icon: const Icon(Symbols.shuffle, size: 19.0),
+                            label: const Text("随机播放"),
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size.fromHeight(46.0),
+                              shape: const StadiumBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            // 歌曲列表（26dp G2 连续圆角分组卡片）
+            if (_list.isEmpty)
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: Padding(
+                  padding: EdgeInsets.only(bottom: 140.0 + bottomInset),
+                  child: Center(
+                    child: _searching && _query.trim().isNotEmpty
+                        ? Text(
+                            "没有找到匹配的内容",
+                            style: TextStyle(color: scheme.onSurfaceVariant),
+                          )
+                        : Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Symbols.library_music,
+                                size: 56.0,
+                                color: scheme.onSurfaceVariant
+                                    .withValues(alpha: 0.45),
+                              ),
+                              const SizedBox(height: 16.0),
+                              FilledButton.icon(
+                                onPressed: () => context.push(
+                                  app_paths.SETTINGS_MEDIA_SOURCES_PAGE,
+                                ),
+                                icon: const Icon(Symbols.refresh, size: 20.0),
+                                label: const Text("扫描音乐"),
+                              ),
+                            ],
+                          ),
+                  ),
+                ),
+              )
+            else
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(
+                  16.0,
+                  2.0,
+                  16.0,
+                  164.0 + bottomInset,
+                ),
+                sliver: DecoratedSliver(
+                  decoration: ShapeDecoration(
+                    color: MochiTokens.groupedCardColor(scheme),
+                    shape: MochiTokens.continuousShape(
+                      MochiTokens.sectionCorner,
+                    ),
+                  ),
+                  sliver: SliverFixedExtentList.builder(
+                    itemExtent: _rowHeight + 1.0,
+                    itemCount: _list.length,
+                    itemBuilder: (context, i) {
+                      final audio = _list[i];
+                      final isFirst = i == 0;
+                      final isLast = i == _list.length - 1;
+                      return _MochiAudioRow(
+                        audio: audio,
+                        playing: audio.path == nowPath,
+                        showFileSize: _sortMethod == 5,
+                        isFirst: isFirst,
+                        isLast: isLast,
+                        onTap: () => playbackService.play(i, _list),
+                        onLongPress: () => showMochiAudioActions(context, audio),
+                        onMore: () => showMochiAudioActions(context, audio),
+                      );
+                    },
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildTopUtilityRow(ColorScheme scheme, String sortLabel) {
+    return Row(
+      children: [
+        MochiIconButton(
           icon: Symbols.search,
           tooltip: "搜索歌曲",
-          onTap: _openSearch,
+          size: 40.0,
+          iconSize: 20.0,
+          onPressed: _openSearch,
+        ),
+        const SizedBox(width: 8.0),
+        MochiIconButton(
+          icon: Symbols.sort,
+          label: "按$sortLabel",
+          tooltip: "排序方式与方向",
+          size: 40.0,
+          iconSize: 18.0,
+          onPressed: _openSortSheet,
+        ),
+        const Spacer(),
+        MochiIconButton(
+          icon: Symbols.grid_view,
+          tooltip: "更多曲库入口",
+          size: 40.0,
+          iconSize: 20.0,
+          onPressed: _openLibraryHubSheet,
+        ),
+        const SizedBox(width: 8.0),
+        MochiIconButton(
+          icon: Symbols.refresh,
+          tooltip: "刷新音乐库",
+          active: true,
+          size: 40.0,
+          iconSize: 20.0,
+          onPressed: widget.refreshing
+              ? null
+              : () => widget.onRefresh?.call(),
         ),
       ],
     );
   }
 
-  Widget _buildSearchRow(ColorScheme scheme) {
+  Widget _buildSearchBar(ColorScheme scheme) {
     return Row(
       children: [
         Expanded(
@@ -401,331 +607,318 @@ class _SaltAudiosPageState extends State<SaltAudiosPage> {
               decoration: InputDecoration(
                 isDense: true,
                 filled: true,
-                fillColor: scheme.surfaceContainerHigh,
-                hintText: "搜索歌曲",
-                hintStyle:
-                    TextStyle(color: scheme.onSurfaceVariant, fontSize: 15.0),
+                fillColor: MochiTokens.groupedCardColor(scheme),
+                hintText: "搜索歌曲、艺术家或专辑…",
+                hintStyle: TextStyle(
+                  color: scheme.onSurfaceVariant,
+                  fontSize: 14.5,
+                ),
                 prefixIcon: Icon(
                   Symbols.search,
                   size: 20.0,
                   color: scheme.onSurfaceVariant,
                 ),
-                prefixIconConstraints: const BoxConstraints(
-                  minWidth: 40.0,
-                  minHeight: 44.0,
-                ),
                 suffixIcon: _query.isEmpty
                     ? null
-                    : GestureDetector(
-                        onTap: () {
+                    : IconButton(
+                        icon: Icon(
+                          Symbols.close,
+                          size: 18.0,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                        onPressed: () {
                           _searchController.clear();
                           setState(() {
                             _query = '';
                             _rebuild();
                           });
                         },
-                        child: Icon(
-                          Symbols.close,
-                          size: 18.0,
-                          color: scheme.onSurfaceVariant,
-                        ),
                       ),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 4.0),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12.0),
                 border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(22.0),
+                  borderRadius: BorderRadius.circular(999.0),
                   borderSide: BorderSide.none,
                 ),
                 enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(22.0),
+                  borderRadius: BorderRadius.circular(999.0),
                   borderSide: BorderSide.none,
                 ),
                 focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(22.0),
-                  borderSide: BorderSide(color: scheme.primary, width: 1.5),
+                  borderRadius: BorderRadius.circular(999.0),
+                  borderSide: BorderSide(color: scheme.primary, width: 1.6),
                 ),
               ),
             ),
           ),
         ),
         const SizedBox(width: 8.0),
-        _CircleButton(
+        MochiIconButton(
           icon: Symbols.close,
           tooltip: "退出搜索",
-          onTap: _closeSearch,
+          size: 42.0,
+          iconSize: 20.0,
+          onPressed: _closeSearch,
         ),
       ],
     );
   }
+}
 
-  Widget _buildToolbar(ColorScheme scheme) {
-    final count = _list.length;
-    return Row(
+class _MochiAudioRow extends StatelessWidget {
+  const _MochiAudioRow({
+    required this.audio,
+    required this.playing,
+    required this.showFileSize,
+    required this.isFirst,
+    required this.isLast,
+    required this.onTap,
+    required this.onLongPress,
+    required this.onMore,
+  });
+
+  final Audio audio;
+  final bool playing;
+  final bool showFileSize;
+  final bool isFirst;
+  final bool isLast;
+  final VoidCallback onTap;
+  final VoidCallback onLongPress;
+  final VoidCallback onMore;
+
+  static const _lossless = {
+    'flac', 'wav', 'ape', 'wv', 'dsf', 'dff', 'aiff', 'aif', 'alac', 'tak',
+  };
+
+  String _ext() {
+    final dot = audio.path.lastIndexOf('.');
+    if (dot < 0 || dot >= audio.path.length - 1) return '';
+    return audio.path.substring(dot + 1).toLowerCase();
+  }
+
+  String _formatSize(int bytes) {
+    if (bytes <= 0) return "";
+    const mb = 1024 * 1024;
+    if (bytes >= mb) return "${(bytes / mb).toStringAsFixed(1)} MB";
+    return "${(bytes / 1024).toStringAsFixed(0)} KB";
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final ext = _ext();
+    final isLossless = _lossless.contains(ext);
+    final sizeText = showFileSize ? _formatSize(audio.fileSizeBytes) : "";
+
+    final borderRadius = BorderRadius.vertical(
+      top: isFirst
+          ? const Radius.circular(MochiTokens.sectionCorner)
+          : Radius.zero,
+      bottom: isLast
+          ? const Radius.circular(MochiTokens.sectionCorner)
+          : Radius.zero,
+    );
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        InkWell(
-          borderRadius: BorderRadius.circular(SaltTokens.radiusSmall),
-          onTap: () => PlayService.instance.playbackService
-              .shuffleAndPlay(List<Audio>.from(_list)),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 8.0),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Symbols.shuffle, size: 22.0, color: scheme.onSurface),
-                const SizedBox(width: 8.0),
-                Text(
-                  "$count",
-                  style: TextStyle(
-                    color: scheme.onSurface,
-                    fontSize: 15.0,
-                    fontWeight: FontWeight.w500,
-                  ),
+        Material(
+          color: playing ? scheme.secondaryContainer : Colors.transparent,
+          borderRadius: borderRadius,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            onLongPress: onLongPress,
+            child: SizedBox(
+              height: _MochiAudiosPageState._rowHeight,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14.0, 0.0, 8.0, 0.0),
+                child: Row(
+                  children: [
+                    // 46dp 12dp 圆角封面（使用硬件加速 ClipRRect，保证 120fps 滑动与切页不掉帧）
+                    FutureBuilder(
+                      future: audio.cover,
+                      builder: (ctx, snap) => ClipRRect(
+                        borderRadius: BorderRadius.circular(12.0),
+                        child: snap.data != null
+                            ? Image(
+                                image: snap.data!,
+                                width: 46.0,
+                                height: 46.0,
+                                fit: BoxFit.cover,
+                                gaplessPlayback: true,
+                                errorBuilder: (_, __, ___) =>
+                                    _coverPlaceholder(scheme),
+                              )
+                            : _coverPlaceholder(scheme),
+                      ),
+                    ),
+                    const SizedBox(width: 12.0),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            audio.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: playing
+                                  ? scheme.onSecondaryContainer
+                                  : scheme.onSurface,
+                              fontSize: 15.0,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 3.0),
+                          Row(
+                            children: [
+                              if (isLossless) ...[
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6.0,
+                                    vertical: 1.0,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: playing
+                                        ? scheme.primary
+                                        : MochiTokens.fill(scheme),
+                                    borderRadius: BorderRadius.circular(999.0),
+                                  ),
+                                  child: Text(
+                                    ext.toUpperCase(),
+                                    style: TextStyle(
+                                      color: playing
+                                          ? scheme.onPrimary
+                                          : scheme.primary,
+                                      fontSize: 10.0,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6.0),
+                              ],
+                              Expanded(
+                                child: Text(
+                                  sizeText.isNotEmpty
+                                      ? "${audio.artist} · $sizeText"
+                                      : "${audio.artist} · ${audio.album}",
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: playing
+                                        ? scheme.onSecondaryContainer
+                                            .withValues(alpha: 0.82)
+                                        : scheme.onSurfaceVariant,
+                                    fontSize: 12.5,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 4.0),
+                    Text(
+                      Duration(seconds: audio.duration).toStringHMMSS(),
+                      style: TextStyle(
+                        color: playing
+                            ? scheme.onSecondaryContainer.withValues(alpha: 0.8)
+                            : scheme.onSurfaceVariant,
+                        fontSize: 12.0,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    IconButton(
+                      icon: Icon(
+                        Symbols.more_vert,
+                        size: 20.0,
+                        color: playing
+                            ? scheme.onSecondaryContainer
+                            : scheme.onSurfaceVariant,
+                      ),
+                      constraints: const BoxConstraints.tightFor(
+                        width: 36.0,
+                        height: 36.0,
+                      ),
+                      padding: EdgeInsets.zero,
+                      onPressed: onMore,
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ),
-        const Spacer(),
-        // 刷新音乐库 / 排序方式 / 升序降序 / 切换视图收纳进二级菜单
-        SaltIconButton(
-          tooltip: "菜单",
-          icon: Symbols.tune,
-          size: 40.0,
-          iconSize: 22.0,
-          onPressed: () => _openMenu(context),
-        ),
+        if (!isLast && !playing)
+          Divider(
+            height: 1.0,
+            thickness: 1.0,
+            indent: 72.0,
+            color: MochiTokens.dividerColor(scheme),
+          ),
       ],
     );
   }
-}
 
-/// 歌曲页二级菜单：全屏覆盖主页面，收纳刷新音乐库、切换视图、
-/// 排序方式与排序方向；点击功能只在菜单内生效并更新选中态，
-/// 不自动返回主页面，由用户通过返回键 / 返回手势 / 左上角返回按钮退出。
-class _SaltAudiosMenuPage extends StatefulWidget {
-  const _SaltAudiosMenuPage({
-    required this.sortMethod,
-    required this.sortOrder,
-    required this.refreshing,
-    required this.onRefresh,
-    required this.onSelectSort,
-    required this.onSelectOrder,
-    required this.onSwitchView,
-  });
-
-  final int sortMethod;
-  final SortOrder sortOrder;
-  final bool refreshing;
-  final Future<void> Function()? onRefresh;
-  final ValueChanged<int> onSelectSort;
-  final ValueChanged<SortOrder> onSelectOrder;
-  final VoidCallback onSwitchView;
-
-  @override
-  State<_SaltAudiosMenuPage> createState() => _SaltAudiosMenuPageState();
-}
-
-class _SaltAudiosMenuPageState extends State<_SaltAudiosMenuPage> {
-  late int _sortMethod = widget.sortMethod;
-  late SortOrder _sortOrder = widget.sortOrder;
-  late bool _refreshing = widget.refreshing;
-
-  void _selectSort(int method) {
-    if (method != _sortMethod) {
-      setState(() => _sortMethod = method);
-    }
-    widget.onSelectSort(method);
-  }
-
-  void _selectOrder(SortOrder order) {
-    if (order != _sortOrder) {
-      setState(() => _sortOrder = order);
-    }
-    widget.onSelectOrder(order);
-  }
-
-  Future<void> _refresh() async {
-    if (_refreshing) return;
-    setState(() => _refreshing = true);
-    try {
-      await widget.onRefresh?.call();
-    } finally {
-      if (mounted) setState(() => _refreshing = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    const options = _SaltAudiosPageState._sortOptions;
-    return Scaffold(
-      body: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16.0, 8.0, 16.0, 2.0),
-              child: Row(
-                children: [
-                  _CircleButton(
-                    icon: Symbols.arrow_back,
-                    tooltip: "返回",
-                    onTap: () => Navigator.of(context).pop(),
-                  ),
-                  const SizedBox(width: 14.0),
-                  Expanded(
-                    child: Text(
-                      "菜单",
-                      style: TextStyle(
-                        color: scheme.onSurface,
-                        fontSize: 22.0,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.only(top: 4.0, bottom: 32.0),
-                children: [
-                  const _MenuSectionTitle(title: "操作"),
-                  SaltSection(
-                    children: [
-                      _MenuTile(
-                        icon: Symbols.refresh,
-                        title: "刷新音乐库",
-                        onTap: _refreshing ? null : _refresh,
-                        trailing: _refreshing
-                            ? SizedBox(
-                                width: 18.0,
-                                height: 18.0,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2.0,
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                              )
-                            : null,
-                      ),
-                      _MenuTile(
-                        icon: Symbols.view_list,
-                        title: "切换视图",
-                        onTap: widget.onSwitchView,
-                      ),
-                    ],
-                  ),
-                  const _MenuSectionTitle(title: "排序方式"),
-                  SaltSection(
-                    children: [
-                      for (var i = 0; i < options.length; i++)
-                        _MenuTile(
-                          icon: options[i].icon,
-                          title: options[i].name,
-                          selected: i == _sortMethod,
-                          onTap: () => _selectSort(i),
-                        ),
-                    ],
-                  ),
-                  const _MenuSectionTitle(title: "排序方向"),
-                  SaltSection(
-                    children: [
-                      _MenuTile(
-                        icon: Symbols.arrow_upward,
-                        title: "升序",
-                        selected: _sortOrder == SortOrder.ascending,
-                        onTap: () => _selectOrder(SortOrder.ascending),
-                      ),
-                      _MenuTile(
-                        icon: Symbols.arrow_downward,
-                        title: "降序",
-                        selected: _sortOrder == SortOrder.decending,
-                        onTap: () => _selectOrder(SortOrder.decending),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
+  Widget _coverPlaceholder(ColorScheme scheme) {
+    return Container(
+      width: 46.0,
+      height: 46.0,
+      color: scheme.surfaceContainerHigh,
+      child: Icon(
+        Symbols.music_note,
+        size: 20.0,
+        color: scheme.onSurfaceVariant,
       ),
     );
   }
 }
 
-class _MenuSectionTitle extends StatelessWidget {
-  const _MenuSectionTitle({required this.title});
-
-  final String title;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20.0, 12.0, 20.0, 0.0),
-      child: Text(
-        title,
-        style: TextStyle(
-          color: scheme.onSurfaceVariant,
-          fontSize: SaltTokens.subTextSize,
-          fontWeight: FontWeight.w500,
-        ),
-      ),
-    );
-  }
-}
-
-class _MenuTile extends StatelessWidget {
-  const _MenuTile({
+class _SortOptionRow extends StatelessWidget {
+  const _SortOptionRow({
     required this.icon,
-    required this.title,
-    this.onTap,
-    this.selected = false,
-    this.trailing,
+    required this.label,
+    required this.selected,
+    required this.onTap,
   });
 
   final IconData icon;
-  final String title;
-  final VoidCallback? onTap;
+  final String label;
   final bool selected;
-  final Widget? trailing;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
+    final scheme = Theme.of(context).colorScheme;
     return InkWell(
       onTap: onTap,
       child: Container(
         constraints: const BoxConstraints(minHeight: 52.0),
-        decoration: selected
-            ? BoxDecoration(
-                color: scheme.primary.withValues(alpha: dark ? 0.18 : 0.10),
-                borderRadius: BorderRadius.circular(SaltTokens.radiusSmall),
-              )
-            : null,
-        padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 10.0),
+        color: selected
+            ? scheme.secondaryContainer.withValues(alpha: 0.55)
+            : Colors.transparent,
+        padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 10.0),
         child: Row(
           children: [
             Icon(
               icon,
-              size: 22.0,
+              size: 21.0,
               color: selected ? scheme.primary : scheme.onSurfaceVariant,
             ),
             const SizedBox(width: 14.0),
             Expanded(
               child: Text(
-                title,
+                label,
                 style: TextStyle(
                   color: scheme.onSurface,
-                  fontSize: SaltTokens.bodySize,
+                  fontSize: 15.5,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                 ),
               ),
             ),
-            if (trailing != null)
-              trailing!
-            else if (selected)
+            if (selected)
               Icon(Symbols.check, size: 20.0, color: scheme.primary),
           ],
         ),
@@ -734,224 +927,50 @@ class _MenuTile extends StatelessWidget {
   }
 }
 
-class _CircleButton extends StatelessWidget {
-  const _CircleButton({
+class _HubRow extends StatelessWidget {
+  const _HubRow({
     required this.icon,
+    required this.color,
+    required this.title,
     required this.onTap,
-    this.tooltip,
   });
 
   final IconData icon;
+  final Color color;
+  final String title;
   final VoidCallback onTap;
-  final String? tooltip;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Tooltip(
-      message: tooltip ?? "",
-      child: Material(
-        color: scheme.surfaceContainerHigh,
-        shape: const CircleBorder(),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: SizedBox(
-            width: 42.0,
-            height: 42.0,
-            child: Icon(icon, size: 22.0, color: scheme.onSurface),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SaltAudioRow extends StatelessWidget {
-  const _SaltAudioRow({
-    required this.audio,
-    required this.playing,
-    this.showFileSize = false,
-    required this.onTap,
-    required this.onLongPress,
-    required this.onMore,
-    required this.onAddNext,
-  });
-
-  final Audio audio;
-  final bool playing;
-  final bool showFileSize;
-  final VoidCallback onTap;
-  final VoidCallback onLongPress;
-  final VoidCallback onMore;
-  final VoidCallback onAddNext;
-
-  static const _lossless = {
-    'flac',
-    'wav',
-    'ape',
-    'wv',
-    'dsf',
-    'dff',
-    'aiff',
-    'aif',
-    'alac',
-    'tak',
-  };
-
-  String? _badgeText() {
-    if (audio.isRemote) return null;
-    final dot = audio.path.lastIndexOf('.');
-    final ext = dot >= 0 ? audio.path.substring(dot + 1).toLowerCase() : '';
-    if (_lossless.contains(ext)) return "无损";
-    if (audio.bitrate != null) return "${audio.bitrate}k";
-    if (audio.sampleRate != null) {
-      return "${(audio.sampleRate! / 1000).round()}kHz";
-    }
-    return null;
-  }
-
-  bool get _isLosslessBadge => _badgeText() == "无损";
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final titleColor = playing ? scheme.primary : scheme.onSurface;
-    final badge = _badgeText();
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
+    return InkWell(
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 54.0),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16.0),
+          padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 10.0),
           child: Row(
             children: [
-              _Cover(audio: audio),
-              const SizedBox(width: 12.0),
+              MochiSettingTileIcon(icon: icon, backgroundColor: color),
+              const SizedBox(width: 14.0),
               Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      audio.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: titleColor,
-                        fontSize: 16.0,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 3.0),
-                    Row(
-                      children: [
-                        if (badge != null) ...[
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 4.0,
-                              vertical: 1.0,
-                            ),
-                            decoration: BoxDecoration(
-                              color: _isLosslessBadge
-                                  ? const Color(0xFFF2B01E)
-                                  : const Color(0xFF2F80ED),
-                              borderRadius: BorderRadius.circular(3.0),
-                            ),
-                            child: Text(
-                              badge,
-                              style: TextStyle(
-                                color: _isLosslessBadge
-                                    ? const Color(0xFF231A00)
-                                    : Colors.white,
-                                fontSize: 9.0,
-                                fontWeight: FontWeight.w700,
-                                height: 1.2,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 5.0),
-                        ],
-                        Expanded(
-                          child: Text(
-                            showFileSize && audio.fileSizeLabel.isNotEmpty
-                                ? "${audio.fileSizeLabel} · ${audio.artist} - ${audio.album}"
-                                : "${audio.artist} - ${audio.album}",
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: scheme.onSurfaceVariant,
-                              fontSize: 12.0,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    color: scheme.onSurface,
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ),
-              const SizedBox(width: 8.0),
-              // 下一首播放 / 更多：与播放页一致的精致圆形浅底按钮
-              SaltIconButton(
-                tooltip: "下一首播放",
-                icon: Symbols.add,
-                iconSize: 17.0,
-                size: 32.0,
-                circle: true,
-                onPressed: onAddNext,
-              ),
-              const SizedBox(width: 10.0),
-              SaltIconButton(
-                tooltip: "更多",
-                icon: Symbols.more_vert,
-                iconSize: 18.0,
-                size: 32.0,
-                circle: true,
-                onPressed: onMore,
+              Icon(
+                Symbols.chevron_right,
+                size: 18.0,
+                color: scheme.onSurfaceVariant.withValues(alpha: 0.65),
               ),
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _Cover extends StatelessWidget {
-  const _Cover({required this.audio});
-  final Audio audio;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final placeholder = Container(
-      width: 52.0,
-      height: 52.0,
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(10.0),
-      ),
-      child:
-          Icon(Symbols.music_note, size: 22.0, color: scheme.onSurfaceVariant),
-    );
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(10.0),
-      child: FutureBuilder(
-        future: audio.cover,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done ||
-              snapshot.data == null) {
-            return placeholder;
-          }
-          return Image(
-            image: snapshot.data!,
-            width: 52.0,
-            height: 52.0,
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => placeholder,
-          );
-        },
       ),
     );
   }

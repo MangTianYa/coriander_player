@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:coriander_player/mochi_ui.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/play_service/playback_service.dart';
 import 'package:coriander_player/play_service/signal_path.dart';
-import 'package:coriander_player/salt_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
@@ -24,6 +24,7 @@ Listenable _signalPathListenable(PlaybackService ps) => Listenable.merge([
 Future<void> showSignalPathSheet(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
+    useRootNavigator: true,
     isScrollControlled: true,
     useSafeArea: true,
     backgroundColor: Colors.transparent,
@@ -42,7 +43,7 @@ class SignalPathCard extends StatelessWidget {
       listenable: _signalPathListenable(playbackService),
       builder: (context, _) {
         final snap = playbackService.signalPathSnapshot;
-        return SaltSection(
+        return MochiSection(
           padding: EdgeInsets.zero,
           children: [
             InkWell(
@@ -288,11 +289,9 @@ class _SignalPathBottomSheetState extends State<_SignalPathBottomSheet> {
 
     return Container(
       constraints: BoxConstraints(maxHeight: maxHeight),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(SaltTokens.radiusLarge),
-        ),
+      decoration: ShapeDecoration(
+        color: MochiTokens.sheetSurfaceColor(context),
+        shape: MochiTokens.topSheetShape(MochiTokens.sheetCorner),
       ),
       child: SafeArea(
         top: false,
@@ -303,8 +302,19 @@ class _SignalPathBottomSheetState extends State<_SignalPathBottomSheet> {
             return Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                const SizedBox(height: 10.0),
+                Center(
+                  child: Container(
+                    width: 36.0,
+                    height: 4.0,
+                    decoration: BoxDecoration(
+                      color: scheme.onSurfaceVariant.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(999.0),
+                    ),
+                  ),
+                ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(22.0, 18.0, 16.0, 10.0),
+                  padding: const EdgeInsets.fromLTRB(22.0, 12.0, 16.0, 10.0),
                   child: Row(
                     children: [
                       Expanded(

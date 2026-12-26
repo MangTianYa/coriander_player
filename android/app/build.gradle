@@ -33,6 +33,7 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        resValue "string", "app_name", "Coriander Player"
 
         ndk {
             // 仅支持 64 位 ARM（arm64-v8a），移除 armeabi-v7a / x86 / x86_64
@@ -65,11 +66,15 @@ android {
             signingConfig = signingConfigs.debug
         }
         release {
-            // 配置了 android/key.properties 时使用正式签名，否则回退到 debug 签名
-            // （仅用于本地测试；正式发布前请创建 key.properties 配置自己的 keystore）
+            // 配置了 android/key.properties 时使用正式签名；本地无 keystore 时使用调试签名并
+            // 自动追加 .mochi 包名后缀，以便与手机上的正式版共存测试、不覆盖原有数据。
             signingConfig = hasReleaseKeystore
                     ? signingConfigs.release
                     : signingConfigs.debug
+            if (!hasReleaseKeystore) {
+                applicationIdSuffix ".mochi"
+                resValue "string", "app_name", "Coriander Mochi"
+            }
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"),

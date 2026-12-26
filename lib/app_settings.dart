@@ -61,8 +61,14 @@ class AppSettings {
   /// 跟随系统主题色
   bool useSystemTheme = true;
 
-  /// 是否使用「主题选择器」自定义的强调色（SaltUI 默认使用固定高亮蓝）
+  /// 是否使用「主题选择器」自定义的强调色
   bool useCustomHighlight = false;
+
+  /// 深色模式下启用 OLED 纯黑画布（保留卡片与浮层的色调层级）
+  bool pureBlackDark = false;
+
+  /// 浮栏（底部导航胶囊、浮动播放条）是否启用毛玻璃材质
+  bool mochiFrostedGlass = true;
 
   /// 跟随系统主题模式
   bool useSystemThemeMode = true;
@@ -122,8 +128,8 @@ class AppSettings {
 
   static int getWindowsTheme() {
     if (Platform.isAndroid) {
-      // 安卓端默认使用 Material 紫色主题色
-      return 0xFF6750A4;
+      // 安卓端无系统壁纸取色时回退为 Mochi 默认鼠尾草青绿
+      return 0xFF2B6A5A;
     }
     final systemTheme = SystemTheme.getSystemTheme();
     return Color.fromARGB(
@@ -281,6 +287,14 @@ class AppSettings {
       if (ublur is num) {
         _instance.uiBlur = ublur.toDouble().clamp(0.0, 60.0);
       }
+      final pbd = settingsMap["PureBlackDark"];
+      if (pbd is bool) {
+        _instance.pureBlackDark = pbd;
+      }
+      final mfg = settingsMap["MochiFrostedGlass"];
+      if (mfg is bool) {
+        _instance.mochiFrostedGlass = mfg;
+      }
     } catch (err, trace) {
       LOGGER.e(err, stackTrace: trace);
     }
@@ -314,6 +328,8 @@ class AppSettings {
         "CustomBackgroundSurfaceOpacity": customBackgroundSurfaceOpacity,
         "NowPlayingBlur": nowPlayingBlur,
         "UiBlur": uiBlur,
+        "PureBlackDark": pureBlackDark,
+        "MochiFrostedGlass": mochiFrostedGlass,
       };
 
       // 只有在窗口不是最大化且不是全屏时才保存窗口尺寸

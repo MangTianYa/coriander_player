@@ -2,9 +2,8 @@ import 'dart:io';
 
 import 'package:coriander_player/background_provider.dart';
 import 'package:coriander_player/component/settings_tile.dart';
-import 'package:coriander_player/salt_ui.dart';
+import 'package:coriander_player/mochi_ui.dart';
 import 'package:coriander_player/utils.dart';
-import 'package:filepicker_windows/filepicker_windows.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -16,38 +15,24 @@ class CustomBackgroundControl extends StatelessWidget {
   const CustomBackgroundControl({super.key});
 
   Future<void> _pickImage() async {
-    if (Platform.isAndroid) {
-      // 安卓端调用系统图片选择器，由原生侧把图片复制到应用私有目录
-      try {
-        final path = await _platformChannel
-            .invokeMethod<String>("pickImage")
-            .timeout(const Duration(minutes: 5));
-        if (path == null || path.isEmpty) return;
-        await BackgroundProvider.instance.setImagePath(path);
-      } on PlatformException catch (err) {
-        LOGGER.e("[custom background] pickImage failed: $err");
-        showTextOnSnackBar("无法选择图片：${err.message ?? err.code}");
-      } catch (err, trace) {
-        LOGGER.e("[custom background] pickImage failed: $err",
-            stackTrace: trace);
-        showTextOnSnackBar("选择图片失败：$err");
-      }
-      return;
+    if (!Platform.isAndroid && !Platform.isWindows) return;
+    // 双端统一走原生平台通道：
+    // - Android：系统图片选择器并复制到应用私有目录；
+    // - Windows：主 Win32 STA 线程 IFileOpenDialog（规避 Dart 线程 MTA COM 冲突）。
+    try {
+      final path = await _platformChannel
+          .invokeMethod<String>("pickImage")
+          .timeout(const Duration(minutes: 5));
+      if (path == null || path.isEmpty) return;
+      await BackgroundProvider.instance.setImagePath(path);
+    } on PlatformException catch (err) {
+      LOGGER.e("[custom background] pickImage failed: $err");
+      showTextOnSnackBar("无法选择图片：${err.message ?? err.code}");
+    } catch (err, trace) {
+      LOGGER.e("[custom background] pickImage failed: $err",
+          stackTrace: trace);
+      showTextOnSnackBar("选择图片失败：$err");
     }
-
-    if (!Platform.isWindows) return;
-    final picker = OpenFilePicker();
-    picker.title = "选择背景图片";
-    picker.filterSpecification = {
-      "图片文件": "*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.gif",
-      "所有文件": "*.*",
-    };
-    picker.defaultFilterIndex = 0;
-
-    final file = picker.getFile();
-    if (file == null) return;
-
-    await BackgroundProvider.instance.setImagePath(file.path);
   }
 
   @override
@@ -89,7 +74,7 @@ class CustomBackgroundControl extends StatelessWidget {
             if (bg.hasImage) ...[
               SettingsTile(
                 description: "启用自定义背景",
-                action: SaltSwitcher(
+                action: MochiSwitch(
                   value: bg.isOn,
                   onChanged: (value) => bg.setEnabled(value),
                 ),
@@ -156,7 +141,7 @@ class GlassBlurControl extends StatelessWidget {
                       "高斯模糊强度",
                       style: TextStyle(
                         color: scheme.onSurface,
-                        fontSize: SaltTokens.bodySize,
+                        fontSize: MochiTokens.bodySize,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
@@ -165,7 +150,7 @@ class GlassBlurControl extends StatelessWidget {
                     label,
                     style: TextStyle(
                       color: scheme.onSurfaceVariant,
-                      fontSize: SaltTokens.subTextSize,
+                      fontSize: MochiTokens.subTextSize,
                     ),
                   ),
                 ],
@@ -175,7 +160,7 @@ class GlassBlurControl extends StatelessWidget {
                 "统一调节应用背景、毛玻璃面板与播放页的高斯模糊程度，0 为关闭模糊",
                 style: TextStyle(
                   color: scheme.onSurfaceVariant,
-                  fontSize: SaltTokens.subTextSize,
+                  fontSize: MochiTokens.subTextSize,
                   height: 1.35,
                 ),
               ),

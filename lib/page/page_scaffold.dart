@@ -1,17 +1,15 @@
 import 'dart:io';
 
+import 'package:coriander_player/app_paths.dart' as app_paths;
 import 'package:coriander_player/background_provider.dart';
 import 'package:coriander_player/component/responsive_builder.dart';
-import 'package:coriander_player/salt_ui.dart';
+import 'package:coriander_player/mochi_ui.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
-/// title, actions, body
-///
-/// 提供基本的响应式布局：
-///
-/// 小屏幕时，折叠第一个组件以外的其他组件。后两个放在同一行；
-/// 若 action 总数大于 3，把第二个起倒数第三个为止的组件相继放在下面。
+/// Mochi Material 3 Expressive 通用页面骨架：
+/// 顶部大标题 + 副标题 + 胶囊操作按钮区 + 主体内容区。
 class PageScaffold extends StatelessWidget {
   const PageScaffold({
     super.key,
@@ -29,18 +27,32 @@ class PageScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final canPop = Navigator.maybeOf(context)?.canPop() ?? false;
+    final currentPath = GoRouter.maybeOf(context)
+            ?.routerDelegate
+            .currentConfiguration
+            .uri
+            .path ??
+        '';
+    const hubSubPaths = {
+      app_paths.ARTISTS_PAGE,
+      app_paths.FOLDERS_PAGE,
+      app_paths.JELLYFIN_PAGE,
+      app_paths.HIDDEN_AUDIOS_PAGE,
+    };
+    final isHubSubPage = hubSubPaths.contains(currentPath);
+    final showAndroidBack = Platform.isAndroid && (canPop || isHubSubPage);
 
     return ResponsiveBuilder(builder: (context, screenType) {
       List<Widget> rowChildren;
 
       if (actions.isEmpty) {
         rowChildren =
-            subtitle == null ? [onlyTitle(scheme)] : [withSubtitle(scheme)];
+            subtitle == null ? [_onlyTitle(scheme)] : [_withSubtitle(scheme)];
       } else {
         switch (screenType) {
           case ScreenType.small:
             {
-              // 小屏幕直接展示前两个操作（如搜索 + 刷新），其余折叠进「更多」菜单
               final directCount = actions.length >= 2 ? 2 : 1;
               final direct = actions.sublist(0, directCount);
               final folded = actions.sublist(directCount);
@@ -65,35 +77,28 @@ class PageScaffold extends StatelessWidget {
                 foldedColumn.addAll(folded);
               }
 
-              final menuStyle = MenuStyle(
-                shape: WidgetStatePropertyAll(
-                  RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                ),
-              );
-
               rowChildren = [
-                subtitle == null ? onlyTitle(scheme) : withSubtitle(scheme),
+                subtitle == null ? _onlyTitle(scheme) : _withSubtitle(scheme),
                 const SizedBox(width: 12.0),
                 for (int i = 0; i < direct.length; ++i) ...[
-                  if (i > 0) const SizedBox(width: 4.0),
+                  if (i > 0) const SizedBox(width: 6.0),
                   direct[i],
                 ],
                 if (foldedColumn.isNotEmpty)
                   Padding(
-                    padding: const EdgeInsets.only(left: 8.0),
+                    padding: const EdgeInsets.only(left: 6.0),
                     child: MenuAnchor(
-                      style: menuStyle,
                       menuChildren: foldedColumn,
-                      builder: (_, controller, __) => IconButton.filledTonal(
+                      builder: (_, controller, __) => MochiIconButton(
                         tooltip: "更多",
+                        icon: Symbols.more_vert,
+                        size: 40.0,
+                        iconSize: 20.0,
                         onPressed: () {
                           controller.isOpen
                               ? controller.close()
                               : controller.open();
                         },
-                        icon: const Icon(Symbols.more_vert),
                       ),
                     ),
                   ),
@@ -106,7 +111,7 @@ class PageScaffold extends StatelessWidget {
               final maxActionsWidth =
                   (MediaQuery.sizeOf(context).width * 0.65).clamp(240.0, 960.0);
               rowChildren = [
-                subtitle == null ? onlyTitle(scheme) : withSubtitle(scheme),
+                subtitle == null ? _onlyTitle(scheme) : _withSubtitle(scheme),
                 const SizedBox(width: 16.0),
                 ConstrainedBox(
                   constraints: BoxConstraints(maxWidth: maxActionsWidth),
@@ -114,6 +119,7 @@ class PageScaffold extends StatelessWidget {
                     spacing: 8.0,
                     runSpacing: 8.0,
                     alignment: WrapAlignment.end,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: actions,
                   ),
                 ),
@@ -122,10 +128,21 @@ class PageScaffold extends StatelessWidget {
         }
       }
 
-      if (Platform.isAndroid) {
-        // 安卓端：页面标题左侧显示圆形菜单按钮，用于打开 Salt Player 风格抽屉
-        rowChildren.insert(0, const _DrawerMenuButton());
-        rowChildren.insert(1, const SizedBox(width: 8.0));
+      if (showAndroidBack) {
+        rowChildren = [
+          MochiBackButton(
+            onTap: () {
+              final nav = Navigator.maybeOf(context);
+              if (nav != null && nav.canPop()) {
+                nav.pop();
+              } else {
+                context.go(app_paths.AUDIOS_PAGE);
+              }
+            },
+          ),
+          const SizedBox(width: 12.0),
+          ...rowChildren,
+        ];
       }
 
       return ListenableBuilder(
@@ -133,15 +150,20 @@ class PageScaffold extends StatelessWidget {
         builder: (context, _) => ColoredBox(
           color: backgroundAwareColor(scheme.surface),
           child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 16.0,
+            padding: EdgeInsets.symmetric(
+              horizontal: Platform.isAndroid ? 16.0 : 12.0,
               vertical: 4.0,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(8.0, 12.0, 8.0, 8.0),
+                  padding: EdgeInsets.fromLTRB(
+                    4.0,
+                    Platform.isAndroid ? 14.0 : 12.0,
+                    4.0,
+                    10.0,
+                  ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: rowChildren,
@@ -156,21 +178,22 @@ class PageScaffold extends StatelessWidget {
     });
   }
 
-  Expanded onlyTitle(ColorScheme scheme) {
+  Expanded _onlyTitle(ColorScheme scheme) {
     return Expanded(
       child: Text(
         title,
         style: TextStyle(
-          fontSize: SaltTokens.titleSize,
+          fontSize: MochiTokens.titleSize,
           color: scheme.onSurface,
-          fontWeight: FontWeight.w600,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.3,
         ),
         overflow: TextOverflow.ellipsis,
       ),
     );
   }
 
-  Expanded withSubtitle(ColorScheme scheme) {
+  Expanded _withSubtitle(ColorScheme scheme) {
     return Expanded(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -178,9 +201,10 @@ class PageScaffold extends StatelessWidget {
           Text(
             title,
             style: TextStyle(
-              fontSize: SaltTokens.titleSize,
+              fontSize: MochiTokens.titleSize,
               color: scheme.onSurface,
-              fontWeight: FontWeight.w600,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.3,
             ),
             overflow: TextOverflow.ellipsis,
           ),
@@ -188,41 +212,13 @@ class PageScaffold extends StatelessWidget {
           Text(
             subtitle!,
             style: TextStyle(
-              fontSize: SaltTokens.subTextSize,
+              fontSize: MochiTokens.subTextSize,
               color: scheme.onSurfaceVariant,
+              fontWeight: FontWeight.w500,
             ),
             overflow: TextOverflow.ellipsis,
-          )
-        ],
-      ),
-    );
-  }
-}
-
-class _DrawerMenuButton extends StatelessWidget {
-  const _DrawerMenuButton();
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: scheme.surfaceContainerHigh,
-      shape: const CircleBorder(),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () {
-          final scaffold = Scaffold.maybeOf(context);
-          if (scaffold != null && scaffold.hasDrawer) scaffold.openDrawer();
-        },
-        child: SizedBox(
-          width: 42.0,
-          height: 42.0,
-          child: Icon(
-            Symbols.menu,
-            size: 22.0,
-            color: scheme.onSurface,
           ),
-        ),
+        ],
       ),
     );
   }

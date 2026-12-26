@@ -2,11 +2,11 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:coriander_player/app_paths.dart' as app_paths;
-import 'package:coriander_player/component/android_drawer.dart'
-    show saltLibraryRefreshTick;
 import 'package:coriander_player/library/audio_library.dart';
+import 'package:coriander_player/library/library_refresh.dart'
+    show libraryRefreshTick;
 import 'package:coriander_player/library/playlist.dart';
-import 'package:coriander_player/page/salt_audio_actions_page.dart';
+import 'package:coriander_player/page/audio_actions_sheet.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:flutter/material.dart';
@@ -57,19 +57,8 @@ class _NowPlayingMorePageState extends State<NowPlayingMorePage> {
   }
 
   Future<void> _addToPlaylist() async {
-    final playlist = await pushSaltPage<Playlist>(
-      context,
-      SaltAddToPlaylistPage(audio: audio),
-    );
+    final playlist = await showMochiAddToPlaylistSheet(context, audio);
     if (playlist == null || !mounted) return;
-    if (playlist.audios.containsKey(audio.path)) {
-      showTextOnSnackBar("歌曲“${audio.title}”已存在");
-      return;
-    }
-    playlist.audios[audio.path] = audio;
-    await savePlaylists();
-    if (!mounted) return;
-    showTextOnSnackBar("成功将“${audio.title}”添加到歌单“${playlist.name}”");
     _close();
   }
 
@@ -100,7 +89,7 @@ class _NowPlayingMorePageState extends State<NowPlayingMorePage> {
       return;
     }
     await AudioLibrary.instance.hideAudio(audio);
-    saltLibraryRefreshTick.value++;
+    libraryRefreshTick.value++;
     PlayService.instance.playbackService.removeAudioFromQueue(audio);
     if (!mounted) return;
     showTextOnSnackBar("已隐藏歌曲“${audio.title}”");
@@ -164,7 +153,7 @@ class _NowPlayingMorePageState extends State<NowPlayingMorePage> {
       playlist.audios.remove(audio.path);
     }
     await savePlaylists();
-    saltLibraryRefreshTick.value++;
+    libraryRefreshTick.value++;
 
     PlayService.instance.playbackService.removeAudioFromQueue(audio);
     if (!mounted) return;

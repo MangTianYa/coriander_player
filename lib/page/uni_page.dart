@@ -1,7 +1,7 @@
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/component/pixel_ui.dart';
+import 'package:coriander_player/mochi_ui.dart';
 import 'package:coriander_player/page/uni_page_components.dart';
-import 'package:coriander_player/salt_ui.dart';
 import 'package:coriander_player/page/page_scaffold.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -49,7 +49,7 @@ enum ContentView {
 
 final gridDelegate = SliverGridDelegateWithMaxCrossAxisExtent(
   maxCrossAxisExtent: 300,
-  mainAxisExtent: SaltTokens.twoLineItemHeight,
+  mainAxisExtent: MochiTokens.twoLineItemHeight,
   mainAxisSpacing: 8.0,
   crossAxisSpacing: 8.0,
 );
@@ -116,9 +116,11 @@ class UniPage<T> extends StatefulWidget {
     required this.enableSortOrder,
     required this.enableContentViewSwitch,
     this.enableSearch = false,
+    this.showSearchButton = true,
     this.searchHintText = "搜索",
     this.searchPredicate,
     this.searchResultSubtitle,
+    this.searchTrigger,
     this.onRefresh,
     this.refreshing = false,
     this.sortMethods,
@@ -148,6 +150,9 @@ class UniPage<T> extends StatefulWidget {
   /// 是否在操作栏提供搜索功能，需要同时提供 [searchPredicate]
   final bool enableSearch;
 
+  /// 是否在页面操作栏显示独立的搜索图标按钮（桌面歌曲页已由顶栏搜索胶囊触发，可隐藏避免重复）
+  final bool showSearchButton;
+
   /// 搜索框的提示文本，同时用作搜索按钮的 tooltip
   final String searchHintText;
 
@@ -156,6 +161,9 @@ class UniPage<T> extends StatefulWidget {
 
   /// 搜索时展示的副标题，参数依次为匹配数量和总数量；为空时显示 "匹配数量 / 总数量"
   final String Function(int matched, int total)? searchResultSubtitle;
+
+  /// 外部触发开启内联搜索的信号（如桌面顶栏快捷搜索胶囊）。
+  final Listenable? searchTrigger;
 
   /// 提供时在操作栏显示刷新按钮，点击重新读取音乐文件并刷新列表。
   final Future<void> Function()? onRefresh;
@@ -199,9 +207,20 @@ class _UniPageState<T> extends State<UniPage<T>> {
   bool get searchEnabled =>
       widget.enableSearch && widget.searchPredicate != null;
 
+  void _onExternalSearchTrigger() {
+    if (!mounted || !searchEnabled) return;
+    if (!searching) {
+      startSearch();
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) searchFocusNode.requestFocus();
+    });
+  }
+
   @override
   void initState() {
     super.initState();
+    widget.searchTrigger?.addListener(_onExternalSearchTrigger);
     currSortMethod?.method(widget.contentList, currSortOrder);
     if (widget.locateTo == null) return;
 
@@ -229,11 +248,16 @@ class _UniPageState<T> extends State<UniPage<T>> {
   @override
   void didUpdateWidget(covariant UniPage<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.searchTrigger != widget.searchTrigger) {
+      oldWidget.searchTrigger?.removeListener(_onExternalSearchTrigger);
+      widget.searchTrigger?.addListener(_onExternalSearchTrigger);
+    }
     currSortMethod?.method(widget.contentList, currSortOrder);
   }
 
   @override
   void dispose() {
+    widget.searchTrigger?.removeListener(_onExternalSearchTrigger);
     scrollController.dispose();
     searchController.dispose();
     searchFocusNode.dispose();
@@ -312,24 +336,13 @@ class _UniPageState<T> extends State<UniPage<T>> {
     if (widget.enableShufflePlay) {
       actions.add(ShufflePlay<T>(contentList: widget.contentList));
     }
-    if (searchEnabled) {
-      actions.add(IconButton.filledTonal(
+    if (searchEnabled && widget.showSearchButton) {
+      actions.add(MochiIconButton(
         tooltip: widget.searchHintText,
+        size: 40.0,
+        iconSize: 19.0,
         onPressed: startSearch,
-        icon: const Icon(Symbols.search),
-      ));
-    }
-    if (widget.onRefresh != null) {
-      actions.add(IconButton.filledTonal(
-        tooltip: "刷新音乐库",
-        onPressed: widget.refreshing ? null : () => widget.onRefresh!(),
-        icon: widget.refreshing
-            ? const SizedBox(
-                width: 18.0,
-                height: 18.0,
-                child: CircularProgressIndicator(strokeWidth: 2.0),
-              )
-            : const Icon(Symbols.refresh),
+        icon: Symbols.search,
       ));
     }
     if (widget.enableSortMethod) {
@@ -338,6 +351,15 @@ class _UniPageState<T> extends State<UniPage<T>> {
         contentList: widget.contentList,
         currSortMethod: currSortMethod!,
         setSortMethod: setSortMethod,
+      ));
+    }
+    if (widget.onRefresh != null) {
+      actions.add(MochiIconButton(
+        tooltip: "刷新音乐库",
+        size: 40.0,
+        iconSize: 19.0,
+        onPressed: widget.refreshing ? null : () => widget.onRefresh!(),
+        icon: Symbols.refresh,
       ));
     }
     if (widget.enableSortOrder) {
@@ -436,24 +458,39 @@ class _UniPageState<T> extends State<UniPage<T>> {
               )
             : widget.emptyState!)
         : switch (currContentView) {
-            ContentView.list => ListView.builder(
-                controller: scrollController,
-                padding: EdgeInsets.only(bottom: showFab ? 112.0 : 96.0),
-                itemCount: itemCount,
-                itemExtent: SaltTokens.twoLineItemHeight,
-                itemBuilder: (context, i) {
-                  final index = indices?[i] ?? i;
-                  return widget.contentBuilder(
-                    context,
-                    widget.contentList[index],
-                    index,
-                    multiSelectController,
-                  );
-                },
+            ContentView.list => ClipPath(
+                clipper: ShapeBorderClipper(
+                  shape: MochiTokens.continuousShape(MochiTokens.sectionCorner),
+                ),
+                child: Material(
+                  color: MochiTokens.groupedCardColor(scheme),
+                  child: ListView.builder(
+                    controller: scrollController,
+                    padding: EdgeInsets.fromLTRB(
+                      6.0,
+                      6.0,
+                      6.0,
+                      pixel ? 156.0 : (showFab ? 112.0 : 24.0),
+                    ),
+                    itemCount: itemCount,
+                    itemExtent: MochiTokens.twoLineItemHeight,
+                    itemBuilder: (context, i) {
+                      final index = indices?[i] ?? i;
+                      return widget.contentBuilder(
+                        context,
+                        widget.contentList[index],
+                        index,
+                        multiSelectController,
+                      );
+                    },
+                  ),
+                ),
               ),
             ContentView.table => GridView.builder(
                 controller: scrollController,
-                padding: EdgeInsets.only(bottom: showFab ? 112.0 : 96.0),
+                padding: EdgeInsets.only(
+                  bottom: pixel ? 156.0 : (showFab ? 112.0 : 24.0),
+                ),
                 gridDelegate: gridDelegate,
                 itemCount: itemCount,
                 itemBuilder: (context, i) {
@@ -508,8 +545,8 @@ class _UniPageState<T> extends State<UniPage<T>> {
             ),
             if (showFab)
               Positioned(
-                right: 0.0,
-                bottom: 8.0,
+                right: 4.0,
+                bottom: 156.0 + MediaQuery.paddingOf(context).bottom,
                 child: widget.floatingActionButton!,
               ),
           ],

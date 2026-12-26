@@ -5,7 +5,7 @@ import 'package:coriander_player/component/signal_path_view.dart';
 import 'package:coriander_player/page/settings_page/other_settings.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/play_service/usb_exclusive_bridge.dart';
-import 'package:coriander_player/salt_ui.dart';
+import 'package:coriander_player/mochi_ui.dart';
 import 'package:coriander_player/src/bass/usb_exclusive_format.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -250,7 +250,7 @@ class _UsbExclusiveSettingsPageState extends State<UsbExclusiveSettingsPage> {
               padding: const EdgeInsets.fromLTRB(16.0, 8.0, 16.0, 4.0),
               child: Row(
                 children: [
-                  const SaltBackButton(),
+                  const MochiBackButton(),
                   const SizedBox(width: 12.0),
                   Expanded(
                     child: Text(
@@ -262,7 +262,7 @@ class _UsbExclusiveSettingsPageState extends State<UsbExclusiveSettingsPage> {
                       ),
                     ),
                   ),
-                  SaltIconButton(
+                  MochiIconButton(
                     tooltip: "刷新设备状态",
                     icon: Symbols.refresh,
                     circle: true,
@@ -275,13 +275,16 @@ class _UsbExclusiveSettingsPageState extends State<UsbExclusiveSettingsPage> {
             ),
             Expanded(
               child: ListView(
-                padding: const EdgeInsets.only(top: 4.0, bottom: 48.0),
+                padding: EdgeInsets.only(
+                  top: 4.0,
+                  bottom: 168.0 + MediaQuery.paddingOf(context).bottom,
+                ),
                 children: [
                   _buildDeviceCard(context, exclusive, usb, connected),
                   _buildTransportCard(context, exclusive),
                   _buildSwitchCard(context, exclusive),
                   const _SectionLabel("输出格式"),
-                  SaltSection(
+                  MochiSection(
                     children: [
                       _OptionTile(
                         title: "输出采样率",
@@ -304,7 +307,7 @@ class _UsbExclusiveSettingsPageState extends State<UsbExclusiveSettingsPage> {
                     ],
                   ),
                   const _SectionLabel("DSD"),
-                  SaltSection(
+                  MochiSection(
                     children: [
                       _DropdownTile<UsbDsdMode>(
                         title: "DSD 输出",
@@ -387,7 +390,7 @@ class _UsbExclusiveSettingsPageState extends State<UsbExclusiveSettingsPage> {
                     ],
                   ),
                   const _SectionLabel("信号路径"),
-                  SaltSection(
+                  MochiSection(
                     children: [
                       const UsbDigitalVolumeControl(),
                       _InfoTile(
@@ -449,7 +452,7 @@ class _UsbExclusiveSettingsPageState extends State<UsbExclusiveSettingsPage> {
         : "待协商";
     final usbIdLabel = connected ? _usbIdLabel() : "等待连接";
 
-    return SaltSection(
+    return MochiSection(
       padding: const EdgeInsets.all(16.0),
       children: [
         Row(
@@ -565,7 +568,7 @@ class _UsbExclusiveSettingsPageState extends State<UsbExclusiveSettingsPage> {
     final minText =
         _minBufferedMs != null ? "最低 ${_minBufferedMs!.round()} ms" : "最低 --";
 
-    return SaltSection(
+    return MochiSection(
       padding: const EdgeInsets.all(16.0),
       children: [
         Row(
@@ -662,7 +665,7 @@ class _UsbExclusiveSettingsPageState extends State<UsbExclusiveSettingsPage> {
 
   Widget _buildSwitchCard(BuildContext context, bool exclusive) {
     final scheme = Theme.of(context).colorScheme;
-    return SaltSection(
+    return MochiSection(
       padding: const EdgeInsets.fromLTRB(14.0, 8.0, 10.0, 6.0),
       children: [
         Row(
@@ -691,7 +694,7 @@ class _UsbExclusiveSettingsPageState extends State<UsbExclusiveSettingsPage> {
                 ),
               ),
             ),
-            SaltSwitcher(
+            MochiSwitch(
               value: exclusive,
               onChanged: _busy ? null : (v) => _toggle(v),
             ),
@@ -829,7 +832,7 @@ class _OptionTile extends StatelessWidget {
               title,
               style: TextStyle(
                 color: scheme.onSurface,
-                fontSize: SaltTokens.bodySize,
+                fontSize: MochiTokens.bodySize,
                 fontWeight: FontWeight.w500,
               ),
             ),
@@ -922,7 +925,7 @@ class _DropdownTile<T> extends StatelessWidget {
                     title,
                     style: TextStyle(
                       color: scheme.onSurface,
-                      fontSize: SaltTokens.bodySize,
+                      fontSize: MochiTokens.bodySize,
                       fontWeight: FontWeight.w500,
                     ),
                   ),
@@ -932,7 +935,7 @@ class _DropdownTile<T> extends StatelessWidget {
                       subtitle!,
                       style: TextStyle(
                         color: scheme.onSurfaceVariant,
-                        fontSize: SaltTokens.subTextSize,
+                        fontSize: MochiTokens.subTextSize,
                         height: 1.35,
                       ),
                     ),
@@ -978,7 +981,7 @@ class _InfoTile extends StatelessWidget {
             title,
             style: TextStyle(
               color: scheme.onSurface,
-              fontSize: SaltTokens.bodySize,
+              fontSize: MochiTokens.bodySize,
               fontWeight: FontWeight.w500,
             ),
           ),

@@ -6,8 +6,12 @@ import 'dart:io';
 import 'package:coriander_player/app_settings.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/utils.dart';
+import 'package:flutter/foundation.dart';
 
 List<Playlist> PLAYLISTS = [];
+
+/// 歌单增删改或曲目变动时递增，供常驻的 [PlaylistsPage] 自动刷新而无需重建页面树。
+final ValueNotifier<int> playlistsRevision = ValueNotifier<int>(0);
 
 Future<void> readPlaylists() async {
   try {
@@ -27,6 +31,7 @@ Future<void> readPlaylists() async {
     PLAYLISTS
       ..clear()
       ..addAll(loaded);
+    playlistsRevision.value++;
   } catch (err, trace) {
     LOGGER.e(err, stackTrace: trace);
   }
@@ -49,6 +54,7 @@ Future<void> savePlaylists() async {
     final tmpFile = await File(tmpPath).create(recursive: true);
     await tmpFile.writeAsString(playlistsJson);
     await tmpFile.rename(playlistsPath);
+    playlistsRevision.value++;
   } catch (err, trace) {
     LOGGER.e(err, stackTrace: trace);
   }

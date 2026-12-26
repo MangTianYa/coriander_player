@@ -1,5 +1,6 @@
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/component/album_tile.dart';
+import 'package:coriander_player/library/library_refresh.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/page/uni_page.dart';
@@ -11,8 +12,12 @@ class AlbumsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final contentList = AudioLibrary.instance.albumCollection.values.toList();
-    return UniPage<Album>(
+    return ValueListenableBuilder<int>(
+      valueListenable: libraryRefreshTick,
+      builder: (context, _, __) {
+        final contentList =
+            AudioLibrary.instance.albumCollection.values.toList();
+        return UniPage<Album>(
       pref: AppPreference.instance.albumsPagePref,
       title: "专辑",
       subtitle: "${contentList.length} 张专辑",
@@ -53,6 +58,8 @@ class AlbumsPage extends StatelessWidget {
           },
         ),
       ],
+    );
+      },
     );
   }
 }

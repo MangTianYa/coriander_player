@@ -7,13 +7,12 @@ import 'dart:ui';
 
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/background_provider.dart';
-import 'package:coriander_player/component/pixel_ui.dart';
 import 'package:coriander_player/component/custom_background.dart';
 import 'package:coriander_player/component/now_playing_sheet.dart';
 import 'package:coriander_player/component/signal_path_view.dart';
 import 'package:coriander_player/component/title_bar.dart';
 import 'package:coriander_player/component/wavy_progress_slider.dart';
-import 'package:coriander_player/salt_ui.dart';
+import 'package:coriander_player/mochi_ui.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/lyric/lrc.dart';
@@ -21,7 +20,6 @@ import 'package:coriander_player/lyric/lyric.dart';
 import 'package:coriander_player/play_service/sleep_timer.dart';
 import 'package:coriander_player/component/responsive_builder.dart';
 import 'package:coriander_player/page/now_playing_page/component/current_playlist_view.dart';
-import 'package:coriander_player/page/now_playing_page/component/filled_icon_button_style.dart';
 import 'package:coriander_player/page/now_playing_page/component/vertical_lyric_view.dart';
 import 'package:coriander_player/page/now_playing_more_page.dart';
 import 'package:coriander_player/app_paths.dart' as app_paths;
@@ -29,6 +27,7 @@ import 'package:coriander_player/play_service/play_queue_logic.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/play_service/playback_service.dart';
 import 'package:coriander_player/src/bass/bass_player.dart';
+import 'package:coriander_player/theme_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -199,21 +198,7 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
         // - 配色沿用当前主题，不再强制浅色 / 白色遮罩。
         final ThemeData pageTheme;
         if (Platform.isAndroid) {
-          // 安卓播放页：Salt Player 风格（深色白字 / 浅色黑字）叠在模糊背景上，
-          // 文字与次要图标使用黑白单色；强调色（进度条、播放键、选中态、当前歌词）
-          // 保留主题 scheme.primary，使全局莫奈取色在播放页同样生效。
-          final isDark = brightness == Brightness.dark;
-          final textColor = isDark ? Colors.white : Colors.black;
-          pageTheme = theme.copyWith(
-            colorScheme: theme.colorScheme.copyWith(
-              secondaryContainer: Colors.transparent,
-              onSecondaryContainer: textColor,
-              onSurface: textColor,
-              onSurfaceVariant:
-                  textColor.withValues(alpha: isDark ? 0.72 : 0.66),
-              outline: textColor.withValues(alpha: isDark ? 0.45 : 0.40),
-            ),
-          );
+          pageTheme = theme;
         } else if (bgActive) {
           final pageSurface = backgroundAwareColor(scheme.surface);
           pageTheme = theme.copyWith(
@@ -226,21 +211,32 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
           pageTheme = theme;
         }
 
+        final isDark = brightness == Brightness.dark;
+        final opaqueSurface =
+            ThemeProvider.instance.currScheme.surface.withValues(alpha: 1.0);
+        final npTopTint = Color.alphaBlend(
+          scheme.primaryContainer.withValues(alpha: isDark ? 0.34 : 0.48),
+          opaqueSurface,
+        );
+        final npBottomTint = Color.alphaBlend(
+          scheme.secondaryContainer.withValues(alpha: isDark ? 0.16 : 0.28),
+          opaqueSurface,
+        );
+
         final topPadding = MediaQuery.paddingOf(context).top;
         return Theme(
           data: pageTheme,
           child: Scaffold(
-            // 背景封面延伸到状态栏与顶部返回栏下方，避免顶部出现一条纯色横条
             extendBodyBehindAppBar: true,
             appBar: PreferredSize(
               preferredSize: Size.fromHeight(
-                  (Platform.isAndroid ? 8.0 : 56.0) + topPadding),
+                  (Platform.isAndroid ? 8.0 : 52.0) + topPadding),
               child: SafeArea(
                 bottom: false,
                 child: SizedBox(
-                  height: Platform.isAndroid ? 8.0 : 56.0,
+                  height: Platform.isAndroid ? 8.0 : 52.0,
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8.0),
+                    padding: const EdgeInsets.symmetric(horizontal: 12.0),
                     child: Row(
                       children: [
                         if (!Platform.isAndroid) const NavBackBtn(),
@@ -256,49 +252,51 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
                 ),
               ),
             ),
-            backgroundColor: Platform.isAndroid
+            backgroundColor: (bgActive && !Platform.isAndroid)
                 ? Colors.transparent
-                : bgActive
-                    ? backgroundAwareColor(scheme.surface)
-                    : scheme.secondaryContainer,
+                : opaqueSurface,
             body: Stack(
               fit: StackFit.expand,
               alignment: AlignmentDirectional.center,
               children: [
-                if (Platform.isAndroid)
-                  // 安卓端播放页始终使用当前封面生成重度高斯模糊背景 + 半透明遮罩，
-                  // 与 Salt Player 播放页观感一致（不受全局自定义背景 / 模糊设置影响）。
+                if (Platform.isAndroid && bgActive && bg.image != null)
+                  // 安卓播放页是可下滑揭开的透明路由（opaque: false），启用自定义背景时
+                  // 必须自带不透明底色 + 壁纸 + 遮罩，彻底隔离底层主页，避免重影叠加。
                   Positioned.fill(
                     child: RepaintBoundary(
-                      child: _NowPlayingBlurBackground(
-                        image: nowPlayingCover,
-                        blur: max(bg.glassBlur, 36.0),
-                        opacity: 1.0,
-                        surfaceColor: theme.colorScheme.surface,
-                        scrimColor: brightness == Brightness.dark
-                            ? Colors.black.withValues(alpha: 0.30)
-                            : Colors.white.withValues(alpha: 0.42),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          ColoredBox(color: opaqueSurface),
+                          Opacity(
+                            opacity: bg.opacity,
+                            child: CustomBackgroundImage(
+                              image: bg.image!,
+                              blur: bg.glassBlur,
+                            ),
+                          ),
+                          ColoredBox(
+                            color: opaqueSurface.withValues(
+                              alpha: bg.scrimOpacity,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   )
-                else if (!bgActive && nowPlayingCover != null) ...[
-                  Image(
-                    key: ValueKey(playbackService.nowPlaying?.path ?? "bg"),
-                    image: nowPlayingCover!,
-                    fit: BoxFit.cover,
-                    width: double.infinity,
-                    height: double.infinity,
-                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                else if (!bgActive)
+                  Positioned.fill(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [npTopTint, opaqueSurface, npBottomTint],
+                          stops: const [0.0, 0.56, 1.0],
+                        ),
+                      ),
+                    ),
                   ),
-                  switch (brightness) {
-                    Brightness.dark => const ColoredBox(color: Colors.black45),
-                    Brightness.light => const ColoredBox(color: Colors.white54),
-                  },
-                  BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 250, sigmaY: 250),
-                    child: const ColoredBox(color: Colors.transparent),
-                  ),
-                ],
                 ChangeNotifierProvider.value(
                   value: PlayService.instance.playbackService,
                   builder: (context, _) {
@@ -342,45 +340,6 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
   }
 }
 
-/// 安卓端播放页（未启用自定义背景时）的全屏高斯模糊背景：
-/// 底层为封面（BoxFit.cover），经高斯模糊与透明度处理后叠加主题表面遮罩，
-/// 与主页面启用自定义背景时的模糊背景观感保持一致。
-class _NowPlayingBlurBackground extends StatelessWidget {
-  const _NowPlayingBlurBackground({
-    required this.image,
-    required this.blur,
-    required this.surfaceColor,
-    required this.scrimColor,
-    this.opacity = 1.0,
-  });
-
-  final ImageProvider? image;
-  final double blur;
-  final Color surfaceColor;
-  final Color scrimColor;
-  final double opacity;
-
-  @override
-  Widget build(BuildContext context) {
-    Widget content = ColoredBox(color: surfaceColor);
-    if (image != null) {
-      // 使用与主页面相同的预模糊背景组件，避免逐帧实时高斯模糊。
-      content = Opacity(
-        opacity: opacity.clamp(0.0, 1.0),
-        child: CustomBackgroundImage(image: image!, blur: blur),
-      );
-    }
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        content,
-        // 与主页面一致的半透明表面遮罩
-        ColoredBox(color: scrimColor),
-      ],
-    );
-  }
-}
-
 /// 切换独占模式：Windows 为 WASAPI 独占，Android 为 USB 独占（位完美）。
 /// 设备不支持独占输出时会自动回退到共享模式并提示。
 class _ExclusiveModeSwitch extends StatelessWidget {
@@ -399,12 +358,13 @@ class _ExclusiveModeSwitch extends StatelessWidget {
             ? "独占模式（USB 独占 · 位完美）；现在：${exclusive ? "启用" : "禁用"}"
             : "独占模式（WASAPI 独占输出）；现在：${exclusive ? "启用" : "禁用"}";
         if (Platform.isAndroid) {
-          // 与播放页其它功能按钮统一为 SaltIconButton 风格（圆角方形底 + 图标）
-          return SaltIconButton(
+          return MochiIconButton(
             tooltip: tooltip,
             active: exclusive,
             icon: exclusive ? Symbols.usb : Symbols.usb_off,
             iconFill: exclusive ? 1.0 : 0.0,
+            size: 40.0,
+            iconSize: 19.0,
             onPressed: () {
               PlayService.instance.playbackService.useExclusiveMode(!exclusive);
             },
@@ -506,7 +466,9 @@ class _NowPlayingBalanceStatus extends StatelessWidget {
 }
 
 class _NowPlayingMoreAction extends StatelessWidget {
-  const _NowPlayingMoreAction();
+  const _NowPlayingMoreAction({this.androidSize = 42.0});
+
+  final double androidSize;
 
   @override
   Widget build(BuildContext context) {
@@ -517,7 +479,13 @@ class _NowPlayingMoreAction extends StatelessWidget {
         Platform.isAndroid ? Symbols.more_horiz : Symbols.more_vert;
     if (nowPlaying == null) {
       return Platform.isAndroid
-          ? SaltIconButton(tooltip: "更多", onPressed: null, icon: moreIcon)
+          ? MochiIconButton(
+              tooltip: "更多",
+              onPressed: null,
+              icon: moreIcon,
+              size: androidSize,
+              iconSize: androidSize * 0.5,
+            )
           : IconButton(
               tooltip: "更多",
               onPressed: null,
@@ -527,12 +495,12 @@ class _NowPlayingMoreAction extends StatelessWidget {
     }
 
     if (Platform.isAndroid) {
-      // 安卓端：弹出 Salt Player 风格底部面板（添加到歌单 / 下一首播放 /
-      // 分享 / 歌曲信息 / 隐藏歌曲 / 永久删除）
-      return SaltIconButton(
+      return MochiIconButton(
         tooltip: "更多",
         onPressed: () => showNowPlayingMorePage(context, nowPlaying),
         icon: moreIcon,
+        size: androidSize,
+        iconSize: androidSize * 0.5,
       );
     }
 
@@ -594,7 +562,7 @@ class _NowPlayingMoreAction extends StatelessWidget {
         }
 
         if (Platform.isAndroid) {
-          return SaltIconButton(
+          return MochiIconButton(
             tooltip: "更多",
             onPressed: onPressed,
             icon: moreIcon,
@@ -724,24 +692,39 @@ class _NowPlayingVolDspSliderState extends State<_NowPlayingVolDspSlider> {
           ),
         ),
       ],
-      builder: (context, controller, _) => IconButton(
-        tooltip: "音量",
-        onPressed: () {
+      builder: (context, controller, _) {
+        void onPressed() {
           if (controller.isOpen) {
             controller.close();
           } else {
             controller.open();
           }
-        },
-        icon: const Icon(Symbols.volume_up),
-        color: scheme.onSecondaryContainer,
-      ),
+        }
+
+        if (Platform.isAndroid) {
+          return MochiIconButton(
+            tooltip: "音量",
+            icon: Symbols.volume_up,
+            size: 40.0,
+            iconSize: 19.0,
+            onPressed: onPressed,
+          );
+        }
+        return IconButton(
+          tooltip: "音量",
+          onPressed: onPressed,
+          icon: const Icon(Symbols.volume_up),
+          color: scheme.onSecondaryContainer,
+        );
+      },
     );
   }
 }
 
 class _NowPlayingPlayModeSwitch extends StatelessWidget {
-  const _NowPlayingPlayModeSwitch();
+  const _NowPlayingPlayModeSwitch({this.showLabel = false});
+
+  final bool showLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -765,11 +748,14 @@ class _NowPlayingPlayModeSwitch extends StatelessWidget {
             UnifiedPlayMode.forward => Symbols.playlist_play,
           };
           final active = mode != UnifiedPlayMode.forward;
-          return SaltIconButton(
+          return MochiIconButton(
             tooltip: "播放模式：${mode.label}",
             active: active,
             icon: icon,
             iconFill: active ? 1.0 : 0.0,
+            label: showLabel ? mode.label : null,
+            size: 40.0,
+            iconSize: 19.0,
             onPressed: () {
               final next = playbackService.cycleUnifiedPlayMode();
               showQuickToast(context, "播放模式：${next.label}");
@@ -846,96 +832,48 @@ class _NowPlayingMainControls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final playbackService = PlayService.instance.playbackService;
-    final pixel = isPixelUi;
 
     if (Platform.isAndroid) {
-      // Salt Player 风格：两侧上一曲/下一曲为精致圆形浅底按钮，
-      // 中间播放键为高亮色实心圆 + 柔和光晕，层次更清晰。
       return Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          SaltIconButton(
+          MochiIconButton(
             tooltip: "上一曲",
             onPressed: playbackService.lastAudio,
             icon: Symbols.skip_previous,
-            iconSize: 26.0,
+            iconSize: 25.0,
             iconFill: 1.0,
             size: 48.0,
             circle: true,
           ),
-          const SizedBox(width: 32.0),
+          const SizedBox(width: 28.0),
           StreamBuilder(
             stream: playbackService.playerStateStream,
             initialData: playbackService.playerState,
             builder: (context, snapshot) {
               final playerState = snapshot.data!;
+              final playing = playerState == PlayerState.playing;
               final onTap = switch (playerState) {
                 PlayerState.playing => playbackService.pause,
                 PlayerState.completed => playbackService.playAgain,
                 _ => playbackService.start,
               };
-              return Tooltip(
-                message: playerState == PlayerState.playing ? "暂停" : "播放",
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: scheme.primary,
-                    boxShadow: [
-                      BoxShadow(
-                        color: scheme.primary.withValues(alpha: 0.28),
-                        blurRadius: 18.0,
-                        offset: const Offset(0.0, 6.0),
-                      ),
-                    ],
-                  ),
-                  child: Material(
-                    color: Colors.transparent,
-                    shape: const CircleBorder(),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: onTap,
-                      child: SizedBox(
-                        width: 68.0,
-                        height: 68.0,
-                        child: Center(
-                          child: AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 200),
-                            switchInCurve: Curves.easeOutBack,
-                            switchOutCurve: Curves.easeIn,
-                            transitionBuilder: (child, animation) =>
-                                ScaleTransition(
-                              scale: animation,
-                              child: FadeTransition(
-                                opacity: animation,
-                                child: child,
-                              ),
-                            ),
-                            child: Icon(
-                              playerState == PlayerState.playing
-                                  ? Symbols.pause
-                                  : Symbols.play_arrow,
-                              key: ValueKey(playerState == PlayerState.playing),
-                              size: 38.0,
-                              fill: 1,
-                              color: scheme.onPrimary,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+              return MochiMorphPlayButton(
+                playing: playing,
+                onPressed: onTap,
+                size: 72.0,
+                iconSize: 36.0,
+                tooltip: playing ? "暂停" : "播放",
               );
             },
           ),
-          const SizedBox(width: 32.0),
-          SaltIconButton(
+          const SizedBox(width: 28.0),
+          MochiIconButton(
             tooltip: "下一曲",
             onPressed: playbackService.nextAudio,
             icon: Symbols.skip_next,
-            iconSize: 26.0,
+            iconSize: 25.0,
             iconFill: 1.0,
             size: 48.0,
             circle: true,
@@ -947,68 +885,45 @@ class _NowPlayingMainControls extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        IconButton(
+        MochiIconButton(
           tooltip: "上一曲",
           onPressed: playbackService.lastAudio,
-          icon: const Icon(Symbols.skip_previous),
-          iconSize: pixel ? 32.0 : null,
-          color: pixel ? scheme.onSecondaryContainer : null,
-          style: pixel
-              ? null
-              : LargeFilledIconButtonStyle(primary: false, scheme: scheme),
+          icon: Symbols.skip_previous,
+          iconSize: 23.0,
+          iconFill: 1.0,
+          size: 46.0,
+          circle: true,
         ),
-        SizedBox(width: pixel ? 24.0 : 12.0),
+        const SizedBox(width: 18.0),
         StreamBuilder(
           stream: playbackService.playerStateStream,
           initialData: playbackService.playerState,
           builder: (context, snapshot) {
             final playerState = snapshot.data!;
-            late void Function() onTap;
-            if (playerState == PlayerState.playing) {
-              onTap = playbackService.pause;
-            } else if (playerState == PlayerState.completed) {
-              onTap = playbackService.playAgain;
-            } else {
-              onTap = playbackService.start;
-            }
-
-            return IconButton(
-              tooltip: playerState == PlayerState.playing ? "暂停" : "播放",
+            final playing = playerState == PlayerState.playing;
+            final VoidCallback onTap = switch (playerState) {
+              PlayerState.playing => playbackService.pause,
+              PlayerState.completed => playbackService.playAgain,
+              _ => playbackService.start,
+            };
+            return MochiMorphPlayButton(
+              playing: playing,
               onPressed: onTap,
-              icon: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 200),
-                switchInCurve: Curves.easeOutBack,
-                switchOutCurve: Curves.easeIn,
-                transitionBuilder: (child, animation) => ScaleTransition(
-                  scale: animation,
-                  child: FadeTransition(opacity: animation, child: child),
-                ),
-                child: Icon(
-                  playerState == PlayerState.playing
-                      ? Symbols.pause
-                      : Symbols.play_arrow,
-                  key: ValueKey(playerState == PlayerState.playing),
-                  fill: 1,
-                ),
-              ),
-              iconSize: pixel ? 46.0 : null,
-              color: pixel ? scheme.primary : null,
-              style: pixel
-                  ? null
-                  : LargeFilledIconButtonStyle(primary: true, scheme: scheme),
+              size: 64.0,
+              iconSize: 32.0,
+              tooltip: playing ? "暂停" : "播放",
             );
           },
         ),
-        SizedBox(width: pixel ? 24.0 : 12.0),
-        IconButton(
+        const SizedBox(width: 18.0),
+        MochiIconButton(
           tooltip: "下一曲",
           onPressed: playbackService.nextAudio,
-          icon: const Icon(Symbols.skip_next),
-          iconSize: pixel ? 32.0 : null,
-          color: pixel ? scheme.onSecondaryContainer : null,
-          style: pixel
-              ? null
-              : LargeFilledIconButtonStyle(primary: false, scheme: scheme),
+          icon: Symbols.skip_next,
+          iconSize: 23.0,
+          iconFill: 1.0,
+          size: 46.0,
+          circle: true,
         ),
       ],
     );
@@ -1213,9 +1128,11 @@ class _NowPlayingSliderState extends State<_NowPlayingSlider> {
   }
 }
 
-/// 正在播放页主视图：顶部歌名与艺术家、大圆角封面、底部音频信息。
+/// 正在播放页主视图：顶部歌名与艺术家、大圆角封面、可选底部音频信息。
 class _NowPlayingInfo extends StatefulWidget {
-  const _NowPlayingInfo();
+  const _NowPlayingInfo({this.showMetaText = true});
+
+  final bool showMetaText;
 
   @override
   State<_NowPlayingInfo> createState() => __NowPlayingInfoState();
@@ -1301,10 +1218,10 @@ class __NowPlayingInfoState extends State<_NowPlayingInfo> {
       child: Center(
         child: AspectRatio(
           aspectRatio: 1.0,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(24.0),
-              boxShadow: [
+          child: Container(
+            decoration: ShapeDecoration(
+              shape: MochiTokens.continuousShape(MochiTokens.cardCorner),
+              shadows: [
                 BoxShadow(
                   color: Colors.black.withValues(alpha: 0.22),
                   blurRadius: 24.0,
@@ -1312,8 +1229,10 @@ class __NowPlayingInfoState extends State<_NowPlayingInfo> {
                 ),
               ],
             ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(24.0),
+            child: ClipPath(
+              clipper: ShapeBorderClipper(
+                shape: MochiTokens.continuousShape(MochiTokens.cardCorner),
+              ),
               child: RepaintBoundary(child: cover),
             ),
           ),
@@ -1327,9 +1246,11 @@ class __NowPlayingInfoState extends State<_NowPlayingInfo> {
         const _NowPlayingTitleBar(centered: true),
         const SizedBox(height: 8.0),
         Expanded(child: coverBox),
-        const SizedBox(height: 10.0),
-        const _NowPlayingMetaText(),
-        const SizedBox(height: 2.0),
+        if (widget.showMetaText) ...[
+          const SizedBox(height: 10.0),
+          const _NowPlayingMetaText(),
+          const SizedBox(height: 2.0),
+        ],
       ],
     );
   }
@@ -1397,6 +1318,7 @@ class _NowPlayingTitleBar extends StatelessWidget {
     this.onLyricsTap,
     this.lyricsActive = false,
     this.centered = false,
+    this.padding,
   });
 
   final VoidCallback? onLyricsTap;
@@ -1407,15 +1329,19 @@ class _NowPlayingTitleBar extends StatelessWidget {
   /// 歌名与艺术家是否水平居中对齐（PC 端封面视图使用）
   final bool centered;
 
+  /// 可选自定义外边距（横屏右侧栏需与进度条/按钮对齐时传入 `EdgeInsets.zero`）
+  final EdgeInsetsGeometry? padding;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final playbackService = PlayService.instance.playbackService;
 
     return Padding(
-      padding: centered
-          ? const EdgeInsets.fromLTRB(24.0, 4.0, 24.0, 0.0)
-          : const EdgeInsets.fromLTRB(20.0, 4.0, 16.0, 0.0),
+      padding: padding ??
+          (centered
+              ? const EdgeInsets.fromLTRB(24.0, 4.0, 24.0, 0.0)
+              : const EdgeInsets.fromLTRB(20.0, 4.0, 16.0, 0.0)),
       child: ListenableBuilder(
         listenable: playbackService,
         builder: (context, _) {
@@ -1471,13 +1397,13 @@ class _NowPlayingTitleBar extends StatelessWidget {
                 ),
               ),
               if (onLyricsTap != null)
-                SaltIconButton(
+                MochiIconButton(
                   tooltip: "歌词",
                   onPressed: onLyricsTap,
                   active: lyricsActive,
-                  size: 42.0,
-                  iconSize: Platform.isAndroid ? 22.0 : 24.0,
-                  icon: Platform.isAndroid ? Symbols.sensors : Symbols.lyrics,
+                  size: 40.0,
+                  iconSize: 20.0,
+                  icon: Symbols.lyrics,
                 ),
             ],
           );
@@ -1489,9 +1415,7 @@ class _NowPlayingTitleBar extends StatelessWidget {
 
 /// 正在播放页的音频信息行（「AAudio  FLAC  44.1 kHz  830 kbps」），无信息时不占位。
 class _NowPlayingMetaText extends StatelessWidget {
-  const _NowPlayingMetaText({this.horizontalPadding = 24.0});
-
-  final double horizontalPadding;
+  const _NowPlayingMetaText();
 
   @override
   Widget build(BuildContext context) {
@@ -1510,7 +1434,7 @@ class _NowPlayingMetaText extends StatelessWidget {
         final meta = _nowPlayingMetaText(playbackService.nowPlaying);
         if (meta.isEmpty) return const SizedBox.shrink();
         return Padding(
-          padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+          padding: const EdgeInsets.symmetric(horizontal: 24.0),
           child: InkWell(
             borderRadius: BorderRadius.circular(999.0),
             onTap: () => showSignalPathSheet(context),
@@ -1539,19 +1463,18 @@ class _NowPlayingMetaText extends StatelessWidget {
   }
 }
 
-/// 安卓竖屏 Salt Player 风格播放页主视图：
-/// 大圆角方形封面（居中、投影） + 下方两行当前歌词预览。
-class _SaltNowPlayingMain extends StatefulWidget {
-  const _SaltNowPlayingMain({super.key, this.coverOnly = false});
+/// 安卓竖屏 Mochi Material 3 Expressive 播放页主视图：
+/// 28dp G2 连续圆角方形封面 + 可点击信号路径胶囊 + 两行歌词预览。
+class _MochiNowPlayingMain extends StatefulWidget {
+  const _MochiNowPlayingMain({super.key, this.coverOnly = false});
 
-  /// 仅显示封面（横屏左栏使用）
   final bool coverOnly;
 
   @override
-  State<_SaltNowPlayingMain> createState() => _SaltNowPlayingMainState();
+  State<_MochiNowPlayingMain> createState() => _MochiNowPlayingMainState();
 }
 
-class _SaltNowPlayingMainState extends State<_SaltNowPlayingMain> {
+class _MochiNowPlayingMainState extends State<_MochiNowPlayingMain> {
   final playbackService = PlayService.instance.playbackService;
   Future<ImageProvider<Object>?>? nowPlayingCover;
   Audio? _coverTrack;
@@ -1638,19 +1561,21 @@ class _SaltNowPlayingMainState extends State<_SaltNowPlayingMain> {
       child: Center(
         child: AspectRatio(
           aspectRatio: 1.0,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(14.0),
-              boxShadow: [
+          child: Container(
+            decoration: ShapeDecoration(
+              shape: MochiTokens.continuousShape(MochiTokens.cardCorner),
+              shadows: [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.26),
+                  color: Colors.black.withValues(alpha: 0.22),
                   blurRadius: 28.0,
                   offset: const Offset(0.0, 12.0),
                 ),
               ],
             ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(14.0),
+            child: ClipPath(
+              clipper: ShapeBorderClipper(
+                shape: MochiTokens.continuousShape(MochiTokens.cardCorner),
+              ),
               child: RepaintBoundary(child: cover),
             ),
           ),
@@ -1670,7 +1595,9 @@ class _SaltNowPlayingMainState extends State<_SaltNowPlayingMain> {
       children: [
         const SizedBox(height: 6.0),
         Expanded(child: coverBox),
-        const SizedBox(height: 4.0),
+        const SizedBox(height: 10.0),
+        const Center(child: _MochiSignalPathCapsule()),
+        const SizedBox(height: 6.0),
         const _NowPlayingLyricPreview(),
         const SizedBox(height: 2.0),
       ],
@@ -1696,7 +1623,7 @@ class _NowPlayingLyricPreview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final textColor = scheme.onSecondaryContainer;
+    final textColor = scheme.onSurface;
     final lyricService = PlayService.instance.lyricService;
     final playbackService = PlayService.instance.playbackService;
 
@@ -1907,9 +1834,77 @@ class _NowPlayingLyricPreview extends StatelessWidget {
   }
 }
 
-/// 底部功能行的音量平衡按钮：图标 + 下方「RG -11.88 dB」响度增益标签。
-class _SaltBalanceButton extends StatelessWidget {
-  const _SaltBalanceButton();
+/// 播放页封面下方可点击的 Mochi 信号路径胶囊（点击弹出 6 级完整信号路径）。
+class _MochiSignalPathCapsule extends StatelessWidget {
+  const _MochiSignalPathCapsule();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final playbackService = PlayService.instance.playbackService;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        playbackService,
+        playbackService.exclusiveMode,
+        playbackService.usbStatus,
+        playbackService.directPcmStatus,
+        playbackService.androidOutput,
+      ]),
+      builder: (context, _) {
+        final meta = _nowPlayingMetaText(playbackService.nowPlaying);
+        if (meta.isEmpty) return const SizedBox.shrink();
+        return Material(
+          color: scheme.secondaryContainer,
+          shape: const StadiumBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => showSignalPathSheet(context),
+            child: Padding(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 14.0, vertical: 6.0),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 7.0,
+                    height: 7.0,
+                    decoration: BoxDecoration(
+                      color: scheme.primary,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 7.0),
+                  Flexible(
+                    child: Text(
+                      meta,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: scheme.onSecondaryContainer,
+                        fontSize: 12.0,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4.0),
+                  Icon(
+                    Symbols.chevron_right,
+                    size: 15.0,
+                    color: scheme.onSecondaryContainer.withValues(alpha: 0.78),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 底部功能行的音量平衡按钮。
+class _MochiBalanceButton extends StatelessWidget {
+  const _MochiBalanceButton();
 
   @override
   Widget build(BuildContext context) {
@@ -1940,11 +1935,13 @@ class _SaltBalanceButton extends StatelessWidget {
             status = "启用";
           }
         }
-        return SaltIconButton(
+        return MochiIconButton(
           tooltip: "音量平衡；现在：$status",
           active: enabled && !bypassed,
           icon: Symbols.graphic_eq,
           iconFill: (enabled && !bypassed) ? 1.0 : 0.0,
+          size: 40.0,
+          iconSize: 19.0,
           onPressed: () async {
             playbackService.setVolumeBalance(!enabled);
             await AppPreference.instance.save();
@@ -1985,11 +1982,13 @@ class _SleepTimerButton extends StatelessWidget {
                 child: Text(label),
               ),
           ],
-          builder: (context, controller, _) => SaltIconButton(
+          builder: (context, controller, _) => MochiIconButton(
             tooltip: active ? "定时关闭：剩余约 $mins 分钟" : "定时关闭",
             active: active,
             icon: Symbols.timer,
             iconFill: active ? 1.0 : 0.0,
+            size: 40.0,
+            iconSize: 19.0,
             onPressed: () {
               if (controller.isOpen) {
                 controller.close();

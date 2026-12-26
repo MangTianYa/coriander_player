@@ -1,22 +1,22 @@
 import 'dart:io';
 
-import 'package:coriander_player/salt_ui.dart';
+import 'package:coriander_player/mochi_ui.dart';
 import 'package:flutter/material.dart';
 
-/// SaltUI 风格设置项：左侧标题 + 12px 次要说明，右侧为操作控件。
-///
-/// 由外层 [SaltSection] 提供分组圆角卡片背景，本组件只负责行内容与最小高度。
+/// Mochi Material 3 Expressive 设置项：可选 28dp 彩色图标块 + 标题/副标题 + 右侧控件。
 class SettingsTile extends StatelessWidget {
   const SettingsTile({
     super.key,
     required this.description,
     required this.action,
     this.subtitle,
+    this.leading,
   });
 
   final String description;
   final String? subtitle;
   final Widget action;
+  final Widget? leading;
 
   @override
   Widget build(BuildContext context) {
@@ -24,12 +24,16 @@ class SettingsTile extends StatelessWidget {
     final android = Platform.isAndroid;
 
     return ConstrainedBox(
-      constraints: BoxConstraints(minHeight: android ? 56.0 : 44.0),
+      constraints: BoxConstraints(minHeight: android ? 56.0 : 48.0),
       child: Padding(
         padding: EdgeInsets.symmetric(vertical: android ? 12.0 : 10.0),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
+            if (leading != null) ...[
+              leading!,
+              const SizedBox(width: 14.0),
+            ],
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -39,7 +43,7 @@ class SettingsTile extends StatelessWidget {
                     description,
                     style: TextStyle(
                       color: scheme.onSurface,
-                      fontSize: SaltTokens.bodySize,
+                      fontSize: MochiTokens.bodySize,
                       fontWeight: FontWeight.w500,
                     ),
                   ),
@@ -50,7 +54,7 @@ class SettingsTile extends StatelessWidget {
                         subtitle!,
                         style: TextStyle(
                           color: scheme.onSurfaceVariant,
-                          fontSize: SaltTokens.subTextSize,
+                          fontSize: MochiTokens.subTextSize,
                           height: 1.35,
                         ),
                       ),

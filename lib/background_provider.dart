@@ -322,17 +322,12 @@ class BackgroundProvider extends ChangeNotifier {
       canvasColor: s.surface,
       cardTheme: base.cardTheme.copyWith(color: s.surfaceContainerLow),
       dialogTheme: base.dialogTheme.copyWith(
-        backgroundColor: desktop
-            ? baseScheme.surfaceContainerHigh.withValues(alpha: 0.96)
-            : s.surfaceContainerHigh,
+        backgroundColor: baseScheme.surfaceContainerHigh.withValues(alpha: 0.96),
       ),
       bottomSheetTheme: base.bottomSheetTheme.copyWith(
-        backgroundColor: desktop
-            ? baseScheme.surfaceContainerLow.withValues(alpha: 0.96)
-            : s.surfaceContainerLow,
-        modalBackgroundColor: desktop
-            ? baseScheme.surfaceContainerLow.withValues(alpha: 0.96)
-            : s.surfaceContainerLow,
+        backgroundColor: baseScheme.surfaceContainerLow.withValues(alpha: 0.96),
+        modalBackgroundColor:
+            baseScheme.surfaceContainerLow.withValues(alpha: 0.96),
       ),
       navigationBarTheme:
           base.navigationBarTheme.copyWith(backgroundColor: s.surfaceContainer),
@@ -341,16 +336,12 @@ class BackgroundProvider extends ChangeNotifier {
       drawerTheme:
           base.drawerTheme.copyWith(backgroundColor: s.surfaceContainerLow),
       popupMenuTheme: base.popupMenuTheme.copyWith(
-        color: desktop
-            ? baseScheme.surfaceContainerHigh.withValues(alpha: 0.96)
-            : s.surfaceContainerHigh,
+        color: baseScheme.surfaceContainerHigh.withValues(alpha: 0.96),
       ),
       menuTheme: MenuThemeData(
         style: (base.menuTheme.style ?? const MenuStyle()).copyWith(
           backgroundColor: WidgetStatePropertyAll(
-            desktop
-                ? baseScheme.surfaceContainerHigh.withValues(alpha: 0.96)
-                : s.surfaceContainerHigh,
+            baseScheme.surfaceContainerHigh.withValues(alpha: 0.96),
           ),
         ),
       ),

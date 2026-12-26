@@ -6,10 +6,10 @@ import 'package:coriander_player/library/playlist.dart';
 import 'package:coriander_player/app_paths.dart' as app_paths;
 import 'package:coriander_player/component/animated_playing_indicator.dart';
 import 'package:coriander_player/component/pixel_ui.dart';
-import 'package:coriander_player/page/salt_audio_actions_page.dart';
+import 'package:coriander_player/mochi_ui.dart';
+import 'package:coriander_player/page/audio_actions_sheet.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/play_service/playback_service.dart';
-import 'package:coriander_player/salt_ui.dart';
 import 'package:coriander_player/src/bass/bass_player.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -49,7 +49,7 @@ class AudioTile extends StatelessWidget {
           audio,
           playbackService,
           pixel: true,
-          onLongPress: () => showSaltAudioActions(
+          onLongPress: () => showMochiAudioActions(
             context,
             audio,
             multiSelectController: multiSelectController,
@@ -183,24 +183,17 @@ class AudioTile extends StatelessWidget {
         final isSelected =
             multiSelectController?.selected.contains(audio) ?? false;
         final Color textColor;
-        if (pixel && isSelected) {
+        if (isSelected || isPlaying) {
           textColor = scheme.onSecondaryContainer;
-        } else if (pixel && isPlaying) {
-          textColor = scheme.onPrimaryContainer;
         } else {
-          textColor = focus || isPlaying ? scheme.primary : scheme.onSurface;
+          textColor = focus ? scheme.primary : scheme.onSurface;
         }
-        final backgroundColor = isSelected
+        final backgroundColor = isSelected || isPlaying
             ? scheme.secondaryContainer
-            : isPlaying
-                ? (pixel
-                    ? scheme.primaryContainer
-                    : scheme.primary.withValues(alpha: 0.10))
-                : (pixel ? scheme.surfaceContainerLow : Colors.transparent);
-        final radius = pixel ? SaltTokens.radiusMedium : SaltTokens.radiusSmall;
-        final coverRadius =
-            pixel ? SaltTokens.radiusSmall + 2 : SaltTokens.radiusSmall;
-        final coverSize = pixel ? 48.0 : 40.0;
+            : Colors.transparent;
+        final radius = pixel ? MochiTokens.radiusMedium : MochiTokens.radiusSmall;
+        final coverRadius = MochiTokens.radiusSmall;
+        final coverSize = pixel ? 46.0 : 42.0;
         final placeholder = Icon(
           Symbols.broken_image,
           size: coverSize,
@@ -224,7 +217,7 @@ class AudioTile extends StatelessWidget {
         // 背景色与水波纹都在条目本地绘制，滚动时不会触发外层 Material 的
         // 墨迹层整表重绘，也能被 ListView 的逐项 RepaintBoundary 正确隔离。
         return SizedBox(
-          height: pixel ? 60.0 : SaltTokens.twoLineItemHeight,
+          height: pixel ? 64.0 : MochiTokens.twoLineItemHeight,
           child: Material(
             color: backgroundColor,
             borderRadius: BorderRadius.circular(radius),

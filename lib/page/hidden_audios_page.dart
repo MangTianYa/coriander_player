@@ -1,10 +1,14 @@
+import 'dart:io';
+
+import 'package:coriander_player/app_paths.dart' as app_paths;
 import 'package:coriander_player/background_provider.dart';
-import 'package:coriander_player/component/android_drawer.dart'
-    show saltLibraryRefreshTick;
 import 'package:coriander_player/library/audio_library.dart';
-import 'package:coriander_player/salt_ui.dart';
+import 'package:coriander_player/library/library_refresh.dart'
+    show libraryRefreshTick;
+import 'package:coriander_player/mochi_ui.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 /// 「已隐藏音乐」页面：列出所有被隐藏的歌曲，可逐首取消隐藏。
@@ -13,7 +17,7 @@ class HiddenAudiosPage extends StatelessWidget {
 
   Future<void> _unhide(BuildContext context, Audio audio) async {
     await AudioLibrary.instance.unhideAudio(audio);
-    saltLibraryRefreshTick.value++;
+    libraryRefreshTick.value++;
     showTextOnSnackBar("已取消隐藏“${audio.title}”");
   }
 
@@ -23,7 +27,7 @@ class HiddenAudiosPage extends StatelessWidget {
     return ListenableBuilder(
       listenable: BackgroundProvider.instance,
       builder: (context, _) => ValueListenableBuilder<int>(
-        valueListenable: saltLibraryRefreshTick,
+        valueListenable: libraryRefreshTick,
         builder: (context, _, __) {
           final hidden = List<Audio>.from(AudioLibrary.instance.hiddenAudios);
           return ColoredBox(
@@ -34,7 +38,16 @@ class HiddenAudiosPage extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(16.0, 8.0, 16.0, 4.0),
                   child: Row(
                     children: [
-                      const SaltBackButton(),
+                      MochiBackButton(
+                        onTap: () {
+                          final nav = Navigator.maybeOf(context);
+                          if (nav != null && nav.canPop()) {
+                            nav.pop();
+                          } else {
+                            context.go(app_paths.AUDIOS_PAGE);
+                          }
+                        },
+                      ),
                       const SizedBox(width: 12.0),
                       Expanded(
                         child: Text(
@@ -81,11 +94,13 @@ class HiddenAudiosPage extends StatelessWidget {
                           ),
                         )
                       : ListView.separated(
-                          padding: const EdgeInsets.fromLTRB(
+                          padding: EdgeInsets.fromLTRB(
                             16.0,
                             8.0,
                             16.0,
-                            48.0,
+                            Platform.isAndroid
+                                ? 168.0 + MediaQuery.paddingOf(context).bottom
+                                : 48.0,
                           ),
                           itemCount: hidden.length,
                           separatorBuilder: (_, __) =>
@@ -117,7 +132,7 @@ class _HiddenAudioTile extends StatelessWidget {
     return Material(
       color: scheme.surfaceContainerLow,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(SaltTokens.radiusMedium),
+        borderRadius: BorderRadius.circular(MochiTokens.radiusMedium),
         side: BorderSide(color: scheme.outlineVariant),
       ),
       clipBehavior: Clip.antiAlias,

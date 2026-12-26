@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:coriander_player/mochi_ui.dart';
 import 'package:coriander_player/play_service/play_queue_logic.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/utils.dart';
@@ -84,19 +85,18 @@ class _CurrentPlaylistViewState extends State<CurrentPlaylistView> {
                     Text(
                       "播放列表",
                       style: TextStyle(
-                        color: scheme.onSecondaryContainer,
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
+                        color: scheme.onSurface,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                     const SizedBox(width: 8.0),
                     Text(
                       "$count",
                       style: TextStyle(
-                        color: scheme.onSecondaryContainer
-                            .withValues(alpha: 0.65),
-                        fontSize: 15,
-                        fontWeight: FontWeight.w500,
+                        color: scheme.onSurfaceVariant,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                     const Spacer(),
@@ -127,9 +127,9 @@ class _CurrentPlaylistViewState extends State<CurrentPlaylistView> {
                             Text(
                               mode.label,
                               style: TextStyle(
-                                color: scheme.onSecondaryContainer,
+                                color: scheme.onSurface,
                                 fontSize: 12.5,
-                                fontWeight: FontWeight.w500,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
                           ],
@@ -193,42 +193,51 @@ class _PlaylistViewItem extends StatelessWidget {
         final isCurrent = playbackService.playlistIndex == index;
         final primaryColor = isCurrent
             ? scheme.primary
-            : scheme.onSecondaryContainer
-                .withValues(alpha: Platform.isAndroid ? 0.78 : 1.0);
-        return InkWell(
-          borderRadius: BorderRadius.circular(8.0),
-          onTap: () {
-            playbackService.playIndexOfPlaylist(index);
-          },
-          child: Padding(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 16.0, vertical: 6.0),
-            child: DefaultTextStyle(
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: primaryColor, fontSize: 14),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    item.title,
-                    style: TextStyle(
-                      color: primaryColor,
-                      fontSize: 15,
-                      fontWeight: isCurrent ? FontWeight.w600 : FontWeight.w500,
-                    ),
+            : scheme.onSurface.withValues(alpha: Platform.isAndroid ? 0.90 : 0.96);
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 2.0),
+          child: Material(
+            color: isCurrent
+                ? scheme.secondaryContainer.withValues(alpha: 0.55)
+                : Colors.transparent,
+            shape: MochiTokens.continuousShape(14.0),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () {
+                playbackService.playIndexOfPlaylist(index);
+              },
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12.0, vertical: 4.0),
+                child: DefaultTextStyle(
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: primaryColor, fontSize: 14),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        item.title,
+                        style: TextStyle(
+                          color: primaryColor,
+                          fontSize: 14.5,
+                          fontWeight:
+                              isCurrent ? FontWeight.w700 : FontWeight.w500,
+                        ),
+                      ),
+                      Text(
+                        "${item.artist} - ${item.album}",
+                        style: TextStyle(
+                          color: isCurrent
+                              ? scheme.primary.withValues(alpha: 0.85)
+                              : scheme.onSurfaceVariant,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ],
                   ),
-                  Text(
-                    "${item.artist} - ${item.album}",
-                    style: TextStyle(
-                      color: isCurrent
-                          ? scheme.primary.withValues(alpha: 0.82)
-                          : scheme.onSecondaryContainer.withValues(alpha: 0.72),
-                      fontSize: 13,
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
           ),

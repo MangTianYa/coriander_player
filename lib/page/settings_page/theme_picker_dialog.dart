@@ -1,4 +1,5 @@
 import 'package:coriander_player/app_settings.dart';
+import 'package:coriander_player/mochi_ui.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:coriander_player/hotkeys_helper.dart';
 import 'package:flex_color_picker/flex_color_picker.dart';
@@ -21,10 +22,9 @@ class _ThemePickerDialogState extends State<ThemePickerDialog> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Dialog(
-      insetPadding: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12.0),
-      ),
+      insetPadding:
+          const EdgeInsets.symmetric(horizontal: 24.0, vertical: 24.0),
+      shape: MochiTokens.continuousShape(MochiTokens.cardCorner),
       child: SizedBox(
         width: 350.0,
         child: Padding(

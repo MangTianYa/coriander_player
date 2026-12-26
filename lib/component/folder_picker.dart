@@ -13,10 +13,22 @@ const _platformChannel = MethodChannel("coriander_player/platform");
 /// - 安卓：调用系统原生文件夹选择器（SAF），并把选中的目录解析为真实路径。
 Future<String?> pickMusicFolder(BuildContext context) async {
   if (Platform.isWindows) {
-    final dirPicker = DirectoryPicker();
-    dirPicker.title = "选择文件夹";
-    final dir = dirPicker.getDirectory();
-    return dir?.path;
+    try {
+      final path = await _platformChannel
+          .invokeMethod<String>("pickFolder")
+          .timeout(const Duration(minutes: 5));
+      if (path != null && path.isNotEmpty) return path;
+      return null;
+    } on MissingPluginException {
+      final dirPicker = DirectoryPicker();
+      dirPicker.title = "选择文件夹";
+      final dir = dirPicker.getDirectory();
+      return dir?.path;
+    } catch (err, trace) {
+      LOGGER.e("[pickFolder] windows native failed: $err", stackTrace: trace);
+      showTextOnSnackBar("无法打开文件夹选择器：$err");
+      return null;
+    }
   }
 
   if (Platform.isAndroid) {

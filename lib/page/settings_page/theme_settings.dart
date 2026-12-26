@@ -1,24 +1,28 @@
 import 'dart:io';
-import 'package:coriander_player/src/rust/api/installed_font.dart';
-import 'package:coriander_player/utils.dart';
-import 'package:flutter/services.dart';
 import 'package:coriander_player/app_settings.dart';
+import 'package:coriander_player/background_provider.dart';
 import 'package:coriander_player/component/settings_tile.dart';
+import 'package:coriander_player/mochi_ui.dart';
 import 'package:coriander_player/page/settings_page/theme_picker_dialog.dart';
-import 'package:coriander_player/salt_ui.dart';
 import 'package:coriander_player/theme_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
-import 'package:provider/provider.dart';
 
 class ThemeSelector extends StatelessWidget {
   const ThemeSelector({super.key});
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return SettingsTile(
-      description: "修改主题",
-      action: FilledButton.icon(
+      leading: MochiSettingTileIcon(
+        icon: Symbols.palette,
+        backgroundColor: scheme.primary,
+        foregroundColor: scheme.onPrimary,
+      ),
+      description: "自定义主题种子色",
+      subtitle: "手动选取莫奈种子色生成整套 M3 色阶",
+      action: FilledButton.tonalIcon(
         onPressed: () async {
           final seedColor = await showDialog<Color>(
             context: context,
@@ -30,8 +34,8 @@ class ThemeSelector extends StatelessWidget {
           AppSettings.instance.defaultTheme = seedColor.value;
           await AppSettings.instance.saveSettings();
         },
-        label: const Text("主题选择器"),
-        icon: const Icon(Symbols.palette),
+        label: const Text("选色"),
+        icon: const Icon(Symbols.palette, size: 18.0),
       ),
     );
   }
@@ -54,17 +58,17 @@ class _ThemeModeControlState extends State<ThemeModeControl> {
       segments: const [
         ButtonSegment<ThemeMode>(
           value: ThemeMode.system,
-          icon: Icon(Symbols.brightness_auto),
+          icon: Icon(Symbols.brightness_auto, size: 18.0),
           label: Text("自动"),
         ),
         ButtonSegment<ThemeMode>(
           value: ThemeMode.light,
-          icon: Icon(Symbols.light_mode),
+          icon: Icon(Symbols.light_mode, size: 18.0),
           label: Text("浅色"),
         ),
         ButtonSegment<ThemeMode>(
           value: ThemeMode.dark,
-          icon: Icon(Symbols.dark_mode),
+          icon: Icon(Symbols.dark_mode, size: 18.0),
           label: Text("深色"),
         ),
       ],
@@ -74,7 +78,6 @@ class _ThemeModeControlState extends State<ThemeModeControl> {
         if (mode == selected) return;
 
         setState(() {});
-        // 立即切换并持久化：自动=跟随系统，浅色/深色=固定外观
         ThemeProvider.instance.setThemeMode(mode);
         await settings.saveSettings();
       },
@@ -97,7 +100,6 @@ class _ThemeModeControlState extends State<ThemeModeControl> {
     return LayoutBuilder(
       builder: (context, constraints) {
         if (constraints.maxWidth < 520.0) {
-          // 窄屏（手机）：标题与说明在上，分段按钮独占一行，避免标题被挤压换行
           return Padding(
             padding: const EdgeInsets.symmetric(vertical: 10.0),
             child: Column(
@@ -107,7 +109,7 @@ class _ThemeModeControlState extends State<ThemeModeControl> {
                   "外观模式",
                   style: TextStyle(
                     color: scheme.onSurface,
-                    fontSize: SaltTokens.bodySize,
+                    fontSize: MochiTokens.bodySize,
                     fontWeight: FontWeight.w500,
                   ),
                 ),
@@ -116,7 +118,7 @@ class _ThemeModeControlState extends State<ThemeModeControl> {
                   "当前：$currentLabel",
                   style: TextStyle(
                     color: scheme.onSurfaceVariant,
-                    fontSize: SaltTokens.subTextSize,
+                    fontSize: MochiTokens.subTextSize,
                   ),
                 ),
                 const SizedBox(height: 10.0),
@@ -138,181 +140,129 @@ class _ThemeModeControlState extends State<ThemeModeControl> {
   }
 }
 
-class DynamicThemeSwitch extends StatefulWidget {
+class DynamicThemeSwitch extends StatelessWidget {
   const DynamicThemeSwitch({super.key});
 
   @override
-  State<DynamicThemeSwitch> createState() => _DynamicThemeSwitchState();
-}
-
-class _DynamicThemeSwitchState extends State<DynamicThemeSwitch> {
-  final settings = AppSettings.instance;
-
-  @override
   Widget build(BuildContext context) {
-    return SettingsTile(
-      description: "动态主题",
-      action: SaltSwitcher(
-        value: settings.dynamicTheme,
-        onChanged: (_) async {
-          setState(() {
-            settings.dynamicTheme = !settings.dynamicTheme;
-          });
-          await settings.saveSettings();
-        },
-      ),
+    return ListenableBuilder(
+      listenable: ThemeProvider.instance,
+      builder: (context, _) {
+        final enabled = AppSettings.instance.dynamicTheme &&
+            (!Platform.isAndroid || !AppSettings.instance.useSystemTheme);
+        return SettingsTile(
+          leading: const MochiSettingTileIcon(
+            icon: Symbols.auto_awesome,
+            backgroundColor: Color(0xFF7C3AED),
+          ),
+          description: "专辑封面动态取色",
+          subtitle: "切歌时按封面主色平滑过渡整套 M3 莫奈色板",
+          action: MochiSwitch(
+            value: enabled,
+            onChanged: (val) async {
+              ThemeProvider.instance.setDynamicTheme(val);
+              await AppSettings.instance.saveSettings();
+            },
+          ),
+        );
+      },
     );
   }
 }
 
-class UseSystemThemeSwitch extends StatefulWidget {
+class UseSystemThemeSwitch extends StatelessWidget {
   const UseSystemThemeSwitch({super.key});
 
   @override
-  State<UseSystemThemeSwitch> createState() => _UseSystemThemeSwitchState();
-}
-
-class _UseSystemThemeSwitchState extends State<UseSystemThemeSwitch> {
-  final settings = AppSettings.instance;
-
-  @override
   Widget build(BuildContext context) {
-    return SettingsTile(
-      description: Platform.isAndroid ? "跟随系统莫奈取色" : "启动时使用系统主题",
-      subtitle: Platform.isAndroid ? "使用系统壁纸取色作为全局强调色（Android 12+）" : null,
-      action: SaltSwitcher(
-        value: settings.useSystemTheme,
-        onChanged: (_) async {
-          setState(() {
-            settings.useSystemTheme = !settings.useSystemTheme;
-          });
-          await settings.saveSettings();
-          if (Platform.isAndroid) {
-            await ThemeProvider.instance.initAndroidDynamicColor();
-          }
-        },
-      ),
-    );
-  }
-}
-
-class SelectFontCombobox extends StatelessWidget {
-  const SelectFontCombobox({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return SettingsTile(
-      description: "自定义字体",
-      action: FilledButton.icon(
-        onPressed: () async {
-          final installedFont = await getInstalledFonts();
-          if (installedFont == null || installedFont.isEmpty) {
-            showTextOnSnackBar("无法获取字体");
-            return;
-          }
-
-          if (context.mounted) {
-            final selectedFont = await showDialog<InstalledFont>(
-              context: context,
-              builder: (context) => _FontSelector(installedFont: installedFont),
-            );
-            if (selectedFont == null) return;
-
-            try {
-              final fontLoader = FontLoader(selectedFont.fullName);
-              fontLoader.addFont(
-                File(selectedFont.path).readAsBytes().then((value) {
-                  return ByteData.sublistView(value);
-                }),
-              );
-              await fontLoader.load();
-              ThemeProvider.instance.changeFontFamily(selectedFont.fullName);
-
-              final settings = AppSettings.instance;
-              settings.fontFamily = selectedFont.fullName;
-              settings.fontPath = selectedFont.path;
-              await settings.saveSettings();
-            } catch (err) {
-              ThemeProvider.instance.changeFontFamily(null);
-              LOGGER.e("[select font] $err");
-              if (context.mounted) {
-                showTextOnSnackBar(err.toString());
-              }
-            }
-          }
-        },
-        label: const Text("选择字体"),
-        icon: const Icon(Symbols.text_fields),
-      ),
-    );
-  }
-}
-
-class _FontSelector extends StatelessWidget {
-  const _FontSelector({required this.installedFont});
-  final List<InstalledFont> installedFont;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Provider.of<ThemeProvider>(context);
-    final scheme = Theme.of(context).colorScheme;
-    return Dialog(
-      insetPadding: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(SaltTokens.radiusLarge),
-      ),
-      child: SizedBox(
-        width: 350.0,
-        height: 400,
-        child: Padding(
-          padding: const EdgeInsets.all(16.0),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(bottom: 16.0),
-                child: Text(
-                  "选择字体",
-                  style: TextStyle(
-                    color: scheme.onSurface,
-                    fontSize: 18.0,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-              Text("当前字体：${theme.fontFamily ?? "默认"}"),
-              const SizedBox(height: 8.0),
-              Expanded(
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: ListView.builder(
-                    itemCount: installedFont.length,
-                    itemExtent: 48,
-                    itemBuilder: (context, i) => ListTile(
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8.0),
-                      ),
-                      title: Text(installedFont[i].fullName),
-                      onTap: () => Navigator.pop(context, installedFont[i]),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16.0),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text("取消"),
-                  ),
-                ],
-              ),
-            ],
+    return ListenableBuilder(
+      listenable: ThemeProvider.instance,
+      builder: (context, _) {
+        final settings = AppSettings.instance;
+        return SettingsTile(
+          leading: const MochiSettingTileIcon(
+            icon: Symbols.wallpaper,
+            backgroundColor: Color(0xFF0D9488),
           ),
-        ),
-      ),
+          description: Platform.isAndroid ? "跟随系统莫奈取色" : "跟随 Windows 系统强调色",
+          subtitle: Platform.isAndroid
+              ? "读取 Android 12+ 壁纸莫奈调色板生成全局 M3 配色"
+              : "读取系统强调色生成 Mochi 莫奈色阶",
+          action: MochiSwitch(
+            value: settings.useSystemTheme,
+            onChanged: (val) async {
+              await ThemeProvider.instance.setUseSystemTheme(val);
+              await settings.saveSettings();
+            },
+          ),
+        );
+      },
+    );
+  }
+}
+
+class PureBlackDarkSwitch extends StatelessWidget {
+  const PureBlackDarkSwitch({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        ThemeProvider.instance,
+        BackgroundProvider.instance,
+      ]),
+      builder: (context, _) {
+        final bgActive = BackgroundProvider.instance.isActive;
+        final enabled = ThemeProvider.instance.pureBlackDark;
+        final subtitle = bgActive
+            ? (enabled
+                ? "已开启，但当前启用了自定义背景图片；关闭自定义背景后即可显示纯黑画布"
+                : "当前已启用自定义背景图片，关闭自定义背景后纯黑画布才可见")
+            : "深色模式下使用纯黑底色，同时保留卡片色调层次";
+        return SettingsTile(
+          leading: const MochiSettingTileIcon(
+            icon: Symbols.dark_mode,
+            backgroundColor: Color(0xFF334155),
+          ),
+          description: "深色纯黑画布（OLED）",
+          subtitle: subtitle,
+          action: MochiSwitch(
+            value: enabled,
+            onChanged: (val) async {
+              ThemeProvider.instance.setPureBlackDark(val);
+              await AppSettings.instance.saveSettings();
+            },
+          ),
+        );
+      },
+    );
+  }
+}
+
+class MochiFrostedGlassSwitch extends StatelessWidget {
+  const MochiFrostedGlassSwitch({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: ThemeProvider.instance,
+      builder: (context, _) {
+        return SettingsTile(
+          leading: const MochiSettingTileIcon(
+            icon: Symbols.blur_on,
+            backgroundColor: Color(0xFF0891B2),
+          ),
+          description: "浮栏毛玻璃材质",
+          subtitle: "应用于浮动播放条与底部胶囊导航栏",
+          action: MochiSwitch(
+            value: ThemeProvider.instance.mochiFrostedGlass,
+            onChanged: (val) async {
+              ThemeProvider.instance.setMochiFrostedGlass(val);
+              await AppSettings.instance.saveSettings();
+            },
+          ),
+        );
+      },
     );
   }
 }

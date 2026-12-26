@@ -52,3 +52,14 @@ flutter:
   uses-material-design: true
   assets:
     - app_icon.ico
+  fonts:
+    - family: GoogleSans
+      fonts:
+        - asset: assets/fonts/GoogleSans-Bold.ttf
+          weight: 400
+        - asset: assets/fonts/GoogleSans-Bold.ttf
+          weight: 500
+        - asset: assets/fonts/GoogleSans-Bold.ttf
+          weight: 600
+        - asset: assets/fonts/GoogleSans-Bold.ttf
+          weight: 700

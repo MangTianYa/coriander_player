@@ -8,7 +8,7 @@ import 'package:coriander_player/component/folder_picker.dart';
 import 'package:coriander_player/component/settings_tile.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/library/playlist.dart';
-import 'package:coriander_player/salt_ui.dart';
+import 'package:coriander_player/mochi_ui.dart';
 import 'package:coriander_player/lyric/lyric_source.dart';
 import 'package:coriander_player/play_service/auto_tag_service.dart';
 import 'package:coriander_player/play_service/play_service.dart';
@@ -51,7 +51,7 @@ class _VolumeBalanceControlState extends State<VolumeBalanceControl> {
         return SettingsTile(
           description: "音量平衡",
           subtitle: subtitle,
-          action: SaltSwitcher(
+          action: MochiSwitch(
             value: playbackService.volumeBalanceEnabled,
             onChanged: (value) async {
               playbackService.setVolumeBalance(value);
@@ -109,7 +109,7 @@ class AndroidOutputControl extends StatelessWidget {
                 "音频输出模式",
                 style: TextStyle(
                   color: scheme.onSurface,
-                  fontSize: SaltTokens.bodySize,
+                  fontSize: MochiTokens.bodySize,
                   fontWeight: FontWeight.w500,
                 ),
               ),
@@ -118,7 +118,7 @@ class AndroidOutputControl extends StatelessWidget {
                 subtitle,
                 style: TextStyle(
                   color: scheme.onSurfaceVariant,
-                  fontSize: SaltTokens.subTextSize,
+                  fontSize: MochiTokens.subTextSize,
                   height: 1.35,
                 ),
               ),
@@ -128,11 +128,23 @@ class AndroidOutputControl extends StatelessWidget {
                 child: SegmentedButton<AndroidAudioOutput>(
                   showSelectedIcon: false,
                   expandedInsets: EdgeInsets.zero,
+                  style: const ButtonStyle(
+                    padding: WidgetStatePropertyAll(
+                      EdgeInsets.symmetric(horizontal: 6.0),
+                    ),
+                  ),
                   segments: [
                     for (final item in AndroidAudioOutput.values)
                       ButtonSegment<AndroidAudioOutput>(
                         value: item,
-                        label: Text(item.label),
+                        label: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            item.label,
+                            maxLines: 1,
+                            softWrap: false,
+                          ),
+                        ),
                       ),
                   ],
                   selected: {mode},
@@ -275,7 +287,7 @@ class UsbDigitalVolumeControl extends StatelessWidget {
         return SettingsTile(
           description: "独占模式数字音量",
           subtitle: subtitle,
-          action: SaltSwitcher(
+          action: MochiSwitch(
             value: digital,
             onChanged: (value) async {
               playbackService.setUsbDigitalVolumeEnabled(value);
@@ -306,7 +318,7 @@ class _ReplayGainTagControlState extends State<ReplayGainTagControl> {
           description: "自动写入响度标签",
           subtitle:
               status ?? "检测到缺少 ReplayGain 标签的本地歌曲时，使用内置 rsgain 自动写入（仅本地文件）",
-          action: SaltSwitcher(
+          action: MochiSwitch(
             value: pref.autoTagReplayGain,
             onChanged: (value) async {
               setState(() {
@@ -432,9 +444,7 @@ class _AudioLibraryEditorDialogState extends State<AudioLibraryEditorDialog> {
     return Dialog(
       insetPadding:
           const EdgeInsets.symmetric(horizontal: 16.0, vertical: 24.0),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12.0),
-      ),
+      shape: MochiTokens.continuousShape(MochiTokens.cardCorner),
       child: SizedBox(
         height: dialogHeight,
         width: dialogWidth,

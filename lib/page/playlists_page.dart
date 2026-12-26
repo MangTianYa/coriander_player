@@ -1,5 +1,6 @@
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/component/pixel_ui.dart';
+import 'package:coriander_player/mochi_ui.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:coriander_player/hotkeys_helper.dart';
 import 'package:coriander_player/page/uni_page.dart';
@@ -66,7 +67,9 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
 
-    return UniPage<Playlist>(
+    return ValueListenableBuilder<int>(
+      valueListenable: playlistsRevision,
+      builder: (context, _, __) => UniPage<Playlist>(
       pref: AppPreference.instance.playlistsPagePref,
       title: "歌单",
       subtitle: "${PLAYLISTS.length} 个歌单",
@@ -112,12 +115,12 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
           );
         }
 
-        // Pixel 风格：大圆角卡片
+        // Mochi 风格：20dp G2 连续圆角卡片
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 2.0),
           child: Material(
-            color: scheme.surfaceContainerLow,
-            borderRadius: BorderRadius.circular(20.0),
+            color: MochiTokens.groupedCardColor(scheme),
+            shape: MochiTokens.continuousShape(20.0),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               onTap: () => context.push(
@@ -202,7 +205,7 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
                 fixedSize: WidgetStatePropertyAll(Size.fromHeight(40)),
               ),
             ),
-      floatingActionButton: isPixelUi
+      floatingActionButton: (isPixelUi && PLAYLISTS.isNotEmpty)
           ? FloatingActionButton.extended(
               tooltip: "新建歌单",
               onPressed: () => newPlaylist(context),
@@ -210,33 +213,44 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
               label: const Text("新建歌单"),
             )
           : null,
-      emptyState: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Symbols.playlist_add,
-              size: 48.0,
-              color: scheme.onSurfaceVariant,
-            ),
-            const SizedBox(height: 8.0),
-            Text(
-              "还没有歌单",
-              style: TextStyle(
-                color: scheme.onSurfaceVariant,
-                fontSize: 15.0,
-                fontWeight: FontWeight.w500,
+      emptyState: Padding(
+        padding: EdgeInsets.only(
+          bottom: isPixelUi ? (148.0 + MediaQuery.paddingOf(context).bottom) : 0.0,
+        ),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Symbols.playlist_add,
+                size: 52.0,
+                color: scheme.onSurfaceVariant.withValues(alpha: 0.72),
               ),
-            ),
-            const SizedBox(height: 4.0),
-            Text(
-              "点击「新建歌单」创建第一个歌单",
-              style: TextStyle(
-                color: scheme.onSurfaceVariant.withValues(alpha: 0.8),
-                fontSize: 12.5,
+              const SizedBox(height: 10.0),
+              Text(
+                "还没有歌单",
+                style: TextStyle(
+                  color: scheme.onSurface,
+                  fontSize: 16.0,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
-            ),
-          ],
+              const SizedBox(height: 4.0),
+              Text(
+                "创建歌单来整理你喜欢的曲目",
+                style: TextStyle(
+                  color: scheme.onSurfaceVariant,
+                  fontSize: 13.0,
+                ),
+              ),
+              const SizedBox(height: 18.0),
+              FilledButton.icon(
+                onPressed: () => newPlaylist(context),
+                icon: const Icon(Symbols.add, size: 19.0),
+                label: const Text("新建歌单"),
+              ),
+            ],
+          ),
         ),
       ),
       enableShufflePlay: false,
@@ -273,6 +287,7 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
           },
         ),
       ],
+    ),
     );
   }
 }
@@ -318,12 +333,8 @@ class _PlaylistNameDialogState extends State<_PlaylistNameDialog> {
     final scheme = Theme.of(context).colorScheme;
 
     return Dialog(
-      insetPadding: isPixelUi
-          ? const EdgeInsets.symmetric(horizontal: 24.0, vertical: 24.0)
-          : EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(isPixelUi ? 28.0 : 12.0),
-      ),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 24.0),
+      shape: MochiTokens.continuousShape(MochiTokens.cardCorner),
       child: SizedBox(
         width: 350.0,
         child: Padding(

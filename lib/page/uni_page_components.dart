@@ -1,9 +1,9 @@
 import 'package:coriander_player/hotkeys_helper.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/library/playlist.dart';
+import 'package:coriander_player/mochi_ui.dart';
 import 'package:coriander_player/page/uni_page.dart';
 import 'package:coriander_player/play_service/play_service.dart';
-import 'package:coriander_player/salt_ui.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -48,9 +48,7 @@ class SortMethodComboBox<T> extends StatelessWidget {
     return MenuAnchor(
       style: MenuStyle(
         shape: WidgetStatePropertyAll(
-          RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(SaltTokens.radiusMedium),
-          ),
+          MochiTokens.continuousShape(20.0),
         ),
       ),
       menuChildren: List.generate(
@@ -65,20 +63,14 @@ class SortMethodComboBox<T> extends StatelessWidget {
         ),
       ),
       builder: (context, menuController, _) {
-        final borderRadius =
-            BorderRadius.circular(SaltTokens.radiusMedium);
-
         return SizedBox(
           height: 40.0,
           child: Material(
-            shape: RoundedRectangleBorder(
-              borderRadius: borderRadius,
-              side: BorderSide(color: scheme.outlineVariant),
-            ),
-            color: scheme.surfaceContainerHigh,
+            shape: const StadiumBorder(),
+            color: MochiTokens.groupedCardColor(scheme),
+            clipBehavior: Clip.antiAlias,
             child: InkWell(
               hoverColor: scheme.primary.withValues(alpha: 0.08),
-              borderRadius: borderRadius,
               onTap: () {
                 if (menuController.isOpen) {
                   menuController.close();
@@ -93,15 +85,16 @@ class SortMethodComboBox<T> extends StatelessWidget {
                   children: [
                     Icon(
                       Symbols.sort,
-                      size: 20,
+                      size: 18,
                       color: scheme.onSurfaceVariant,
                     ),
-                    const SizedBox(width: 4.0),
+                    const SizedBox(width: 6.0),
                     Text(
                       currSortMethod.name,
                       style: TextStyle(
                         color: scheme.onSurface,
-                        fontSize: SaltTokens.bodySize - 1,
+                        fontSize: MochiTokens.bodySize - 1,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                     const SizedBox(width: 4.0),
@@ -130,12 +123,14 @@ class SortOrderSwitch<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     var isAscending = sortOrder == SortOrder.ascending;
-    return IconButton.filledTonal(
+    return MochiIconButton(
       tooltip: "切换排序顺序；现在：${isAscending ? "升序" : "降序"}",
+      size: 40.0,
+      iconSize: 19.0,
       onPressed: () => setSortOrder(
         isAscending ? SortOrder.decending : SortOrder.ascending,
       ),
-      icon: Icon(isAscending ? Symbols.arrow_upward : Symbols.arrow_downward),
+      icon: isAscending ? Symbols.arrow_upward : Symbols.arrow_downward,
     );
   }
 }
@@ -149,12 +144,14 @@ class ContentViewSwitch<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     var isListView = contentView == ContentView.list;
-    return IconButton.filledTonal(
+    return MochiIconButton(
       tooltip: "切换页面视图；现在：${isListView ? "列表" : "表格"}",
+      size: 40.0,
+      iconSize: 19.0,
       onPressed: () => setContentView(
         isListView ? ContentView.table : ContentView.list,
       ),
-      icon: Icon(isListView ? Symbols.list : Symbols.table),
+      icon: isListView ? Symbols.list : Symbols.table,
     );
   }
 }
@@ -169,9 +166,7 @@ class AddAllToPlaylist extends StatelessWidget {
     return MenuAnchor(
       style: MenuStyle(
         shape: WidgetStatePropertyAll(
-          RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(SaltTokens.radiusMedium),
-          ),
+          MochiTokens.continuousShape(20.0),
         ),
       ),
       menuChildren: List.generate(
@@ -351,7 +346,7 @@ class _UniPageSearchBarState extends State<UniPageSearchBar> {
     final onClose = widget.onClose;
 
     final scheme = Theme.of(context).colorScheme;
-    final borderRadius = BorderRadius.circular(SaltTokens.radiusMedium);
+    final borderRadius = BorderRadius.circular(999.0);
     final foreground = scheme.onSurface;
     // 小屏时适当收窄输入框，给标题留出空间
     final fieldWidth =

@@ -3,9 +3,14 @@
 import 'dart:io';
 
 import 'package:coriander_player/app_exit.dart';
+import 'package:coriander_player/app_paths.dart' as app_paths;
 import 'package:coriander_player/app_settings.dart';
-import 'package:coriander_player/component/horizontal_lyric_view.dart';
 import 'package:coriander_player/component/responsive_builder.dart';
+import 'package:coriander_player/component/signal_path_view.dart';
+import 'package:coriander_player/mochi_ui.dart';
+import 'package:coriander_player/page/audios_page.dart'
+    show requestAudiosInlineSearch;
+import 'package:coriander_player/play_service/play_service.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -17,148 +22,240 @@ Widget dragArea({required Widget child}) {
   return DragToMoveArea(child: child);
 }
 
+String _breadcrumbLabelFor(String location) {
+  if (location.startsWith(app_paths.AUDIOS_PAGE)) return "歌曲";
+  if (location.startsWith(app_paths.ALBUMS_PAGE)) return "专辑";
+  if (location.startsWith(app_paths.ARTISTS_PAGE)) return "艺术家";
+  if (location.startsWith(app_paths.PLAYLISTS_PAGE)) return "歌单";
+  if (location.startsWith(app_paths.FOLDERS_PAGE)) return "文件夹";
+  if (location.startsWith(app_paths.JELLYFIN_PAGE)) return "Jellyfin";
+  if (location.startsWith(app_paths.SETTINGS_PAGE)) return "设置";
+  if (location.startsWith(app_paths.HIDDEN_AUDIOS_PAGE)) return "已隐藏歌曲";
+  if (location.startsWith(app_paths.NOW_PLAYING_PAGE)) return "正在播放";
+  return "音乐库";
+}
+
+/// Mochi 一体式桌面顶栏（`MochiDesktopTopBar`）：
+/// 左侧品牌图标 + 返回 + 层级面包屑；中间可拖动留白；右侧快捷搜索胶囊 + 实时音质输出胶囊 + 窗口控制按钮。
 class TitleBar extends StatelessWidget {
   const TitleBar({super.key});
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final location = GoRouterState.of(context).uri.path;
+    final sectionLabel = _breadcrumbLabelFor(location);
+    final isNowPlaying = location.startsWith(app_paths.NOW_PLAYING_PAGE);
+
     return ResponsiveBuilder(
       builder: (context, screenType) {
-        switch (screenType) {
-          case ScreenType.small:
-            return const _TitleBar_Small();
-          case ScreenType.medium:
-            return const _TitleBar_Medium();
-          case ScreenType.large:
-            return const _TitleBar_Large();
-        }
+        final narrow = screenType == ScreenType.small;
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(color: MochiTokens.dividerColor(scheme)),
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12.0),
+            child: Row(
+              children: [
+                if (narrow && !isNowPlaying) ...[
+                  const _OpenDrawerBtn(),
+                  const SizedBox(width: 4.0),
+                ],
+                if (context.canPop()) ...[
+                  const NavBackBtn(),
+                  const SizedBox(width: 6.0),
+                ],
+                // 品牌标志与面包屑（支持拖动窗口）
+                Expanded(
+                  child: dragArea(
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 26.0,
+                          height: 26.0,
+                          decoration: ShapeDecoration(
+                            color: scheme.primary,
+                            shape: MochiTokens.continuousShape(8.0),
+                          ),
+                          child: Icon(
+                            Symbols.music_note,
+                            size: 16.0,
+                            fill: 1.0,
+                            color: scheme.onPrimary,
+                          ),
+                        ),
+                        const SizedBox(width: 10.0),
+                        Text(
+                          "Coriander Player",
+                          style: TextStyle(
+                            color: scheme.onSurfaceVariant,
+                            fontSize: 13.0,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 6.0),
+                          child: Text(
+                            "›",
+                            style: TextStyle(
+                              color: scheme.onSurfaceVariant
+                                  .withValues(alpha: 0.55),
+                              fontSize: 14.0,
+                            ),
+                          ),
+                        ),
+                        Flexible(
+                          child: Text(
+                            sectionLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: scheme.onSurface,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                // 快捷搜索胶囊（桌面宽窗）：不跳转独立搜索页，直接在歌曲页激活内联搜索并展示结果
+                if (!narrow && !isNowPlaying) ...[
+                  const SizedBox(width: 8.0),
+                  _QuickSearchPill(
+                    onTap: () {
+                      if (!location.startsWith(app_paths.AUDIOS_PAGE)) {
+                        context.go(app_paths.AUDIOS_PAGE);
+                      }
+                      requestAudiosInlineSearch();
+                    },
+                  ),
+                  const SizedBox(width: 8.0),
+                  const _LiveAudioOutputPill(),
+                  const SizedBox(width: 8.0),
+                ],
+                const WindowControlls(),
+              ],
+            ),
+          ),
+        );
       },
     );
   }
 }
 
-class _TitleBar_Small extends StatelessWidget {
-  const _TitleBar_Small();
+class _QuickSearchPill extends StatelessWidget {
+  const _QuickSearchPill({required this.onTap});
+
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-
-    return SizedBox(
-      height: 56.0,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8.0),
-        child: Row(
-          children: [
-            const _OpenDrawerBtn(),
-            const SizedBox(width: 8.0),
-            const NavBackBtn(),
-            Expanded(
-              child: dragArea(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8.0),
-                  child: Text(
-                    "Coriander Player",
-                    style: TextStyle(color: scheme.onSurface, fontSize: 16),
-                  ),
-                ),
-              ),
-            ),
-            const WindowControlls(),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _TitleBar_Medium extends StatelessWidget {
-  const _TitleBar_Medium();
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-
-    return Row(
-      children: [
-        const SizedBox(
-          width: 80,
-          child: Center(child: NavBackBtn()),
-        ),
-        Expanded(
-          child: dragArea(
+    return Material(
+      color: MochiTokens.fill(scheme),
+      shape: const StadiumBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: SizedBox(
+          height: 30.0,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12.0),
             child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  "Coriander Player",
-                  style: TextStyle(color: scheme.onSurface, fontSize: 16),
+                Icon(
+                  Symbols.search,
+                  size: 15.0,
+                  color: scheme.onSurfaceVariant,
                 ),
-                const Expanded(
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: 16.0,
-                      vertical: 8.0,
-                    ),
-                    child: HorizontalLyricView(),
+                const SizedBox(width: 6.0),
+                Text(
+                  "搜索曲库…",
+                  style: TextStyle(
+                    color: scheme.onSurfaceVariant,
+                    fontSize: 12.0,
+                    fontWeight: FontWeight.w500,
                   ),
                 ),
               ],
             ),
           ),
         ),
-        const WindowControlls(),
-        const SizedBox(width: 8.0),
-      ],
+      ),
     );
   }
 }
 
-class _TitleBar_Large extends StatelessWidget {
-  const _TitleBar_Large();
+class _LiveAudioOutputPill extends StatelessWidget {
+  const _LiveAudioOutputPill();
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8.0),
-      child: Row(
-        children: [
-          const NavBackBtn(),
-          const SizedBox(width: 8.0),
-          Expanded(
-            child: dragArea(
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 248,
-                    child: Row(
-                      children: [
-                        Image.asset("app_icon.ico", width: 24, height: 24),
-                        const SizedBox(width: 8.0),
-                        Text(
-                          "Coriander Player",
-                          style: TextStyle(
-                            color: scheme.onSurface,
-                            fontSize: 16,
-                          ),
+    final playbackService = PlayService.instance.playbackService;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        playbackService,
+        playbackService.exclusiveMode,
+      ]),
+      builder: (context, _) {
+        final snap = playbackService.signalPathSnapshot;
+        final label = snap.outputCardBadge.isNotEmpty
+            ? snap.outputCardBadge
+            : (playbackService.exclusiveMode.value ? "WASAPI 独占" : "共享输出");
+        final active = snap.isBitPerfect || playbackService.exclusiveMode.value;
+        return Tooltip(
+          message: "点击查看实时信号路径",
+          child: Material(
+            color: active
+                ? scheme.secondaryContainer
+                : MochiTokens.fill(scheme),
+            shape: const StadiumBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () => showSignalPathSheet(context),
+              child: SizedBox(
+                height: 30.0,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 11.0),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 6.0,
+                        height: 6.0,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: active
+                              ? scheme.primary
+                              : scheme.onSurfaceVariant,
                         ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(width: 6.0),
+                      Text(
+                        label,
+                        style: TextStyle(
+                          color: active
+                              ? scheme.onSecondaryContainer
+                              : scheme.onSurfaceVariant,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
                   ),
-                  const Expanded(
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(0, 8.0, 16.0, 8.0),
-                      child: HorizontalLyricView(),
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
           ),
-          const WindowControlls(),
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -171,7 +268,7 @@ class _OpenDrawerBtn extends StatelessWidget {
     return IconButton(
       tooltip: "打开导航栏",
       onPressed: Scaffold.of(context).openDrawer,
-      icon: const Icon(Symbols.side_navigation),
+      icon: const Icon(Symbols.side_navigation, size: 20.0),
     );
   }
 }
@@ -188,7 +285,7 @@ class NavBackBtn extends StatelessWidget {
           context.pop();
         }
       },
-      icon: const Icon(Symbols.navigate_before),
+      icon: const Icon(Symbols.arrow_back, size: 19.0),
     );
   }
 }
@@ -211,7 +308,6 @@ class _WindowControllsState extends State<WindowControlls> with WindowListener {
     super.initState();
     if (!Platform.isWindows) return;
     windowManager.addListener(this);
-    // 拦截系统关闭（如 Alt+F4），统一走 _exitApp 的保存流程
     windowManager.setPreventClose(true);
     _updateWindowStates();
   }
@@ -237,45 +333,25 @@ class _WindowControllsState extends State<WindowControlls> with WindowListener {
 
   Future<void> _toggleFullScreen() async {
     if (_isProcessing) return;
-
-    setState(() {
-      _isProcessing = true;
-    });
-
+    setState(() => _isProcessing = true);
     try {
       await windowManager.setFullScreen(!_isFullScreen);
-    } catch (e) {
-      rethrow;
     } finally {
-      // 无论成功还是失败，最终都重置处理状态
-      // 调用_updateWindowStates()确保状态同步，即使监听器没有触发
-      if (mounted) {
-        await _updateWindowStates();
-      }
+      if (mounted) await _updateWindowStates();
     }
   }
 
   Future<void> _toggleMaximized() async {
     if (_isProcessing) return;
-
-    setState(() {
-      _isProcessing = true;
-    });
-
+    setState(() => _isProcessing = true);
     try {
       if (_isMaximized) {
         await windowManager.unmaximize();
       } else {
         await windowManager.maximize();
       }
-    } catch (e) {
-      rethrow;
     } finally {
-      // 无论成功还是失败，最终都重置处理状态
-      // 调用_updateWindowStates()确保状态同步，即使监听器没有触发
-      if (mounted) {
-        await _updateWindowStates();
-      }
+      if (mounted) await _updateWindowStates();
     }
   }
 
@@ -288,21 +364,18 @@ class _WindowControllsState extends State<WindowControlls> with WindowListener {
   @override
   void onWindowMaximize() {
     _updateWindowStates();
-    // 窗口最大化时保存设置
     AppSettings.instance.saveSettings();
   }
 
   @override
   void onWindowUnmaximize() {
     _updateWindowStates();
-    // 窗口还原时保存设置
     AppSettings.instance.saveSettings();
   }
 
   @override
   void onWindowRestore() {
     _updateWindowStates();
-    // 窗口从最小化恢复时保存设置
     AppSettings.instance.saveSettings();
   }
 
@@ -310,7 +383,6 @@ class _WindowControllsState extends State<WindowControlls> with WindowListener {
   void onWindowEnterFullScreen() {
     super.onWindowEnterFullScreen();
     _updateWindowStates();
-    // 进入全屏时保存设置
     AppSettings.instance.saveSettings();
   }
 
@@ -318,19 +390,19 @@ class _WindowControllsState extends State<WindowControlls> with WindowListener {
   void onWindowLeaveFullScreen() {
     super.onWindowLeaveFullScreen();
     _updateWindowStates();
-    // 退出全屏时保存设置
     AppSettings.instance.saveSettings();
   }
 
   @override
   Widget build(BuildContext context) {
-    // 安卓端没有桌面窗口控制按钮
     if (!Platform.isWindows) return const SizedBox.shrink();
-    return Wrap(
-      spacing: 8.0,
+    final scheme = Theme.of(context).colorScheme;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
         IconButton(
           tooltip: _isFullScreen ? "退出全屏" : "全屏",
+          iconSize: 17.0,
           onPressed: _isProcessing ? null : _toggleFullScreen,
           icon: Icon(
             _isFullScreen ? Symbols.close_fullscreen : Symbols.open_in_full,
@@ -338,11 +410,14 @@ class _WindowControllsState extends State<WindowControlls> with WindowListener {
         ),
         IconButton(
           tooltip: "最小化",
+          iconSize: 18.0,
           onPressed: windowManager.minimize,
           icon: const Icon(Symbols.remove),
         ),
         IconButton(
-          tooltip: _isFullScreen ? "全屏模式下不可用" : (_isMaximized ? "还原" : "最大化"),
+          tooltip:
+              _isFullScreen ? "全屏模式下不可用" : (_isMaximized ? "还原" : "最大化"),
+          iconSize: 17.0,
           onPressed: _isFullScreen || _isProcessing ? null : _toggleMaximized,
           icon: Icon(
             _isMaximized ? Symbols.fullscreen_exit : Symbols.fullscreen,
@@ -350,6 +425,11 @@ class _WindowControllsState extends State<WindowControlls> with WindowListener {
         ),
         IconButton(
           tooltip: "退出",
+          iconSize: 18.0,
+          style: IconButton.styleFrom(
+            hoverColor: scheme.errorContainer,
+            foregroundColor: scheme.onSurface,
+          ),
           onPressed: exitApplication,
           icon: const Icon(Symbols.close),
         ),

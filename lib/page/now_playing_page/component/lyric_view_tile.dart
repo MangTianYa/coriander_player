@@ -194,7 +194,7 @@ class _SyncLineContent extends StatelessWidget {
         LyricTextAlign.right => TextAlign.right,
       },
       style: TextStyle(
-        color: scheme.onSecondaryContainer,
+        color: isMainLine ? scheme.primary : scheme.onSurface,
         fontSize: fontSize,
         fontWeight: FontWeight.bold,
       ),
@@ -215,7 +215,9 @@ class _SyncLineContent extends StatelessWidget {
         LyricTextAlign.right => TextAlign.right,
       },
       style: TextStyle(
-        color: scheme.onSecondaryContainer.withValues(alpha: 0.55),
+        color: isMainLine
+            ? scheme.onSurface.withValues(alpha: 0.80)
+            : scheme.onSurfaceVariant.withValues(alpha: 0.85),
         fontSize: fontSize,
       ),
     );
@@ -285,7 +287,7 @@ class _LrcLineContent extends StatelessWidget {
         LyricTextAlign.right => TextAlign.right,
       },
       style: TextStyle(
-        color: scheme.onSecondaryContainer,
+        color: isMainLine ? scheme.primary : scheme.onSurface,
         fontSize: fontSize,
         fontWeight: FontWeight.bold,
       ),
@@ -306,7 +308,9 @@ class _LrcLineContent extends StatelessWidget {
         LyricTextAlign.right => TextAlign.right,
       },
       style: TextStyle(
-        color: scheme.onSecondaryContainer.withValues(alpha: 0.55),
+        color: isMainLine
+            ? scheme.onSurface.withValues(alpha: 0.80)
+            : scheme.onSurfaceVariant.withValues(alpha: 0.85),
         fontSize: fontSize,
       ),
     );

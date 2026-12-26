@@ -3,24 +3,31 @@ import 'dart:io';
 import 'package:coriander_player/app_settings.dart';
 import 'package:coriander_player/background_provider.dart';
 import 'package:coriander_player/library/audio_library.dart';
+import 'package:coriander_player/mochi_ui.dart';
 import 'package:coriander_player/play_service/play_service.dart';
-import 'package:coriander_player/salt_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 class ThemeProvider extends ChangeNotifier {
-  /// SaltUI 浅色配色（默认使用 SaltUI 高亮蓝 #0470E6）。
-  ColorScheme lightScheme = saltColorScheme(Brightness.light);
+  /// Mochi Material 3 Expressive 浅色莫奈色板。
+  ColorScheme lightScheme = mochiColorScheme(Brightness.light);
 
-  /// SaltUI 深色配色（默认使用 SaltUI 高亮蓝 #0088FF）。
-  ColorScheme darkScheme = saltColorScheme(Brightness.dark);
+  /// Mochi Material 3 Expressive 深色莫奈色板。
+  ColorScheme darkScheme = mochiColorScheme(Brightness.dark);
 
-  String? fontFamily = AppSettings.instance.fontFamily;
+  String? fontFamily = MochiTokens.defaultFontFamily;
+
+  /// 最近一次从正在播放曲目封面提取的动态种子色（启用封面动态取色时生效）。
+  Color? _albumCoverSeed;
+
+  /// 系统莫奈取色（Android 12+ 壁纸 Monet / Windows 系统强调色）。
+  Color? monetHighlight;
 
   ThemeProvider._() {
-    // 自定义背景开关切换时刷新配色：未使用自定义背景时启用完整莫奈取色，
-    // 使用自定义背景时回到 SaltUI 半透明毛玻璃配色。
     BackgroundProvider.instance.addListener(_onBackgroundChanged);
+    if (Platform.isWindows) {
+      monetHighlight = Color(AppSettings.getWindowsTheme());
+    }
     refreshSchemes(notify: false);
   }
 
@@ -28,47 +35,61 @@ class ThemeProvider extends ChangeNotifier {
     refreshSchemes();
   }
 
-  /// 当前自定义强调色；未开启自定义时返回 null（使用 SaltUI 默认高亮蓝）。
-  Color? get _customHighlight {
+  /// 当前自定义种子色；未开启自定义时返回 null。
+  Color? get _customSeed {
     final settings = AppSettings.instance;
     return settings.useCustomHighlight ? Color(settings.defaultTheme) : null;
   }
 
-  /// 系统莫奈取色（Android 12+ 从壁纸 Monet 调色板读取的主色）。
-  Color? monetHighlight;
+  bool get pureBlackDark => AppSettings.instance.pureBlackDark;
+  bool get mochiFrostedGlass =>
+      Platform.isAndroid ? false : AppSettings.instance.mochiFrostedGlass;
 
-  /// 按当前设置重建 SaltUI 浅色 / 深色配色。
-  /// 安卓端启用「跟随系统莫奈取色」且未使用自定义图片背景时，整套配色
-  /// （强调色、背景、卡片、弹窗、文字等）全部由莫奈取色生成；
-  /// 使用自定义背景或关闭莫奈取色时，高亮色优先级：
-  /// 主题选择器自定义色 > 系统莫奈取色 > SaltUI 默认高亮蓝。
-  void refreshSchemes({bool notify = true}) {
+  /// 解析当前生效的莫奈种子色。
+  ///
+  /// 优先级：
+  /// 1. 主题选择器自定义种子色（`useCustomHighlight`）
+  /// 2. 封面动态取色（开启 `dynamicTheme` 且已提取到封面色；安卓端若同时开启系统壁纸莫奈则优先壁纸莫奈）
+  /// 3. 系统莫奈取色（Android 12+ 壁纸 `system_accent1_500` / Windows 系统强调色）
+  /// 4. Mochi 默认鼠尾草青绿 (`#2B6A5A`)
+  Color _resolveEffectiveSeed() {
     final settings = AppSettings.instance;
-    final useMonet = Platform.isAndroid &&
-        settings.useSystemTheme &&
-        monetHighlight != null &&
-        !BackgroundProvider.instance.isActive;
-    final highlight = useMonet
-        ? monetHighlight
-        : _customHighlight ??
-            (Platform.isAndroid && settings.useSystemTheme
-                ? monetHighlight
-                : null);
-    lightScheme = saltColorScheme(
-      Brightness.light,
-      highlight: highlight,
-      monetSurface: useMonet,
-    );
-    darkScheme = saltColorScheme(
-      Brightness.dark,
-      highlight: highlight,
-      monetSurface: useMonet,
-    );
-    if (notify) notifyListeners();
+    if (_customSeed != null) {
+      return _customSeed!;
+    }
+    final preferSystemMonet =
+        Platform.isAndroid && settings.useSystemTheme && monetHighlight != null;
+    if (!preferSystemMonet && settings.dynamicTheme && _albumCoverSeed != null) {
+      return _albumCoverSeed!;
+    }
+    if (settings.useSystemTheme && monetHighlight != null) {
+      return monetHighlight!;
+    }
+    return MochiTokens.defaultSeedColor;
   }
 
-  /// 初始化安卓系统莫奈取色：读取系统主题色作为全局高亮色，
-  /// 所有主色控件（按钮 / 开关 / 滑块 / 选中态 / 播放页强调色）统一跟随壁纸取色。
+  /// 按当前设置重建 Mochi Material 3 浅色 / 深色莫奈色板。
+  void refreshSchemes({bool notify = true}) {
+    final seed = _resolveEffectiveSeed();
+    final pureBlack = AppSettings.instance.pureBlackDark;
+    lightScheme = mochiColorScheme(
+      Brightness.light,
+      seedColor: seed,
+      pureBlackDark: false,
+    );
+    darkScheme = mochiColorScheme(
+      Brightness.dark,
+      seedColor: seed,
+      pureBlackDark: pureBlack,
+    );
+    if (notify) {
+      notifyListeners();
+      _syncDesktopLyricTheme(effectiveThemeMode == ThemeMode.dark);
+    }
+  }
+
+  /// 初始化安卓系统莫奈取色：读取 Android 12+ 壁纸 Monet 调色板主色，
+  /// 作为 Mochi Material 3 Expressive 全套色板的种子色。
   Future<void> initAndroidDynamicColor() async {
     if (Platform.isAndroid) {
       try {
@@ -78,6 +99,8 @@ class ThemeProvider extends ChangeNotifier {
           monetHighlight = Color(accent);
         }
       } catch (_) {}
+    } else if (Platform.isWindows) {
+      monetHighlight = Color(AppSettings.getWindowsTheme());
     }
     refreshSchemes();
   }
@@ -104,8 +127,7 @@ class ThemeProvider extends ChangeNotifier {
   void setUseSystemThemeMode(bool value) {
     AppSettings.instance.useSystemThemeMode = value;
     notifyListeners();
-    _syncDesktopLyricTheme(themeMode == ThemeMode.dark ||
-        (value && _platformBrightness == Brightness.dark));
+    _syncDesktopLyricTheme(effectiveThemeMode == ThemeMode.dark);
   }
 
   /// 统一设置外观模式：跟随系统 / 浅色 / 深色。立即生效并写入设置。
@@ -122,7 +144,52 @@ class ThemeProvider extends ChangeNotifier {
     _syncDesktopLyricTheme(effectiveThemeMode == ThemeMode.dark);
   }
 
+  /// 开关「深色纯黑画布（OLED）」。
+  void setPureBlackDark(bool value) {
+    if (AppSettings.instance.pureBlackDark == value) return;
+    AppSettings.instance.pureBlackDark = value;
+    refreshSchemes();
+  }
+
+  /// 开关「浮栏毛玻璃材质」。
+  void setMochiFrostedGlass(bool value) {
+    if (AppSettings.instance.mochiFrostedGlass == value) return;
+    AppSettings.instance.mochiFrostedGlass = value;
+    notifyListeners();
+  }
+
+  /// 开关「专辑封面动态取色」。开启时关闭自定义覆盖与安卓壁纸优先，立即从当前封面取色。
+  void setDynamicTheme(bool value) {
+    if (AppSettings.instance.dynamicTheme == value) return;
+    AppSettings.instance.dynamicTheme = value;
+    if (value) {
+      AppSettings.instance.useCustomHighlight = false;
+      if (Platform.isAndroid) {
+        AppSettings.instance.useSystemTheme = false;
+      }
+      final np = PlayService.instance.playbackService.nowPlaying;
+      if (np != null) {
+        applyThemeFromAudio(np);
+      } else {
+        refreshSchemes();
+      }
+    } else {
+      _albumCoverSeed = null;
+      refreshSchemes();
+    }
+  }
+
+  /// 开关「跟随系统莫奈取色」。开启时清除自定义种子色优先使用系统莫奈取色。
+  Future<void> setUseSystemTheme(bool value) async {
+    AppSettings.instance.useSystemTheme = value;
+    if (value) {
+      AppSettings.instance.useCustomHighlight = false;
+    }
+    await initAndroidDynamicColor();
+  }
+
   void _syncDesktopLyricTheme(bool isDark) {
+    if (!Platform.isWindows) return;
     PlayService.instance.desktopLyricService.canSendMessage.then((canSend) {
       if (!canSend) return;
 
@@ -142,52 +209,23 @@ class ThemeProvider extends ChangeNotifier {
     final settings = AppSettings.instance;
     settings.useCustomHighlight = true;
     settings.defaultTheme = seedColor.value;
+    _albumCoverSeed = null;
     refreshSchemes();
-
-    PlayService.instance.desktopLyricService.canSendMessage.then((canSend) {
-      if (!canSend) return;
-
-      PlayService.instance.desktopLyricService.sendThemeMessage(currScheme);
-    });
   }
 
-  /// 应用从 image 生成的主题。只在 themeMode == this.themeMode 时通知改变。
-  void applyThemeFromImage(ImageProvider image, ThemeMode themeMode) {
-    final brightness = switch (themeMode) {
-      ThemeMode.system => Brightness.light,
-      ThemeMode.light => Brightness.light,
-      ThemeMode.dark => Brightness.dark,
-    };
-
+  /// 应用从封面提取的莫奈动态色板（双端均支持，420ms 平滑过渡）。
+  void applyThemeFromImage(ImageProvider image, ThemeMode targetMode) {
+    final brightness = targetMode == ThemeMode.dark
+        ? Brightness.dark
+        : Brightness.light;
     ColorScheme.fromImageProvider(
       provider: image,
       brightness: brightness,
-    ).then(
-      (value) {
-        // SaltUI：用封面取色的主色作为高亮色重建配色
-        final highlight = value.primary;
-        switch (brightness) {
-          case Brightness.light:
-            lightScheme =
-                saltColorScheme(Brightness.light, highlight: highlight);
-            break;
-          case Brightness.dark:
-            darkScheme = saltColorScheme(Brightness.dark, highlight: highlight);
-            break;
-        }
-
-        if (themeMode == this.themeMode) {
-          notifyListeners();
-          PlayService.instance.desktopLyricService.canSendMessage
-              .then((canSend) {
-            if (!canSend) return;
-
-            PlayService.instance.desktopLyricService
-                .sendThemeMessage(currScheme);
-          });
-        }
-      },
-    );
+    ).then((extracted) {
+      if (!AppSettings.instance.dynamicTheme) return;
+      _albumCoverSeed = extracted.primary;
+      refreshSchemes();
+    }).catchError((_) {});
   }
 
   void applyThemeMode(ThemeMode themeMode) {
@@ -196,100 +234,21 @@ class ThemeProvider extends ChangeNotifier {
     _syncDesktopLyricTheme(effectiveThemeMode == ThemeMode.dark);
   }
 
+  /// 切歌时从专辑封面提取莫奈动态种子色（若用户开启了「封面动态取色」）。
   void applyThemeFromAudio(Audio audio) {
-    // 安卓端保持 Material You 系统动态取色，不随封面变色
-    if (Platform.isAndroid) return;
     if (!AppSettings.instance.dynamicTheme) return;
 
     audio.cover.then((image) {
-      if (image == null) return;
-
-      applyThemeFromImage(image, themeMode);
-
-      final second = switch (themeMode) {
-        ThemeMode.system => ThemeMode.dark,
-        ThemeMode.light => ThemeMode.dark,
-        ThemeMode.dark => ThemeMode.light,
-      };
-      applyThemeFromImage(image, second);
-    });
+      if (image == null || !AppSettings.instance.dynamicTheme) return;
+      if (PlayService.instance.playbackService.nowPlaying?.path != audio.path) {
+        return;
+      }
+      applyThemeFromImage(image, effectiveThemeMode);
+    }).catchError((_) {});
   }
 
   void changeFontFamily(String? fontFamily) {
     this.fontFamily = fontFamily;
     notifyListeners();
   }
-
-  // ButtonStyle get primaryButtonStyle => ButtonStyle(
-  //       backgroundColor: WidgetStatePropertyAll(scheme.primary),
-  //       foregroundColor: WidgetStatePropertyAll(scheme.onPrimary),
-  //       fixedSize: const WidgetStatePropertyAll(Size.fromHeight(40.0)),
-  //       overlayColor:
-  //           WidgetStatePropertyAll(scheme.onPrimary.withOpacity(0.08)),
-  //     );
-
-  // ButtonStyle get secondaryButtonStyle => ButtonStyle(
-  //       backgroundColor: WidgetStatePropertyAll(scheme.secondaryContainer),
-  //       foregroundColor: WidgetStatePropertyAll(scheme.onSecondaryContainer),
-  //       fixedSize: const WidgetStatePropertyAll(Size.fromHeight(40.0)),
-  //       overlayColor: WidgetStatePropertyAll(
-  //           scheme.onSecondaryContainer.withOpacity(0.08)),
-  //     );
-
-  // ButtonStyle get primaryIconButtonStyle => ButtonStyle(
-  //       backgroundColor: WidgetStatePropertyAll(scheme.primary),
-  //       foregroundColor: WidgetStatePropertyAll(scheme.onPrimary),
-  //       overlayColor: WidgetStatePropertyAll(
-  //         scheme.onPrimary.withOpacity(0.08),
-  //       ),
-  //     );
-
-  // ButtonStyle get secondaryIconButtonStyle => ButtonStyle(
-  //       backgroundColor: WidgetStatePropertyAll(scheme.secondaryContainer),
-  //       foregroundColor: WidgetStatePropertyAll(scheme.onSecondaryContainer),
-  //       overlayColor: WidgetStatePropertyAll(
-  //         scheme.onSecondaryContainer.withOpacity(0.08),
-  //       ),
-  //     );
-
-  // ButtonStyle get menuItemStyle => ButtonStyle(
-  //       backgroundColor: WidgetStatePropertyAll(scheme.secondaryContainer),
-  //       foregroundColor: WidgetStatePropertyAll(scheme.onSecondaryContainer),
-  //       padding: const WidgetStatePropertyAll(
-  //         EdgeInsets.symmetric(horizontal: 16.0),
-  //       ),
-  //       overlayColor: WidgetStatePropertyAll(
-  //         scheme.onSecondaryContainer.withOpacity(0.08),
-  //       ),
-  //     );
-
-  // MenuStyle get menuStyleWithFixedSize => MenuStyle(
-  //       backgroundColor: WidgetStatePropertyAll(scheme.secondaryContainer),
-  //       surfaceTintColor: WidgetStatePropertyAll(scheme.secondaryContainer),
-  //       shape: WidgetStatePropertyAll(RoundedRectangleBorder(
-  //         borderRadius: BorderRadius.circular(20.0),
-  //       )),
-  //       fixedSize: const WidgetStatePropertyAll(Size.fromWidth(149.0)),
-  //     );
-
-  // MenuStyle get menuStyle => MenuStyle(
-  //       shape: WidgetStatePropertyAll(
-  //         RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-  //       ),
-  //       backgroundColor: WidgetStatePropertyAll(scheme.surfaceContainer),
-  //       surfaceTintColor: WidgetStatePropertyAll(scheme.surfaceContainer),
-  //     );
-
-  // InputDecoration inputDecoration(String labelText) => InputDecoration(
-  //       enabledBorder: OutlineInputBorder(
-  //         borderSide: BorderSide(color: scheme.outline, width: 2),
-  //       ),
-  //       focusedBorder: OutlineInputBorder(
-  //         borderSide: BorderSide(color: scheme.primary, width: 2),
-  //       ),
-  //       labelText: labelText,
-  //       labelStyle: TextStyle(color: scheme.onSurfaceVariant),
-  //       floatingLabelStyle: TextStyle(color: scheme.primary),
-  //       focusColor: scheme.primary,
-  //     );
 }

@@ -1,22 +1,19 @@
 import 'dart:io';
-import 'dart:ui';
 
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/background_provider.dart';
+import 'package:coriander_player/mochi_ui.dart';
 import 'package:coriander_player/page/uni_page.dart';
-import 'package:coriander_player/salt_ui.dart';
 import 'package:coriander_player/page/uni_page_components.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
-/// `ArtistDetailPage`, `AlbumDetailPage` 页面的主要组件。
+/// `ArtistDetailPage`, `AlbumDetailPage` 页面的主要组件（Mochi Material 3 Expressive）。
 ///
 /// `P`: 第一内容；`S`: 第二内容（主要）；`T`: 第三内容
 ///
 /// 例如：对于 `ArtistDetailPage` 来说，
 /// `P` 是 `Artist` 类，`S` 是 `Audio` 类，`T` 是 `Album` 类
-///
-/// `multiSelectController` 可以使页面进入多选状态。如果它不为空，则 `multiSelectViewActions` 也不可为空
 class UniDetailPage<P, S, T> extends StatefulWidget {
   const UniDetailPage({
     super.key,
@@ -48,7 +45,7 @@ class UniDetailPage<P, S, T> extends StatefulWidget {
   /// 用来展示内容图片，较高清
   final Future<ImageProvider?> primaryPic;
 
-  /// 当作毛玻璃的背景，较模糊
+  /// 兼容旧参数（不再使用未裁剪的全局 sigma=100 模糊，统一遵循全局背景与模糊设置）
   final Future<ImageProvider?> backgroundPic;
 
   final PicShape picShape;
@@ -162,88 +159,108 @@ class _UniDetailPageState<P, S, T> extends State<UniDetailPage<P, S, T>> {
           );
   }
 
-  Widget result(MultiSelectController<S>? multiSelectController,
-      List<Widget> actions, ColorScheme scheme) {
+  Widget result(
+    MultiSelectController<S>? multiSelectController,
+    List<Widget> actions,
+    ColorScheme scheme,
+  ) {
+    final isAndroid = Platform.isAndroid;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+
     return ListenableBuilder(
       listenable: BackgroundProvider.instance,
-      builder: (context, _) => ColoredBox(
+      builder: (context, _) => Material(
         color: backgroundAwareColor(scheme.surface),
-        child: Padding(
-          padding: const EdgeInsets.all(16.0),
-          child: Column(
-            children: [
-              // head
-              _UniDetailPageHeader(
-                pic: widget.primaryPic,
-                backgroundPic: widget.backgroundPic,
-                picShape: widget.picShape,
-                title: widget.title,
-                subtitle: widget.subtitle,
-                actions: actions,
-                multiSelectController: multiSelectController,
-                multiSelectViewActions: widget.multiSelectViewActions,
-              ),
-              const SizedBox(height: 16.0),
-              Expanded(
-                child: Material(
-                  borderRadius: BorderRadius.circular(8.0),
-                  type: MaterialType.transparency,
-                  child: CustomScrollView(
-                    slivers: [
-                      // secondary content
-                      switch (currContentView) {
-                        ContentView.list => SliverFixedExtentList.builder(
-                            itemExtent: SaltTokens.twoLineItemHeight,
-                            itemCount: widget.secondaryContent.length,
-                            itemBuilder: (context, i) =>
-                                widget.secondaryContentBuilder(
-                              context,
-                              widget.secondaryContent[i],
-                              i,
-                              multiSelectController,
-                            ),
-                          ),
-                        ContentView.table => SliverGrid.builder(
-                            gridDelegate: gridDelegate,
-                            itemCount: widget.secondaryContent.length,
-                            itemBuilder: (context, i) =>
-                                widget.secondaryContentBuilder(
-                              context,
-                              widget.secondaryContent[i],
-                              i,
-                              multiSelectController,
-                            ),
-                          ),
-                      },
+        child: SafeArea(
+          top: isAndroid,
+          bottom: false,
+          child: CustomScrollView(
+            slivers: [
+              if (isAndroid)
+                const SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(16.0, 10.0, 16.0, 4.0),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: MochiBackButton(),
+                    ),
+                  ),
+                ),
 
-                      // tertiary content
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.all(8.0),
-                          child: Text(
-                            widget.tertiaryContentTitle,
-                            style: TextStyle(
-                              color: scheme.onSurface,
-                              fontSize: 16.0,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
+              // Mochi Hero 卡片头（无强制全屏模糊，完全遵循全局壁纸与模糊度设置）
+              SliverToBoxAdapter(
+                child: _UniDetailPageHeader(
+                  pic: widget.primaryPic,
+                  picShape: widget.picShape,
+                  title: widget.title,
+                  subtitle: widget.subtitle,
+                  actions: actions,
+                  multiSelectController: multiSelectController,
+                  multiSelectViewActions: widget.multiSelectViewActions,
+                ),
+              ),
+
+              const SliverToBoxAdapter(child: SizedBox(height: 8.0)),
+
+              // 曲目列表
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                sliver: switch (currContentView) {
+                  ContentView.list => SliverFixedExtentList.builder(
+                      itemExtent: isAndroid
+                          ? 70.0
+                          : MochiTokens.twoLineItemHeight,
+                      itemCount: widget.secondaryContent.length,
+                      itemBuilder: (context, i) =>
+                          widget.secondaryContentBuilder(
+                        context,
+                        widget.secondaryContent[i],
+                        i,
+                        multiSelectController,
                       ),
-                      SliverList.builder(
-                        itemCount: widget.tertiaryContent.length,
-                        itemBuilder: (context, i) =>
-                            widget.tertiaryContentBuilder(
+                    ),
+                  ContentView.table => SliverGrid.builder(
+                      gridDelegate: gridDelegate,
+                      itemCount: widget.secondaryContent.length,
+                      itemBuilder: (context, i) =>
+                          widget.secondaryContentBuilder(
+                        context,
+                        widget.secondaryContent[i],
+                        i,
+                        multiSelectController,
+                      ),
+                    ),
+                },
+              ),
+
+              // 关联内容（例如艺术家详情页中的专辑、专辑详情页中的艺术家）
+              if (widget.tertiaryContent.isNotEmpty) ...[
+                SliverToBoxAdapter(
+                  child: MochiSectionHeader(
+                    title: widget.tertiaryContentTitle,
+                    padding: const EdgeInsets.fromLTRB(30.0, 18.0, 24.0, 6.0),
+                  ),
+                ),
+                SliverToBoxAdapter(
+                  child: MochiSection(
+                    padding: EdgeInsets.zero,
+                    showDividers: true,
+                    children: [
+                      for (int i = 0; i < widget.tertiaryContent.length; i++)
+                        widget.tertiaryContentBuilder(
                           context,
                           widget.tertiaryContent[i],
                           i,
                           null,
                         ),
-                      ),
-                      const SliverPadding(
-                          padding: EdgeInsets.only(bottom: 96.0)),
                     ],
                   ),
+                ),
+              ],
+
+              SliverPadding(
+                padding: EdgeInsets.only(
+                  bottom: isAndroid ? 168.0 + bottomInset : 48.0,
                 ),
               ),
             ],
@@ -259,7 +276,6 @@ enum PicShape { oval, rrect }
 class _UniDetailPageHeader extends StatelessWidget {
   const _UniDetailPageHeader({
     required this.pic,
-    required this.backgroundPic,
     required this.picShape,
     required this.title,
     required this.subtitle,
@@ -269,9 +285,7 @@ class _UniDetailPageHeader extends StatelessWidget {
   });
 
   final Future<ImageProvider?> pic;
-  final Future<ImageProvider?> backgroundPic;
   final PicShape picShape;
-
   final String title;
   final String subtitle;
   final MultiSelectController? multiSelectController;
@@ -282,122 +296,149 @@ class _UniDetailPageHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final brightness = theme.brightness;
-    return SizedBox(
-      height: 200,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          FutureBuilder(
-            future: backgroundPic,
-            builder: (context, snapshot) {
-              if (snapshot.data == null) return const SizedBox.shrink();
+    final isDark = theme.brightness == Brightness.dark;
+    final effectiveActions = multiSelectController == null
+        ? actions
+        : (multiSelectController!.enableMultiSelectView
+            ? (multiSelectViewActions ?? actions)
+            : actions);
 
-              return Image(
-                image: snapshot.data!,
-                fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-              );
-            },
-          ),
-          switch (brightness) {
-            Brightness.dark => const ColoredBox(color: Colors.black38),
-            Brightness.light => const ColoredBox(color: Colors.white30),
-          },
-          BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 100, sigmaY: 100),
-            child: const ColoredBox(color: Colors.transparent),
-          ),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              FutureBuilder(
+    return MochiSection(
+      radius: MochiTokens.cardCorner,
+      padding: const EdgeInsets.all(20.0),
+      margin: const EdgeInsets.fromLTRB(16.0, 10.0, 16.0, 4.0),
+      children: [
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final wide = constraints.maxWidth >= 520.0;
+            final coverSize = wide ? 148.0 : 96.0;
+            final shape = picShape == PicShape.oval
+                ? const CircleBorder()
+                : MochiTokens.continuousShape(wide ? 22.0 : 18.0);
+
+            final coverWidget = Container(
+              width: coverSize,
+              height: coverSize,
+              decoration: ShapeDecoration(
+                color: scheme.secondaryContainer,
+                shape: shape,
+                shadows: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: isDark ? 0.30 : 0.10),
+                    blurRadius: 18.0,
+                    offset: const Offset(0.0, 6.0),
+                  ),
+                ],
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: FutureBuilder<ImageProvider?>(
                 future: pic,
                 builder: (context, snapshot) {
-                  final placeholder = Icon(
-                    Symbols.broken_image,
-                    size: 200.0,
-                    color: scheme.onSurface,
-                  );
-                  return switch (snapshot.connectionState) {
-                    ConnectionState.done => snapshot.data == null
-                        ? placeholder
-                        : switch (picShape) {
-                            PicShape.oval => ClipOval(
-                                child: Image(
-                                  image: snapshot.data!,
-                                  width: 200.0,
-                                  height: 200.0,
-                                  errorBuilder: (_, __, ___) => placeholder,
-                                ),
-                              ),
-                            PicShape.rrect => ClipRRect(
-                                borderRadius: BorderRadius.circular(8.0),
-                                child: Image(
-                                  image: snapshot.data!,
-                                  width: 200.0,
-                                  height: 200.0,
-                                  errorBuilder: (_, __, ___) => placeholder,
-                                ),
-                              ),
-                          },
-                    _ => const SizedBox(
-                        width: 200,
-                        height: 200,
-                        child: Center(
-                          child: CircularProgressIndicator(),
-                        ),
+                  final image = snapshot.data;
+                  if (image == null) {
+                    return Center(
+                      child: Icon(
+                        picShape == PicShape.oval
+                            ? Symbols.artist
+                            : Symbols.album,
+                        size: coverSize * 0.42,
+                        color: scheme.onSecondaryContainer,
                       ),
-                  };
+                    );
+                  }
+                  return Image(
+                    image: image,
+                    width: coverSize,
+                    height: coverSize,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => Center(
+                      child: Icon(
+                        picShape == PicShape.oval
+                            ? Symbols.artist
+                            : Symbols.album,
+                        size: coverSize * 0.42,
+                        color: scheme.onSecondaryContainer,
+                      ),
+                    ),
+                  );
                 },
               ),
-              const SizedBox(width: 16.0),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  crossAxisAlignment: CrossAxisAlignment.start,
+            );
+
+            final titleColumn = Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: wide ? 24.0 : 20.0,
+                    color: scheme.onSurface,
+                    fontWeight: FontWeight.w700,
+                    height: 1.2,
+                  ),
+                ),
+                const SizedBox(height: 4.0),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    color: scheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            );
+
+            final actionWrap = Wrap(
+              spacing: 8.0,
+              runSpacing: 8.0,
+              children: effectiveActions,
+            );
+
+            if (wide) {
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  coverWidget,
+                  const SizedBox(width: 20.0),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        titleColumn,
+                        const SizedBox(height: 14.0),
+                        actionWrap,
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            }
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Flexible(
-                      child: Text(
-                        title,
-                        style: TextStyle(
-                          fontSize: 22.0,
-                          color: scheme.onSurface,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      subtitle,
-                      style: TextStyle(
-                        fontSize: 14.0,
-                        color: scheme.onSurface,
-                      ),
-                    ),
-                    const SizedBox(height: 8.0),
-                    Wrap(
-                      spacing: 8.0,
-                      runSpacing: 8.0,
-                      children: multiSelectController == null
-                          ? actions
-                          : multiSelectController!.enableMultiSelectView
-                              ? multiSelectViewActions!
-                              : actions,
-                    )
+                    coverWidget,
+                    const SizedBox(width: 16.0),
+                    Expanded(child: titleColumn),
                   ],
                 ),
-              ),
-            ],
-          ),
-          // 安卓端二级页面左上角返回按钮（浮在封面之上，返回上一级）
-          if (Platform.isAndroid)
-            const Positioned(
-              top: 0.0,
-              left: 0.0,
-              child: SaltBackButton(),
-            ),
-        ],
-      ),
+                const SizedBox(height: 14.0),
+                actionWrap,
+              ],
+            );
+          },
+        ),
+      ],
     );
   }
 }

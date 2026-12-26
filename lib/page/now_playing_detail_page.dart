@@ -9,8 +9,8 @@ import 'package:coriander_player/page/audio_detail_page.dart';
 import 'package:flutter/material.dart';
 import 'package:window_manager/window_manager.dart';
 
-/// 播放页「歌曲信息」页面：沿用播放页的模糊封面背景与文字配色，
-/// 从播放页进入 / 返回时背景保持连续，不再在转场结束时突然透出全局背景图。
+/// 播放页「详细信息」页面：沿用播放页的模糊封面背景与 Mochi 材质配色，
+/// 从播放页进入 / 返回时背景保持连续，并与列表页「详细信息」完全统一设计语言。
 class NowPlayingDetailPage extends StatelessWidget {
   const NowPlayingDetailPage({super.key, required this.audio});
 
@@ -23,27 +23,27 @@ class NowPlayingDetailPage extends StatelessWidget {
     final scheme = theme.colorScheme;
     final isDark = brightness == Brightness.dark;
     final textColor = isDark ? Colors.white : Colors.black;
-    // 与播放页保持一致的黑白文字配色，保证在模糊封面背景上的可读性
+    // 与播放页保持一致的高对比文字配色，同时为 Mochi 胶囊按钮与分组卡片提供清晰半透明容器色
     final pageTheme = theme.copyWith(
       colorScheme: scheme.copyWith(
-        secondaryContainer: Colors.transparent,
+        secondaryContainer: isDark
+            ? Colors.white.withValues(alpha: 0.16)
+            : Colors.black.withValues(alpha: 0.08),
         onSecondaryContainer: textColor,
         onSurface: textColor,
-        onSurfaceVariant: textColor.withValues(alpha: isDark ? 0.72 : 0.66),
+        onSurfaceVariant: textColor.withValues(alpha: isDark ? 0.76 : 0.68),
         outline: textColor.withValues(alpha: isDark ? 0.45 : 0.40),
       ),
     );
     final scrimColor = isDark
-        ? Colors.black.withValues(alpha: 0.30)
-        : Colors.white.withValues(alpha: 0.42);
+        ? Colors.black.withValues(alpha: 0.34)
+        : Colors.white.withValues(alpha: 0.46);
     final topPadding = MediaQuery.paddingOf(context).top;
-    // 桌面端复用播放页顶部栏高度，为返回按钮 / 窗口控制按钮留出空间，
-    // 避免歌曲信息内容与顶部栏重叠。
+    // 桌面端复用播放页顶部栏高度，为返回按钮 / 标题 / 窗口控制按钮留出空间
     final isDesktop = !Platform.isAndroid;
 
     return Theme(
       data: pageTheme,
-      // 顶部栏包含返回 / 窗口控制按钮（IconButton），需要 Material 祖先承载水波纹。
       child: Material(
         type: MaterialType.transparency,
         child: ListenableBuilder(
@@ -57,8 +57,6 @@ class NowPlayingDetailPage extends StatelessWidget {
                 Positioned.fill(
                   child: RepaintBoundary(
                     child: FutureBuilder(
-                      // 与播放页背景使用同一份封面缓存，模糊纹理可直接命中缓存，
-                      // 进入时背景与播放页完全一致。
                       future: audio.cover,
                       builder: (context, snapshot) {
                         final image = snapshot.data;
@@ -95,9 +93,18 @@ class NowPlayingDetailPage extends StatelessWidget {
                             child: Row(
                               children: [
                                 const NavBackBtn(),
-                                Expanded(
+                                const SizedBox(width: 6.0),
+                                Text(
+                                  "详细信息",
+                                  style: TextStyle(
+                                    color: textColor,
+                                    fontSize: 16.0,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const Expanded(
                                   child: DragToMoveArea(
-                                    child: const SizedBox.expand(),
+                                    child: SizedBox.expand(),
                                   ),
                                 ),
                                 const WindowControlls(),

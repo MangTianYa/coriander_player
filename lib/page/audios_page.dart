@@ -22,6 +22,13 @@ final _searchTextCache = Expando<String>("audioSearchText");
 String _searchTextOf(Audio audio) => _searchTextCache[audio] ??=
     "${audio.title}\n${audio.artist}\n${audio.album}".toLowerCase();
 
+/// 桌面顶栏点击搜索胶囊时，直接激活歌曲页内联搜索，不跳转独立搜索页。
+final ValueNotifier<int> _audiosInlineSearchTick = ValueNotifier<int>(0);
+
+void requestAudiosInlineSearch() {
+  _audiosInlineSearchTick.value++;
+}
+
 class AudiosPage extends StatefulWidget {
   final Audio? locateTo;
   const AudiosPage({super.key, this.locateTo});
@@ -66,9 +73,9 @@ class _AudiosPageState extends State<AudiosPage> {
 
   @override
   Widget build(BuildContext context) {
-    // 安卓端使用 Salt Player 风格歌曲列表页
+    // 安卓端使用 Mochi Material 3 Expressive 歌曲列表页
     if (Platform.isAndroid) {
-      return SaltAudiosPage(
+      return MochiAudiosPage(
         locateTo: widget.locateTo,
         onRefresh: _refreshLibrary,
         refreshing: _refreshing,
@@ -91,9 +98,11 @@ class _AudiosPageState extends State<AudiosPage> {
       enableSortOrder: true,
       enableContentViewSwitch: true,
       enableSearch: true,
+      showSearchButton: false,
       searchHintText: "搜索歌曲",
       searchPredicate: (audio, query) => _searchTextOf(audio).contains(query),
       searchResultSubtitle: (matched, total) => "$matched / $total 首乐曲",
+      searchTrigger: _audiosInlineSearchTick,
       onRefresh: _refreshLibrary,
       refreshing: _refreshing,
       locateTo: widget.locateTo,

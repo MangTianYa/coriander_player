@@ -4,8 +4,8 @@ import 'dart:io';
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/app_settings.dart';
 import 'package:coriander_player/background_provider.dart';
-import 'package:coriander_player/component/android_drawer.dart'
-    show saltLibraryRefreshTick;
+import 'package:coriander_player/library/library_refresh.dart'
+    show libraryRefreshTick;
 import 'package:coriander_player/component/folder_picker.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/library/media_scan_filter.dart';
@@ -13,7 +13,7 @@ import 'package:coriander_player/library/playlist.dart';
 import 'package:coriander_player/lyric/lyric_source.dart';
 import 'package:coriander_player/play_service/auto_tag_service.dart';
 import 'package:coriander_player/play_service/play_service.dart';
-import 'package:coriander_player/salt_ui.dart';
+import 'package:coriander_player/mochi_ui.dart';
 import 'package:coriander_player/src/rust/api/tag_reader.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:flutter/material.dart';
@@ -132,6 +132,7 @@ class _MediaSourcesPageState extends State<MediaSourcesPage> {
   Future<void> _editExcludedFolders() async {
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
@@ -207,6 +208,7 @@ class _MediaSourcesPageState extends State<MediaSourcesPage> {
 
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       useSafeArea: true,
       isDismissible: false,
@@ -234,7 +236,7 @@ class _MediaSourcesPageState extends State<MediaSourcesPage> {
                 padding: const EdgeInsets.fromLTRB(16.0, 8.0, 16.0, 4.0),
                 child: Row(
                   children: [
-                    const SaltBackButton(),
+                    const MochiBackButton(),
                     const SizedBox(width: 14.0),
                     Expanded(
                       child: Text(
@@ -251,10 +253,15 @@ class _MediaSourcesPageState extends State<MediaSourcesPage> {
               ),
               Expanded(
                 child: ListView(
-                  padding: const EdgeInsets.only(top: 4.0, bottom: 96.0),
+                  padding: EdgeInsets.only(
+                    top: 4.0,
+                    bottom: isAndroid
+                        ? 168.0 + MediaQuery.paddingOf(context).bottom
+                        : 48.0,
+                  ),
                   children: [
                     // 顶部主操作卡：开始扫描 + 使用 Android 媒体库
-                    SaltSection(
+                    MochiSection(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 14.0,
                         vertical: 4.0,
@@ -312,7 +319,7 @@ class _MediaSourcesPageState extends State<MediaSourcesPage> {
                                     ),
                                   ),
                                 ),
-                                SaltSwitcher(
+                                MochiSwitch(
                                   value: _pref.useAndroidMediaStore,
                                   onChanged: (v) async {
                                     setState(() {
@@ -329,7 +336,7 @@ class _MediaSourcesPageState extends State<MediaSourcesPage> {
                     ),
 
                     const _GroupHeader("自定义文件夹"),
-                    SaltSection(
+                    MochiSection(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 14.0,
                         vertical: 4.0,
@@ -411,7 +418,7 @@ class _MediaSourcesPageState extends State<MediaSourcesPage> {
                     ),
 
                     const _GroupHeader("设置"),
-                    SaltSection(
+                    MochiSection(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 14.0,
                         vertical: 4.0,
@@ -471,7 +478,7 @@ class _MediaSourcesPageState extends State<MediaSourcesPage> {
                                   ),
                                 ),
                               ),
-                              SaltSwitcher(
+                              MochiSwitch(
                                 value: _pref.skipShortAudio,
                                 onChanged: (v) async {
                                   setState(() {
@@ -672,19 +679,28 @@ class _ExcludedFoldersSheetState extends State<_ExcludedFoldersSheet> {
       constraints: BoxConstraints(
         maxHeight: MediaQuery.sizeOf(context).height * 0.72,
       ),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(SaltTokens.radiusLarge),
-        ),
+      decoration: ShapeDecoration(
+        color: MochiTokens.sheetSurfaceColor(context),
+        shape: MochiTokens.topSheetShape(MochiTokens.sheetCorner),
       ),
       child: SafeArea(
         top: false,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            const SizedBox(height: 10.0),
+            Center(
+              child: Container(
+                width: 36.0,
+                height: 4.0,
+                decoration: BoxDecoration(
+                  color: scheme.onSurfaceVariant.withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(999.0),
+                ),
+              ),
+            ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(22.0, 18.0, 16.0, 10.0),
+              padding: const EdgeInsets.fromLTRB(22.0, 12.0, 16.0, 10.0),
               child: Row(
                 children: [
                   Expanded(
@@ -835,7 +851,7 @@ class _ScanMusicBottomSheetState extends State<_ScanMusicBottomSheet> {
       if (!Platform.isAndroid) {
         AutoTagService.instance.start();
       }
-      saltLibraryRefreshTick.value++;
+      libraryRefreshTick.value++;
 
       if (mounted) {
         setState(() {
@@ -859,11 +875,9 @@ class _ScanMusicBottomSheetState extends State<_ScanMusicBottomSheet> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Container(
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(SaltTokens.radiusLarge),
-        ),
+      decoration: ShapeDecoration(
+        color: MochiTokens.sheetSurfaceColor(context),
+        shape: MochiTokens.topSheetShape(MochiTokens.sheetCorner),
       ),
       child: SafeArea(
         top: false,

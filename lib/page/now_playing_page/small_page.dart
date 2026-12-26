@@ -171,7 +171,7 @@ class _NowPlayingPage_SmallState extends State<_NowPlayingPage_Small> {
           );
         },
         child: switch (_androidView) {
-          NowPlayingViewMode.onlyMain => _SaltNowPlayingMain(
+          NowPlayingViewMode.onlyMain => _MochiNowPlayingMain(
               key: const ValueKey("cover"),
               coverOnly: coverOnly,
             ),
@@ -183,18 +183,39 @@ class _NowPlayingPage_SmallState extends State<_NowPlayingPage_Small> {
       ),
     );
     if (coverOnly) return viewsStack;
-    // 竖屏：顶部固定标题栏（歌名 / 艺术家 + 右上角歌词切换），
-    // 下方视图区在封面、歌词与播放列表之间左右滑动切换。
+    // 安卓竖屏 Mochi 顶部栏：下拉关闭圆钮 + 居中「封面 / 歌词 / 队列」分段胶囊 + 更多圆钮，
+    // 下方在封面、歌词与播放列表之间支持点击或左右滑动切换。
     return Column(
       children: [
-        _NowPlayingTitleBar(
-          lyricsActive: _androidView == NowPlayingViewMode.withLyric,
-          onLyricsTap: () => changeView(
-            _androidView == NowPlayingViewMode.withLyric
-                ? NowPlayingViewMode.onlyMain
-                : NowPlayingViewMode.withLyric,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16.0, 2.0, 16.0, 6.0),
+          child: Row(
+            children: [
+              MochiBackButton(
+                icon: Symbols.keyboard_arrow_down,
+                tooltip: "收起播放页",
+                onTap: () {
+                  if (context.canPop()) context.pop();
+                },
+              ),
+              Expanded(
+                child: Center(
+                  child: MochiSegmentedPill<NowPlayingViewMode>(
+                    selected: _androidView,
+                    onSelected: changeView,
+                    items: const [
+                      (value: NowPlayingViewMode.withPlaylist, label: "队列"),
+                      (value: NowPlayingViewMode.onlyMain, label: "封面"),
+                      (value: NowPlayingViewMode.withLyric, label: "歌词"),
+                    ],
+                  ),
+                ),
+              ),
+              const _NowPlayingMoreAction(),
+            ],
           ),
         ),
+        const _NowPlayingTitleBar(),
         const SizedBox(height: 2.0),
         Expanded(child: viewsStack),
       ],
@@ -203,53 +224,72 @@ class _NowPlayingPage_SmallState extends State<_NowPlayingPage_Small> {
 
   /// 安卓横屏：手机横屏可用高度很小（约 300dp），竖屏的「封面+进度条+控制」纵向排布
   /// 会把封面压没并让进度条压住标题。改为左右分栏：
-  /// 左侧为当前视图（封面/歌词/播放列表）并占满高度，右侧为标题、进度与播放控制。
+  /// 左侧为当前视图（封面/歌词/播放列表）并占满高度，右侧为标题、信号路径胶囊、进度与居中播控。
   Widget _buildAndroidLandscape() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16.0, 4.0, 16.0, 4.0),
+      padding: const EdgeInsets.fromLTRB(16.0, 4.0, 20.0, 6.0),
       child: Row(
         children: [
           Expanded(child: _buildAndroidView(coverOnly: true)),
-          const SizedBox(width: 16.0),
+          const SizedBox(width: 20.0),
           SizedBox(
-            width: 340.0,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _NowPlayingTitleBar(
-                  lyricsActive: _androidView == NowPlayingViewMode.withLyric,
-                  onLyricsTap: () => changeView(
-                    _androidView == NowPlayingViewMode.withLyric
-                        ? NowPlayingViewMode.onlyMain
-                        : NowPlayingViewMode.withLyric,
-                  ),
-                ),
-                const SizedBox(height: 2.0),
-                const _NowPlayingMetaText(horizontalPadding: 0.0),
-                const SizedBox(height: 4.0),
-                const _NowPlayingSlider(),
-                const SizedBox(height: 2.0),
-                const _NowPlayingMainControls(),
-                const SizedBox(height: 2.0),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
-                  children: [
-                    const _NowPlayingPlayModeSwitch(),
-                    const _NowPlayingVolDspSlider(),
-                    const _VolumeBalanceSwitch(),
-                    _NowPlayingPlaylistSwitch(
-                      active: _androidView == NowPlayingViewMode.withPlaylist,
-                      onTap: () => changeView(
-                        _androidView == NowPlayingViewMode.withPlaylist
+            width: 344.0,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6.0),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6.0),
+                    child: _NowPlayingTitleBar(
+                      padding: EdgeInsets.zero,
+                      lyricsActive:
+                          _androidView == NowPlayingViewMode.withLyric,
+                      onLyricsTap: () => changeView(
+                        _androidView == NowPlayingViewMode.withLyric
                             ? NowPlayingViewMode.onlyMain
-                            : NowPlayingViewMode.withPlaylist,
+                            : NowPlayingViewMode.withLyric,
                       ),
                     ),
-                    const _NowPlayingMoreAction(),
-                  ],
-                ),
-              ],
+                  ),
+                  const SizedBox(height: 6.0),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6.0),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: _MochiSignalPathCapsule(),
+                    ),
+                  ),
+                  const SizedBox(height: 8.0),
+                  const _NowPlayingSlider(),
+                  const SizedBox(height: 6.0),
+                  const Center(child: _NowPlayingMainControls()),
+                  const SizedBox(height: 10.0),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6.0),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        const _NowPlayingPlayModeSwitch(),
+                        const _NowPlayingVolDspSlider(),
+                        const _MochiBalanceButton(),
+                        _NowPlayingPlaylistSwitch(
+                          active:
+                              _androidView == NowPlayingViewMode.withPlaylist,
+                          onTap: () => changeView(
+                            _androidView == NowPlayingViewMode.withPlaylist
+                                ? NowPlayingViewMode.onlyMain
+                                : NowPlayingViewMode.withPlaylist,
+                          ),
+                        ),
+                        const _NowPlayingMoreAction(androidSize: 40.0),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ],
@@ -309,26 +349,33 @@ class _NowPlayingPage_SmallState extends State<_NowPlayingPage_Small> {
           const _NowPlayingMainControls(),
           SizedBox(height: isAndroid ? 16.0 : 8.0),
           if (isAndroid)
-            // Salt Player 风格底部功能行：播放模式 / 定时 / 音量平衡(含 RG 标签) / 播放列表 / 更多
+            // Mochi 底部功能行：带文字标签的统一播放模式胶囊 + 定时 / 音量平衡 / 独占 / 队列
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8.0),
+              padding: const EdgeInsets.symmetric(horizontal: 16.0),
               child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  const _NowPlayingPlayModeSwitch(),
-                  const _SleepTimerButton(),
-                  const _SaltBalanceButton(),
-                  const _ExclusiveModeSwitch(),
-                  _NowPlayingPlaylistSwitch(
-                    active: _androidView == NowPlayingViewMode.withPlaylist,
-                    onTap: () => changeView(
-                      _androidView == NowPlayingViewMode.withPlaylist
-                          ? NowPlayingViewMode.onlyMain
-                          : NowPlayingViewMode.withPlaylist,
-                    ),
+                  const _NowPlayingPlayModeSwitch(showLabel: true),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const _SleepTimerButton(),
+                      const SizedBox(width: 8.0),
+                      const _MochiBalanceButton(),
+                      const SizedBox(width: 8.0),
+                      const _ExclusiveModeSwitch(),
+                      const SizedBox(width: 8.0),
+                      _NowPlayingPlaylistSwitch(
+                        active: _androidView == NowPlayingViewMode.withPlaylist,
+                        onTap: () => changeView(
+                          _androidView == NowPlayingViewMode.withPlaylist
+                              ? NowPlayingViewMode.onlyMain
+                              : NowPlayingViewMode.withPlaylist,
+                        ),
+                      ),
+                    ],
                   ),
-                  const _NowPlayingMoreAction(),
                 ],
               ),
             )
@@ -360,9 +407,11 @@ class _NowPlayingPlaylistSwitch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SaltIconButton(
+    return MochiIconButton(
       tooltip: active ? "收起播放列表" : "播放列表",
       active: active,
+      size: 40.0,
+      iconSize: 19.0,
       icon: Platform.isAndroid
           ? Symbols.format_list_bulleted
           : Symbols.queue_music,
