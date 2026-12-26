@@ -104,7 +104,7 @@ class _CurrentPlaylistViewState extends State<CurrentPlaylistView> {
                       borderRadius: BorderRadius.circular(999.0),
                       onTap: () {
                         final next = playbackService.cycleUnifiedPlayMode();
-                        showTextOnSnackBar("播放模式：${next.label}");
+                        showQuickToast(context, "播放模式：${next.label}");
                       },
                       child: Container(
                         padding: const EdgeInsets.symmetric(

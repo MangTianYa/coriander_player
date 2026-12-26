@@ -772,7 +772,7 @@ class _NowPlayingPlayModeSwitch extends StatelessWidget {
             iconFill: active ? 1.0 : 0.0,
             onPressed: () {
               final next = playbackService.cycleUnifiedPlayMode();
-              showTextOnSnackBar("播放模式：${next.label}");
+              showQuickToast(context, "播放模式：${next.label}");
             },
           );
         },
