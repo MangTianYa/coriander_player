@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:coriander_player/app_lifecycle.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -40,6 +41,12 @@ class _AnimatedPlayingIndicatorState extends State<AnimatedPlayingIndicator> {
   bool _tickerEnabled = true;
 
   @override
+  void initState() {
+    super.initState();
+    appInForeground.addListener(_syncTimer);
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     // 页面被其它路由覆盖 / 不可见时 TickerMode 关闭，此时停止定时器，
@@ -57,7 +64,8 @@ class _AnimatedPlayingIndicatorState extends State<AnimatedPlayingIndicator> {
   }
 
   void _syncTimer() {
-    final shouldRun = widget.playing && _tickerEnabled;
+    final shouldRun =
+        widget.playing && _tickerEnabled && appInForeground.value;
     if (shouldRun && _timer == null) {
       _timer = Timer.periodic(_frameInterval, (_) {
         _elapsedSeconds += _frameInterval.inMilliseconds / 1000.0;
@@ -71,6 +79,7 @@ class _AnimatedPlayingIndicatorState extends State<AnimatedPlayingIndicator> {
 
   @override
   void dispose() {
+    appInForeground.removeListener(_syncTimer);
     _timer?.cancel();
     _time.dispose();
     super.dispose();

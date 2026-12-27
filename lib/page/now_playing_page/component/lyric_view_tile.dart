@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:coriander_player/app_lifecycle.dart';
 import 'package:coriander_player/lyric/lrc.dart';
 import 'package:coriander_player/lyric/lyric.dart';
 import 'package:coriander_player/page/now_playing_page/component/lyric_view_controls.dart';
@@ -493,22 +494,34 @@ class LyricTransitionTileController extends ChangeNotifier {
   static const _halfCycleSeconds = 3.0;
 
   Timer? _factorTimer;
+  bool _stopped = false;
 
   LyricTransitionTileController([this.lrcLine, this.syncLine]) {
     positionStreamSub = playbackService.positionStream.listen(_updateProgress);
-    _factorTimer = Timer.periodic(_frameInterval, (_) {
-      sizeFactor += k *
-          (_frameInterval.inMilliseconds / 1000.0) /
-          _halfCycleSeconds;
-      if (sizeFactor > 1) {
-        k = -1;
-        sizeFactor = 1;
-      } else if (sizeFactor < 0) {
-        k = 1;
-        sizeFactor = 0;
-      }
-      notifyListeners();
-    });
+    appInForeground.addListener(_syncFactorTimer);
+    _syncFactorTimer();
+  }
+
+  void _syncFactorTimer() {
+    final shouldRun = !_stopped && appInForeground.value;
+    if (shouldRun && _factorTimer == null) {
+      _factorTimer = Timer.periodic(_frameInterval, (_) {
+        sizeFactor += k *
+            (_frameInterval.inMilliseconds / 1000.0) /
+            _halfCycleSeconds;
+        if (sizeFactor > 1) {
+          k = -1;
+          sizeFactor = 1;
+        } else if (sizeFactor < 0) {
+          k = 1;
+          sizeFactor = 0;
+        }
+        notifyListeners();
+      });
+    } else if (!shouldRun && _factorTimer != null) {
+      _factorTimer?.cancel();
+      _factorTimer = null;
+    }
   }
 
   void _updateProgress(double position) {
@@ -535,6 +548,8 @@ class LyricTransitionTileController extends ChangeNotifier {
 
   /// 停止进度监听与缩放动画，但保留当前画面供淡出使用
   void stop() {
+    _stopped = true;
+    appInForeground.removeListener(_syncFactorTimer);
     positionStreamSub.cancel();
     _factorTimer?.cancel();
     _factorTimer = null;

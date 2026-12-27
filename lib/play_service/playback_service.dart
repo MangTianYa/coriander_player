@@ -1299,6 +1299,11 @@ class PlaybackService extends ChangeNotifier {
   /// 与 [start] 的差别在于它会通知重绘组件
   void playAgain() => _nextAudio_singleLoop();
 
+  /// 通知底层播放引擎应用进入或退出后台（安卓低功耗模式）。
+  void setAppBackground(bool background) {
+    _player.setAppBackground(background);
+  }
+
   void seek(double position) {
     try {
       if (!position.isFinite) return;

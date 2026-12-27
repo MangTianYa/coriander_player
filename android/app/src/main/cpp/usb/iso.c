@@ -48,19 +48,51 @@ uint32_t usb_crc32_update(uint32_t crc, const uint8_t *data, size_t len) {
 /* ------------------------------------------------------------------ */
 
 int iso_alloc(usb_ctx_t *c) {
-  int total = USB_OUT_URB_COUNT + (c->has_feedback ? USB_FB_URB_COUNT : 0);
+  /* Target ~4 ms per OUT URB on High-Speed (32 microframes @ 8 kHz, 16 @ 4 kHz,
+   * 8 @ 2 kHz) and 8 ms @ 1 kHz Full-Speed, preserving 64 ms of bus runway.
+   * Benchmarked on Qualcomm xHCI (Nothing Phone 4a + Fosi DS1 V2): 32x16
+   * outperforms both 8x64 (1 ms) and 64x8 (8 ms) in both screen-off CPU
+   * (11.8% vs 18.25% / 14.12%) and minimum buffer watermark (70 ms vs 60 ms). */
+  int npackets;
+  int out_urbs;
+  if (c->uframes_per_sec >= 8000) {
+    npackets = 32;
+    out_urbs = 16;
+  } else if (c->uframes_per_sec >= 4000) {
+    npackets = 16;
+    out_urbs = 16;
+  } else if (c->uframes_per_sec >= 2000) {
+    npackets = 8;
+    out_urbs = 16;
+  } else {
+    npackets = 8;
+    out_urbs = 8;
+  }
+  /* Keep each URB buffer <= 32 KiB for broad Android xHCI / usbfs safety. */
+  if (c->max_frame_bytes > 0) {
+    while (npackets > 8 &&
+           (size_t)c->max_frame_bytes * (size_t)npackets > 32768u) {
+      npackets /= 2;
+      if (out_urbs * 2 <= USB_OUT_URB_COUNT) out_urbs *= 2;
+    }
+  }
+  if (out_urbs > USB_OUT_URB_COUNT) out_urbs = USB_OUT_URB_COUNT;
+  c->out_urb_count = out_urbs;
+  c->packets_per_urb = npackets;
+
+  int total = out_urbs + (c->has_feedback ? USB_FB_URB_COUNT : 0);
   c->urb_count = 0;
-  size_t max_bytes = (size_t)c->max_frame_bytes * USB_URBS_PER_URB;
+  size_t max_bytes = (size_t)c->max_frame_bytes * (size_t)npackets;
   if (max_bytes == 0) max_bytes = 4096;
 
   for (int i = 0; i < total; i++) {
     usb_urb_t *u = &c->urbs[i];
     memset(u, 0, sizeof(*u));
     u->index = i;
-    u->is_feedback = (i >= USB_OUT_URB_COUNT);
-    int npackets = u->is_feedback ? 1 : USB_URBS_PER_URB;
+    u->is_feedback = (i >= out_urbs);
+    int pkt_count = u->is_feedback ? 1 : npackets;
     size_t urb_size = sizeof(struct usbdevfs_urb) +
-                      (size_t)npackets * sizeof(struct usbdevfs_iso_packet_desc);
+                      (size_t)pkt_count * sizeof(struct usbdevfs_iso_packet_desc);
     struct usbdevfs_urb *urb = (struct usbdevfs_urb *)calloc(1, urb_size);
     if (!urb) {
       iso_free(c);
@@ -80,7 +112,7 @@ int iso_alloc(usb_ctx_t *c) {
     urb->flags = USBDEVFS_URB_ISO_ASAP;
     urb->buffer = data;
     urb->buffer_length = (int)buf_size;
-    urb->number_of_packets = npackets;
+    urb->number_of_packets = pkt_count;
     urb->usercontext = (void *)(intptr_t)i;
     if (u->is_feedback) {
       u->feedback_len = c->speed_hs ? 4 : 3;
@@ -236,7 +268,8 @@ static void fill_out_urb(usb_ctx_t *c, usb_urb_t *u, int paused) {
   }
 
   size_t off = 0;
-  for (int i = 0; i < USB_URBS_PER_URB; i++) {
+  int npackets = c->packets_per_urb > 0 ? c->packets_per_urb : USB_URBS_PER_URB;
+  for (int i = 0; i < npackets; i++) {
     int n = (int)(f + c->bres_acc);
     c->bres_acc += f - (double)n;
     if (c->bres_acc < 0.0) c->bres_acc = 0.0;

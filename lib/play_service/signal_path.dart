@@ -555,6 +555,16 @@ SignalPathSnapshot buildSignalPathSnapshot({
         bufferLevelLabel = "${directPcmStatus.bufferMs} ms";
       }
       actualFlagLabel = directPcmStatus.isDirect ? "DIRECT" : "MIXED";
+      // 未命中真直出（系统托管 MIXER）且源采样率与系统混音采样率不同时，
+      // 如实标记系统重采样，避免把 AudioFlinger MIXER 误报为位完美。
+      if (!directPcmStatus.isDirect &&
+          sourceRateHz > 0 &&
+          sharedMixRate > 0 &&
+          sourceRateHz != sharedMixRate) {
+        hasResampling = true;
+        mixerRateHz = sharedMixRate;
+        resampleAlgoLabel = "系统 AudioFlinger 重采样";
+      }
       outputCardSubtitle = [
         directPcmStatus.isDirect ? "Direct PCM" : "系统托管",
         "${directPcmStatus.rateLabel} / ${directPcmStatus.encodingLabel}",

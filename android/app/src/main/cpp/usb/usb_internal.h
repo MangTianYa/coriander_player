@@ -21,7 +21,7 @@
 #define USB_FB_URB_COUNT 2
 #define USB_URBS_PER_URB 8
 #define USB_PREFILL_MS 120
-#define USB_PRODUCER_CHUNK_MS 10
+#define USB_PRODUCER_CHUNK_MS 20
 #define USB_DRAIN_GUARD_MS 90
 /* Linear fade-out / fade-in applied at the URB output when pausing/resuming
  * (and at stream start) so hard cuts don't click. */
@@ -146,6 +146,8 @@ typedef struct usb_ctx {
 
   usb_urb_t urbs[USB_OUT_URB_COUNT + USB_FB_URB_COUNT];
   int urb_count;
+  int out_urb_count;
+  int packets_per_urb;
 
   void *bass_handle;
   uint32_t (*bass_get_data)(uint32_t, void *, uint32_t);

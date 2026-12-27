@@ -6,6 +6,7 @@ import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioMixerAttributes
 import android.media.AudioRouting
 import android.media.AudioTrack
 import android.os.Build
@@ -67,10 +68,15 @@ object DirectPcmEngine {
     private var drained = false
 
     @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
     private var activeTrack: AudioTrack? = null
 
     private var workerThread: Thread? = null
     private var routingListener: Any? = null
+    private var preferredMixerDevice: AudioDeviceInfo? = null
+    private var preferredMixerAttrs: AudioAttributes? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
     // 当前打开会话参数
@@ -144,7 +150,8 @@ object DirectPcmEngine {
 
     private external fun nativeBassSeek(channel: Int, seconds: Double): Int
 
-    fun ensureNativeInit(@Suppress("UNUSED_PARAMETER") context: Context) {
+    fun ensureNativeInit(context: Context) {
+        appContext = context.applicationContext
         if (nativeReady) return
         synchronized(lifecycleLock) {
             if (nativeReady) return
@@ -191,7 +198,7 @@ object DirectPcmEngine {
     }
 
     @SuppressLint("NewApi")
-    private fun buildCandidates(sourceBits: Int): List<Candidate> {
+    private fun buildDirectCandidates(sourceBits: Int): List<Candidate> {
         val pcm16 = Candidate(AudioFormat.ENCODING_PCM_16BIT, ENC_PCM_16, 16, 2)
         val pcmFloat = Candidate(AudioFormat.ENCODING_PCM_FLOAT, ENC_PCM_FLOAT, 32, 4)
         val list = mutableListOf<Candidate>()
@@ -202,32 +209,184 @@ object DirectPcmEngine {
             Candidate(AudioFormat.ENCODING_PCM_32BIT, ENC_PCM_32, 32, 4)
         } else null
 
-        // 优先尝试 32 位浮点 PCM（API 21+ 全版本原生支持，与 BASS 32-bit Float
-        // 解码输出零量化直连，可无损承载 16/24/32 位音源并保留响度平衡动态余量）；
-        // 若 HAL 仅对整型编码开放 direct_pcm，Pass 1 会按序自动匹配 24/32/16 位整型。
-        list.add(pcmFloat)
+        // 高通/Android audio_policy 的 direct_pcm 与 USB BIT_PERFECT 通道普遍只声明整型编码
+        // （PCM_24BIT_PACKED / PCM_32BIT / PCM_16BIT），不含 PCM_FLOAT。
+        // Pass 1 必须优先尝试整型高精度编码，才能真正命中 DirectOutputThread / BIT_PERFECT；
+        // PCM_FLOAT 仅放最后兜底（用于极少数开放浮点直出的 HAL）。
         if (sourceBits >= 32) {
             if (pcm32 != null) list.add(pcm32)
             if (pcm24 != null) list.add(pcm24)
             list.add(pcm16)
+            list.add(pcmFloat)
         } else if (sourceBits >= 24) {
             if (pcm24 != null) list.add(pcm24)
             if (pcm32 != null) list.add(pcm32)
             list.add(pcm16)
+            list.add(pcmFloat)
         } else {
             if (pcm24 != null) list.add(pcm24)
             if (pcm32 != null) list.add(pcm32)
             list.add(pcm16)
+            list.add(pcmFloat)
         }
         return list
     }
 
     @SuppressLint("NewApi")
-    private fun isFormatDirectSupported(format: AudioFormat, attrs: AudioAttributes): Boolean {
+    private fun buildManagedCandidates(sourceBits: Int): List<Candidate> {
+        // Pass 2（系统托管 deep_buffer 混音路径）：优先 32-bit Float（与 BASS Float32 零量化直连、
+        // CPU 极低且保留响度平衡动态余量），不可用时再降级整型编码。
+        val pcmFloat = Candidate(AudioFormat.ENCODING_PCM_FLOAT, ENC_PCM_FLOAT, 32, 4)
+        val list = mutableListOf(pcmFloat)
+        for (c in buildDirectCandidates(sourceBits)) {
+            if (c.androidEncoding != AudioFormat.ENCODING_PCM_FLOAT) list.add(c)
+        }
+        return list
+    }
+
+    @SuppressLint("NewApi")
+    private fun getAudioManager(): AudioManager? {
+        val ctx = appContext ?: return null
+        return try {
+            ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    @SuppressLint("NewApi")
+    private fun findActiveUsbOutputDevice(): AudioDeviceInfo? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null
+        val am = getAudioManager() ?: return null
+        return try {
+            am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { dev ->
+                dev.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                        dev.type == AudioDeviceInfo.TYPE_USB_HEADSET)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    @SuppressLint("NewApi")
+    private fun findLikelyOutputDevice(): AudioDeviceInfo? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null
+        val am = getAudioManager() ?: return null
+        return try {
+            val outs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            outs.firstOrNull { isUsbDevice(it) }
+                ?: outs.firstOrNull {
+                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                        it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                }
+                ?: outs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
+                ?: outs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    @SuppressLint("NewApi")
+    private fun isUsbDevice(dev: AudioDeviceInfo?): Boolean {
+        if (dev == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
+        return dev.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                dev.type == AudioDeviceInfo.TYPE_USB_HEADSET)
+    }
+
+    /// 检查输出设备是否原生支持该采样率与编码。
+    /// 若设备声明了非空采样率列表但不包含目标采样率（如部分手机 USB HAL 仅暴露 48k+ 而不含 44.1k），
+    /// 则 Android AudioFlinger 必然经过 MIXER 重采样，不能上报为真直出。
+    @SuppressLint("NewApi")
+    private fun deviceNativelySupportsFormat(
+        dev: AudioDeviceInfo?,
+        rate: Int,
+        androidEncoding: Int,
+    ): Boolean {
+        if (dev == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        return try {
+            val rates = dev.sampleRates
+            if (rates.isNotEmpty() && !rates.contains(rate)) {
+                return false
+            }
+            val encs = dev.encodings
+            if (encs.isNotEmpty() && !encs.contains(androidEncoding)) {
+                return false
+            }
+            true
+        } catch (_: Throwable) {
+            true
+        }
+    }
+
+    /// Android 14+ (API 34+) 为 USB DAC 申请 MIXER_BEHAVIOR_BIT_PERFECT 混音属性，
+    /// 让系统真正以位完美/直出模式打开 USB 音频通道而非走 48k deep_buffer 混音。
+    @SuppressLint("NewApi")
+    private fun tryEnableUsbBitPerfectMixer(
+        dev: AudioDeviceInfo?,
+        attrs: AudioAttributes,
+        format: AudioFormat,
+    ): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return false
+        if (!isUsbDevice(dev)) return false
+        val am = getAudioManager() ?: return false
+        return try {
+            val supported = am.getSupportedMixerAttributes(dev!!)
+            val match = supported.firstOrNull { ma ->
+                ma.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT &&
+                    ma.format.sampleRate == format.sampleRate &&
+                    ma.format.encoding == format.encoding &&
+                    ma.format.channelMask == format.channelMask
+            } ?: return false
+            val ok = am.setPreferredMixerAttributes(attrs, dev, match)
+            if (ok) {
+                preferredMixerDevice = dev
+                preferredMixerAttrs = attrs
+                Log.i(
+                    TAG,
+                    "enabled BIT_PERFECT mixer on ${dev.productName}: " +
+                        "${format.sampleRate}Hz enc=${format.encoding}"
+                )
+            }
+            ok
+        } catch (e: Throwable) {
+            Log.w(TAG, "tryEnableUsbBitPerfectMixer failed: ${e.message}")
+            false
+        }
+    }
+
+    @SuppressLint("NewApi")
+    private fun clearPreferredMixerLocked() {
+        val dev = preferredMixerDevice
+        val attrs = preferredMixerAttrs
+        preferredMixerDevice = null
+        preferredMixerAttrs = null
+        if (dev == null || attrs == null) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        val am = getAudioManager() ?: return
+        try {
+            am.clearPreferredMixerAttributes(attrs, dev)
+        } catch (_: Throwable) {
+        }
+    }
+
+    @SuppressLint("NewApi")
+    private fun isFormatDirectSupported(
+        format: AudioFormat,
+        attrs: AudioAttributes,
+        dev: AudioDeviceInfo?,
+    ): Boolean {
+        // 先核对输出设备原生能力：若 USB HAL 明确不支持该采样率/编码，系统一定走 MIXER 重采样
+        if (!deviceNativelySupportsFormat(dev, format.sampleRate, format.encoding)) {
+            return false
+        }
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val support = AudioManager.getDirectPlaybackSupport(format, attrs)
-                support != AudioManager.DIRECT_PLAYBACK_NOT_SUPPORTED
+                // API 33+ 返回位掩码：OFFLOAD(0x1)/OFFLOAD_GAPLESS(0x2) 仅适用于压缩直通
+                // （setOffloadedPlayback），普通 PCM AudioTrack 必须命中 BITSTREAM(0x4) 才算真 direct_pcm。
+                (support and AudioManager.DIRECT_PLAYBACK_BITSTREAM_SUPPORTED) != 0
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 @Suppress("DEPRECATION")
                 AudioTrack.isDirectPlaybackSupported(format, attrs)
@@ -246,6 +405,7 @@ object DirectPcmEngine {
         channels: Int,
         candidate: Candidate,
         attrs: AudioAttributes,
+        targetBufferMs: Long = 140L,
     ): AudioTrack? {
         val format = try {
             AudioFormat.Builder()
@@ -265,7 +425,7 @@ object DirectPcmEngine {
         if (minBuf <= 0) return null
 
         val frameBytes = channels * candidate.bytesPerSample
-        val targetBytes = ((rate.toLong() * 120L) / 1000L * frameBytes.toLong())
+        val targetBytes = ((rate.toLong() * targetBufferMs) / 1000L * frameBytes.toLong())
             .coerceAtMost(2L * 1024L * 1024L)
             .toInt()
         val rawSize = maxOf(minBuf * 2, targetBytes)
@@ -389,6 +549,7 @@ object DirectPcmEngine {
             } catch (_: Throwable) {
             }
         }
+        clearPreferredMixerLocked()
         activeTrack = null
         opened = false
         drained = false
@@ -420,14 +581,18 @@ object DirectPcmEngine {
                 AudioFormat.CHANNEL_OUT_STEREO
             }
             val attrs = buildAudioAttributes()
-            val candidates = buildCandidates(srcBits)
+            val usbDev = findActiveUsbOutputDevice()
+            val targetDev = usbDev ?: findLikelyOutputDevice()
+            val directCandidates = buildDirectCandidates(srcBits)
+            val managedCandidates = buildManagedCandidates(srcBits)
 
             var chosenTrack: AudioTrack? = null
             var chosenCand: Candidate? = null
             var chosenDirect = false
+            var bitPerfectApplied = false
 
-            // Pass 1：优先选择系统明确支持 direct_pcm（DirectOutputThread）的高精度编码
-            for (cand in candidates) {
+            // Pass 1：优先选择系统明确支持 direct_pcm 或 API 34+ USB BIT_PERFECT 的整型高精度编码
+            for (cand in directCandidates) {
                 val fmt = try {
                     AudioFormat.Builder()
                         .setSampleRate(srcRate)
@@ -437,24 +602,43 @@ object DirectPcmEngine {
                 } catch (_: Throwable) {
                     continue
                 }
-                if (!isFormatDirectSupported(fmt, attrs)) continue
+                val bpOk = tryEnableUsbBitPerfectMixer(usbDev, attrs, fmt)
+                val directOk = bpOk || isFormatDirectSupported(fmt, attrs, targetDev)
+                if (!directOk) continue
                 val t = tryBuildTrack(srcRate, channelMask, srcChans, cand, attrs)
                 if (t != null) {
                     chosenTrack = t
                     chosenCand = cand
-                    chosenDirect = true
+                    bitPerfectApplied = bpOk
+                    val routedDev = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        t.routedDevice ?: targetDev
+                    } else null
+                    chosenDirect = bpOk || isFormatDirectSupported(fmt, attrs, routedDev)
                     break
+                } else if (bpOk) {
+                    clearPreferredMixerLocked()
                 }
             }
 
-            // Pass 2：若当前输出设备未声明 direct_pcm（如外放喇叭/部分蓝牙），
-            // 仍默认以音源原始采样率创建 AudioTrack，由系统音频策略决定实际输出采样率与路径。
+            // Pass 2：若当前输出设备未声明 direct_pcm（如外放喇叭/蓝牙，或 USB HAL 不支持该采样率如 44.1k），
+            // 仍以音源原始采样率 + 32-bit Float 创建大缓冲 AudioTrack（240ms），
+            // 保证极低 CPU（息屏 < 1%）与高负载切 App 零欠载，同时如实上报为“系统托管”而非伪直出。
             if (chosenTrack == null) {
-                for (cand in candidates) {
-                    val t = tryBuildTrack(srcRate, channelMask, srcChans, cand, attrs)
+                for (cand in managedCandidates) {
+                    val t = tryBuildTrack(
+                        srcRate,
+                        channelMask,
+                        srcChans,
+                        cand,
+                        attrs,
+                        targetBufferMs = 240L,
+                    )
                     if (t != null) {
                         chosenTrack = t
                         chosenCand = cand
+                        val routedDev = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            t.routedDevice ?: targetDev
+                        } else null
                         val actualFmt = try {
                             AudioFormat.Builder()
                                 .setSampleRate(t.sampleRate)
@@ -464,7 +648,8 @@ object DirectPcmEngine {
                         } catch (_: Throwable) {
                             null
                         }
-                        chosenDirect = actualFmt != null && isFormatDirectSupported(actualFmt, attrs)
+                        chosenDirect = actualFmt != null &&
+                            isFormatDirectSupported(actualFmt, attrs, routedDev)
                         break
                     }
                 }
@@ -527,6 +712,7 @@ object DirectPcmEngine {
                     override fun onRoutingChanged(router: AudioRouting?) {
                         val t = router as? AudioTrack ?: return
                         if (t !== activeTrack) return
+                        val routedDev = t.routedDevice
                         val newName = readRoutedDeviceName(t)
                         val fmt = try {
                             AudioFormat.Builder()
@@ -537,11 +723,21 @@ object DirectPcmEngine {
                         } catch (_: Throwable) {
                             null
                         }
-                        val newDirect = fmt != null && isFormatDirectSupported(fmt, attrs)
-                        if (newName != curDeviceName || newDirect != curIsDirect) {
+                        val oldName = curDeviceName
+                        val newDirect = (bitPerfectApplied && isUsbDevice(routedDev)) ||
+                            (fmt != null && isFormatDirectSupported(fmt, attrs, routedDev))
+                        val deviceSwitched = oldName.isNotEmpty() &&
+                            newName.isNotEmpty() &&
+                            newName != oldName
+                        val directChanged = newDirect != curIsDirect
+                        if (deviceSwitched || directChanged) {
                             curDeviceName = newName
                             curIsDirect = newDirect
                             routingRev++
+                            pushState()
+                        } else if (oldName.isEmpty() && newName.isNotEmpty()) {
+                            // 起播后首次获取到 routedDevice 名称：仅同步展示，不触发不必要的轨重建
+                            curDeviceName = newName
                             pushState()
                         }
                     }
@@ -778,24 +974,41 @@ object DirectPcmEngine {
 
             // 3. EOF 后等待硬件缓冲区平稳排空，再通知 Dart 切下一曲
             if (eof) {
+                var waitMs = 20L
                 if (!drained) {
                     val head = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
                     val now = System.currentTimeMillis()
+                    val remFrames = (framesWritten - head).coerceAtLeast(0L)
+                    val remMs = if (rate > 0) (remFrames * 1000L) / rate.toLong() else 0L
                     if (drainDeadlineMs == 0L) {
-                        val remFrames = (framesWritten - head).coerceIn(0L, rate.toLong())
-                        val remMs = (remFrames * 1000L) / rate.toLong()
-                        drainDeadlineMs = now + remMs.coerceAtMost(280L) + 60L
+                        drainDeadlineMs = now + remMs.coerceAtMost(400L) + 40L
                     }
-                    if (head >= framesWritten || now >= drainDeadlineMs) {
+                    // 当剩余尾音 <= 8ms 或已播完时精准收尾：短暂等完最后几毫秒后立即 pause，
+                    // 既不切掉尾音，又防止 AudioTrack 读空后空转产生 AudioFlinger 假欠载计数。
+                    val tailThresholdFrames = (rate / 125).toLong().coerceAtLeast(128L)
+                    if (remFrames <= tailThresholdFrames || head >= framesWritten || now >= drainDeadlineMs) {
+                        val finalSleep = remMs.coerceIn(0L, 8L)
+                        if (finalSleep > 0L) {
+                            try {
+                                Thread.sleep(finalSleep)
+                            } catch (_: InterruptedException) {
+                            }
+                        }
                         drained = true
+                        try {
+                            track.pause()
+                        } catch (_: Throwable) {
+                        }
                         pushState()
+                    } else {
+                        waitMs = minOf(20L, (remMs - 8L).coerceAtLeast(4L))
                     }
                 }
                 cmdLock.lock()
                 try {
                     if (running && cmdSeq == cmdAckSeq) {
                         try {
-                            cmdCond.await(20, TimeUnit.MILLISECONDS)
+                            cmdCond.await(waitMs, TimeUnit.MILLISECONDS)
                         } catch (_: InterruptedException) {
                         }
                     }

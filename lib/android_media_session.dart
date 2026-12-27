@@ -21,6 +21,7 @@ class AndroidMediaSession with WidgetsBindingObserver {
   bool? _lastPlaying;
   int _artworkRequestId = 0;
   DateTime _lastPositionSentAt = DateTime.fromMillisecondsSinceEpoch(0);
+  int _lastSentPositionMs = -1;
   StreamSubscription? _stateSub;
   StreamSubscription? _positionSub;
 
@@ -84,6 +85,7 @@ class AndroidMediaSession with WidgetsBindingObserver {
       _lastPath = path;
       _pushMetadata();
       _pushArtwork();
+      _pushState(force: true);
     }
   }
 
@@ -118,22 +120,31 @@ class AndroidMediaSession with WidgetsBindingObserver {
     }
   }
 
-  /// 播放状态变化立即同步；播放中每秒同步一次进度用于通知栏 / 锁屏进度。
+  /// 播放状态变化、切歌、手动拖动（进度跳变 > 1.5s）或回到前台时立即同步；
+  /// 正常连续播放期间依赖 Android MediaSession 原生 `speed = 1.0` 时间轴插值，
+  /// 仅每 30 秒做一次低频防漂移校准，避免每秒跨进程 Binder IPC 唤醒系统服务耗电。
   Future<void> _pushState({bool force = false}) async {
     final ps = PlayService.instance.playbackService;
     final playing = ps.playerState == PlayerState.playing;
+    final posMs = (ps.position * 1000).round();
     final now = DateTime.now();
+    final elapsedMs = now.difference(_lastPositionSentAt).inMilliseconds;
+    final jumped = _lastSentPositionMs >= 0 &&
+        ((posMs - (_lastSentPositionMs + (playing ? elapsedMs : 0))).abs() >
+            1500);
     if (!force &&
         playing == _lastPlaying &&
-        now.difference(_lastPositionSentAt).inMilliseconds < 900) {
+        !jumped &&
+        elapsedMs < 30000) {
       return;
     }
     _lastPlaying = playing;
     _lastPositionSentAt = now;
+    _lastSentPositionMs = posMs;
     try {
       await _channel.invokeMethod("updateMediaState", {
         "playing": playing,
-        "positionMs": (ps.position * 1000).round(),
+        "positionMs": posMs,
         "durationMs": (ps.length * 1000).round(),
       });
     } catch (_) {

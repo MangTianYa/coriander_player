@@ -12,10 +12,12 @@
 
 #include <dlfcn.h>
 #include <errno.h>
+#include <linux/usbdevice_fs.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <time.h>
 
@@ -1129,5 +1131,134 @@ Java_com_mangtianya_coriander_1player_UsbExclusiveBridge_nativeCloseUsb(
   (void)env;
   (void)thiz;
   usb_close();
+}
+
+/* Re-bind the Linux kernel snd-usb-audio driver after Android's
+ * UsbDeviceConnection.releaseInterface().
+ *
+ * Subtlety on Android / Qualcomm kernels:
+ *  - Some kernels do NOT rebind snd-usb-audio on releaseInterface(), leaving
+ *    /proc/asound/cardX/stream0 missing until replug.
+ *  - Other kernels synchronously rebind during releaseInterface(iface); if AC
+ *    was probed while any AS interface was still held (or vice versa),
+ *    snd-usb-audio registers only controlC1 WITHOUT pcmC1D0p / stream0,
+ *    causing Android PAL/AHAL to fail with "No usb sound card present (-38) /
+ *    write error -22" (silent playback).
+ *
+ * Strategy (all interfaces are already released from usbfs):
+ *  1. Check current driver bindings on all audio interfaces (ids[0] = AC,
+ *     ids[1..n-1] = AS).
+ *  2. If ANY interface is unbound — or to clear any half-bound state —
+ *     issue USBDEVFS_DISCONNECT on all audio interfaces, sleep briefly, and
+ *     issue USBDEVFS_CONNECT starting from AC (ids[0]) so usb_audio_probe()
+ *     atomically claims AC + every AS interface and creates both controlCX
+ *     and pcmCXD0p + /proc/asound/cardX/stream0.
+ *  3. Verify ALL audio interfaces have a kernel driver attached; otherwise
+ *     fall back to USBDEVFS_RESET.
+ *
+ * Returns:
+ *   1 = kernel driver reattached cleanly on all audio interfaces
+ *   2 = fallback USBDEVFS_RESET issued (triggers kernel re-enumeration)
+ *   0 = reattach could not be confirmed
+ */
+static int check_all_ifaces_bound(int fd, const jint *ids, jsize count,
+                                  int log_each) {
+  int bound_count = 0;
+  for (jsize i = 0; i < count; i++) {
+    struct usbdevfs_getdriver gd;
+    memset(&gd, 0, sizeof(gd));
+    gd.interface = (unsigned int)ids[i];
+    if (ioctl(fd, USBDEVFS_GETDRIVER, &gd) == 0 && gd.driver[0] != '\0') {
+      if (log_each) {
+        LOGW("iface=%d driver=%s", (int)ids[i], gd.driver);
+      }
+      bound_count++;
+    } else if (log_each) {
+      LOGW("iface=%d driver=<none> (errno=%d)", (int)ids[i], errno);
+    }
+  }
+  return bound_count;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_mangtianya_coriander_1player_UsbExclusiveBridge_nativeReattachKernelDriver(
+    JNIEnv *env, jobject thiz, jint fd, jintArray ifaceIds) {
+  (void)thiz;
+  if (fd < 0 || ifaceIds == NULL) return 0;
+  jsize count = (*env)->GetArrayLength(env, ifaceIds);
+  if (count <= 0) return 0;
+  jint *ids = (*env)->GetIntArrayElements(env, ifaceIds, NULL);
+  if (!ids) return 0;
+
+  int pre_bound = check_all_ifaces_bound((int)fd, ids, count, 1);
+
+  /* When reverse-order releaseInterface() (AS first, AC last) has already
+   * cleanly rebound ALL audio interfaces (both AC and AS), snd-usb-audio has
+   * created both controlCX and pcmCXD0p; return immediately without tearing
+   * down the healthy card (avoids a 160ms transient blip on UI sounds). */
+  if (pre_bound == (int)count) {
+    LOGW("all %d audio interfaces already bound cleanly after release",
+         (int)count);
+    (*env)->ReleaseIntArrayElements(env, ifaceIds, ids, JNI_ABORT);
+    return 1;
+  }
+
+  /* If only a subset of interfaces bound (half-bound zombie state where AC
+   * probed while AS was still claimed, creating controlCX without pcmCXD0p),
+   * disconnect them first so USBDEVFS_CONNECT on AC performs a clean, atomic
+   * full-card probe. */
+  if (pre_bound > 0) {
+    for (jsize i = count - 1; i >= 0; i--) {
+      struct usbdevfs_ioctl cmd;
+      memset(&cmd, 0, sizeof(cmd));
+      cmd.ifno = (int)ids[i];
+      cmd.ioctl_code = USBDEVFS_DISCONNECT;
+      cmd.data = NULL;
+      int r = ioctl((int)fd, USBDEVFS_IOCTL, &cmd);
+      LOGW("pre-reattach USBDEVFS_DISCONNECT iface=%d ret=%d errno=%d",
+           (int)ids[i], r, r < 0 ? errno : 0);
+    }
+    usb_sleep_ms(30);
+  }
+
+  /* Connect AC first (ids[0]); snd-usb-audio's probe on AC will automatically
+   * claim its associated AS interfaces and register pcmCXD0p.  Then try any
+   * remaining unbound interfaces as a fallback. */
+  for (jsize i = 0; i < count; i++) {
+    int ifno = (int)ids[i];
+    struct usbdevfs_getdriver gd;
+    memset(&gd, 0, sizeof(gd));
+    gd.interface = (unsigned int)ifno;
+    if (ioctl((int)fd, USBDEVFS_GETDRIVER, &gd) == 0 && gd.driver[0] != '\0') {
+      LOGW("iface=%d already claimed by %s after AC probe", ifno, gd.driver);
+      continue;
+    }
+    struct usbdevfs_ioctl cmd;
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.ifno = ifno;
+    cmd.ioctl_code = USBDEVFS_CONNECT;
+    cmd.data = NULL;
+    int r = ioctl((int)fd, USBDEVFS_IOCTL, &cmd);
+    if (r < 0) {
+      LOGW("USBDEVFS_CONNECT iface=%d errno=%d", ifno, errno);
+    } else {
+      LOGW("USBDEVFS_CONNECT iface=%d ok", ifno);
+    }
+  }
+
+  int post_bound = check_all_ifaces_bound((int)fd, ids, count, 1);
+  (*env)->ReleaseIntArrayElements(env, ifaceIds, ids, JNI_ABORT);
+
+  if (post_bound == (int)count) return 1;
+
+  /* Fallback: if some audio interfaces still didn't bind, reset the USB device
+   * so the host controller re-enumerates the DAC and binds snd-usb-audio. */
+  int rr = ioctl((int)fd, USBDEVFS_RESET, 0);
+  if (rr == 0) {
+    LOGW("USBDEVFS_RESET fallback succeeded");
+    return 2;
+  }
+  LOGW("USBDEVFS_RESET fallback failed errno=%d", errno);
+  return (post_bound > 0) ? 1 : 0;
 }
 #endif

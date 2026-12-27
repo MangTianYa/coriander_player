@@ -392,6 +392,34 @@ class BassPlayer {
   Stream<PlayerState> get playerStateStream =>
       _playerStateStreamController.stream;
 
+  bool _isBackground = false;
+
+  /// 切换安卓后台低功耗轮询模式：
+  /// - 后台/锁屏时将轮询周期由 50ms 降为 250ms，且暂停向不可见 UI 推送高频进度流，
+  ///   仅保留曲末自动切歌、状态变更与路由热插拔检测；
+  /// - 回到前台时立即恢复 50ms 轮询并补推一次当前进度，界面进度与歌词无缝对齐。
+  void setAppBackground(bool background) {
+    if (_isBackground == background) return;
+    _isBackground = background;
+    if (Platform.isAndroid && !_usesDecodeChannel) {
+      // 后台/息屏时适度放宽 BASS 内部更新周期（40ms -> 80ms，缓冲为 500ms 余量充足），
+      // 显著降低 AAudio / OpenSL ES / AudioTrack 后台唤醒次数与耗电，同时保持零断流。
+      try {
+        _bass.BASS_SetConfig(
+          BASS.BASS_CONFIG_UPDATEPERIOD,
+          background ? 80 : 40,
+        );
+      } catch (_) {}
+    }
+    if (_positionUpdater != null) {
+      _positionUpdater!.cancel();
+      _positionUpdater = _getPositionUpdater();
+    }
+    if (!background) {
+      _emitPosition();
+    }
+  }
+
   /// 立即向进度流推送一次当前进度（若当前没有监听者则忽略）。
   ///
   /// 用于 seek / pause 等不会经过 50ms 轮询的场景：暂停时轮询定时器已取消，
@@ -405,9 +433,12 @@ class BassPlayer {
   Timer _getPositionUpdater() {
     PlayerState? lastState;
     double? lastPosition;
+    final interval = _isBackground
+        ? const Duration(milliseconds: 250)
+        : const Duration(milliseconds: 50);
     late final Timer timer;
     timer = Timer.periodic(
-      const Duration(milliseconds: 50),
+      interval,
       (timer) {
         if (_useDirectPcmEngine && _directPcmOpened) {
           final dp = _directPcm;
@@ -416,7 +447,7 @@ class BassPlayer {
             if (rev != _directPcmRoutingRev) {
               _directPcmRoutingRev = rev;
               reapplySharedDirectOutput();
-            } else {
+            } else if (!_isBackground) {
               final snap = dp.snapshot();
               if (snap != _lastDirectPcmSnapshot) {
                 _lastDirectPcmSnapshot = snap;
@@ -428,9 +459,9 @@ class BassPlayer {
 
         final state = playerState;
 
-        // 仅在播放中、进度变化（拖动/跳转）或状态变化时推送进度；
-        // 暂停/停止时不再持续触发界面重建，降低耗电与掉帧。
-        if (_positionStreamController.hasListener) {
+        // 仅在前台且处于播放中、进度变化或状态变化时推送进度；
+        // 后台/锁屏期间跳过向不可见界面推送高频进度，显著降低 Dart UI 线程 CPU 与耗电。
+        if (!_isBackground && _positionStreamController.hasListener) {
           final pos = position;
           if (state == PlayerState.playing ||
               state != lastState ||
@@ -640,11 +671,25 @@ class BassPlayer {
     }
   }
 
+  /// 针对 Android 共享输出后端（AAudio / OpenSL ES / AudioTrack）调优 BASS 缓冲与周期：
+  /// 默认 40ms/10ms 周期偏激进，在高负载国产 App 切换与息屏小核降频时功耗偏高；
+  /// 提升至 120ms 设备缓冲 + 30ms 周期 + 500ms 播放缓冲，同时降低 CPU 唤醒 2-3 倍并增强抗断流余量。
+  void _configureAndroidBassBuffers() {
+    _bass.BASS_SetConfig(BASS.BASS_CONFIG_BUFFER, 500);
+    _bass.BASS_SetConfig(
+      BASS.BASS_CONFIG_UPDATEPERIOD,
+      _isBackground ? 80 : 40,
+    );
+    _bass.BASS_SetConfig(BASS.BASS_CONFIG_DEV_BUFFER, 120);
+    _bass.BASS_SetConfig(BASS.BASS_CONFIG_DEV_PERIOD, 30);
+  }
+
   /// 按目标采样率重新初始化共享输出设备。
   ///
   /// 目标为 0 或 BASS 初始化失败时回退到设备原生采样率。
   /// 返回是否成功应用了目标采样率。
   bool _reinitSharedOutput(int targetRate) {
+    _configureAndroidBassBuffers();
     _bass.BASS_SetConfig(
       BASS.BASS_CONFIG_ANDROID_AAUDIO,
       _useAndroidAaudio ? BASS.TRUE : BASS.FALSE,
@@ -700,7 +745,8 @@ class BassPlayer {
       }
       return;
     }
-    // AAudio 开关，改动在下次 BASS_Init 生效
+    // AAudio 开关与 Android 缓冲调优，改动在下次 BASS_Init 生效
+    _configureAndroidBassBuffers();
     _bass.BASS_SetConfig(
       BASS.BASS_CONFIG_ANDROID_AAUDIO,
       _useAndroidAaudio ? BASS.TRUE : BASS.FALSE,

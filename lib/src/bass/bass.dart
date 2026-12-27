@@ -66,6 +66,12 @@ const int BASS_POS_BYTE = 0;
 /// 自动释放：流播放结束后自动释放（配合网络流的重连/结束）
 const int BASS_STREAM_AUTOFREE = 262144;
 
+/// BASS 播放与设备缓冲配置（来自官方 `bass.h`）
+const int BASS_CONFIG_BUFFER = 0;
+const int BASS_CONFIG_UPDATEPERIOD = 1;
+const int BASS_CONFIG_DEV_BUFFER = 27;
+const int BASS_CONFIG_DEV_PERIOD = 53;
+
 /// 限制网络流下载速率为播放所需（false 表示尽快下载）
 const int BASS_CONFIG_NET_PLAYLIST = 21;
 const int BASS_CONFIG_NET_PREBUF = 15;

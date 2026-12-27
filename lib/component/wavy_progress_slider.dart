@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:coriander_player/app_lifecycle.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -76,7 +77,16 @@ class _WavyProgressSliderState extends State<WavyProgressSlider> {
   double _dragValue = 0.0;
 
   bool get _shouldAnimate =>
-      widget.animating && _tickerEnabled && !_dragging;
+      widget.animating &&
+      _tickerEnabled &&
+      !_dragging &&
+      appInForeground.value;
+
+  @override
+  void initState() {
+    super.initState();
+    appInForeground.addListener(_syncWaveTimer);
+  }
 
   @override
   void didChangeDependencies() {
@@ -110,6 +120,7 @@ class _WavyProgressSliderState extends State<WavyProgressSlider> {
 
   @override
   void dispose() {
+    appInForeground.removeListener(_syncWaveTimer);
     _waveTimer?.cancel();
     _waveTimer = null;
     _phase.dispose();

@@ -60,6 +60,7 @@ object UsbExclusiveBridge {
     private var permissionTimeout: Runnable? = null
 
     private external fun nativeCloseUsb()
+    private external fun nativeReattachKernelDriver(fd: Int, ifaceIds: IntArray): Int
 
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -232,7 +233,15 @@ object UsbExclusiveBridge {
     private fun releaseAsync(result: MethodChannel.Result) {
         Thread {
             closeNative()
-            synchronized(lock) { releaseDeviceLocked() }
+            val reattachMode = synchronized(lock) { releaseDeviceLocked() }
+            // 给 Linux 内核 snd-usb-audio 驱动与 Android ALSA/PAL 重建
+            // /proc/asound/cardX/stream0 留出就绪窗口，防止立即播放时 HAL 报 -38/-22 无声
+            if (reattachMode > 0) {
+                try {
+                    Thread.sleep(if (reattachMode == 2) 450L else 180L)
+                } catch (_: InterruptedException) {
+                }
+            }
             mainHandler.post {
                 try {
                     result.success(null)
@@ -462,24 +471,39 @@ object UsbExclusiveBridge {
         return openResult(device, fd)
     }
 
-    /// 释放接口并关闭连接（调用方需持有 [lock]）。
-    private fun releaseDeviceLocked() {
+    /// 释放接口、重新绑定内核 snd-usb-audio 驱动并关闭连接（调用方需持有 [lock]）。
+    /// 返回值：1 = USBDEVFS_CONNECT 成功，2 = USBDEVFS_RESET 回退成功，0 = 无需/未确认。
+    private fun releaseDeviceLocked(): Int {
         val conn = connection
         connection = null
         openedDevice = null
         val ifaces = claimedInterfaces.toList()
         claimedInterfaces.clear()
-        if (conn == null) return
-        for (iface in ifaces) {
+        if (conn == null) return 0
+        val fd = try {
+            conn.fileDescriptor
+        } catch (_: Throwable) {
+            -1
+        }
+        val ifaceIds = IntArray(ifaces.size) { ifaces[it].id }
+        // 按逆序释放接口：先释放所有 Audio Streaming (AS)，最后释放 Audio Control (AC)。
+        // 部分内核/HAL 在 releaseInterface(AC) 时会同步触发 snd-usb-audio 重绑；若此时
+        // AS 仍被 usbfs 占用，驱动只能建出 controlC1 而漏建 pcmC1D0p / stream0，导致无声。
+        for (iface in ifaces.asReversed()) {
             try {
                 conn.releaseInterface(iface)
             } catch (_: Throwable) {
             }
         }
+        var reattachMode = 0
+        if (fd >= 0 && ifaceIds.isNotEmpty()) {
+            reattachMode = reattachKernelDriverNative(fd, ifaceIds)
+        }
         try {
             conn.close()
         } catch (_: Throwable) {
         }
+        return reattachMode
     }
 
     private fun schedulePermissionTimeout() {
@@ -656,6 +680,17 @@ object UsbExclusiveBridge {
             nativeCloseUsb()
         } catch (e: Throwable) {
             Log.w(TAG, "nativeCloseUsb failed: ${e.message}")
+        }
+    }
+
+    private fun reattachKernelDriverNative(fd: Int, ifaceIds: IntArray): Int {
+        ensureNativeLoaded()
+        if (!nativeLoaded.get()) return 0
+        return try {
+            nativeReattachKernelDriver(fd, ifaceIds)
+        } catch (e: Throwable) {
+            Log.w(TAG, "nativeReattachKernelDriver failed: ${e.message}")
+            0
         }
     }
 }

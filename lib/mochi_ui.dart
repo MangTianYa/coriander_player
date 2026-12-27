@@ -583,9 +583,9 @@ ThemeData buildMochiTheme({
         pressedElevation: 4.0,
       ),
       overlayShape: const RoundSliderOverlayShape(overlayRadius: 16.0),
-      valueIndicatorColor: scheme.inverseSurface,
+      valueIndicatorColor: scheme.secondaryContainer,
       valueIndicatorTextStyle:
-          style(fontSize: 12, color: scheme.onInverseSurface),
+          style(fontSize: 12, color: scheme.onSecondaryContainer),
       disabledActiveTrackColor: subText.withValues(alpha: 0.24),
       disabledInactiveTrackColor: subText.withValues(alpha: 0.10),
       disabledThumbColor: subText.withValues(alpha: 0.4),
@@ -644,18 +644,37 @@ ThemeData buildMochiTheme({
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      backgroundColor: scheme.inverseSurface,
-      contentTextStyle: style(color: scheme.onInverseSurface),
-      elevation: 4,
-      shape: const StadiumBorder(),
-      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+      backgroundColor: brightness == Brightness.dark
+          ? scheme.surfaceContainerHigh
+          : scheme.surfaceContainerLowest,
+      contentTextStyle: style(fontSize: 13.5, color: textColor),
+      elevation: 6,
+      shape: MochiTokens.continuousShape(
+        18.0,
+        side: BorderSide(
+          color: (brightness == Brightness.dark ? Colors.white : Colors.black)
+              .withValues(alpha: brightness == Brightness.dark ? 0.12 : 0.08),
+          width: 0.7,
+        ),
+      ),
+      insetPadding: EdgeInsets.fromLTRB(20, 12, 20, android ? 148 : 96),
     ),
     tooltipTheme: TooltipThemeData(
       decoration: ShapeDecoration(
-        color: scheme.inverseSurface,
-        shape: MochiTokens.continuousShape(10.0),
+        color: brightness == Brightness.dark
+            ? scheme.surfaceContainerHigh
+            : scheme.surfaceContainerLowest,
+        shape: MochiTokens.continuousShape(
+          10.0,
+          side: BorderSide(
+            color: (brightness == Brightness.dark ? Colors.white : Colors.black)
+                .withValues(alpha: brightness == Brightness.dark ? 0.12 : 0.08),
+            width: 0.7,
+          ),
+        ),
+        shadows: MochiTokens.raisedShadow(brightness),
       ),
-      textStyle: style(fontSize: 12, color: scheme.onInverseSurface),
+      textStyle: style(fontSize: 12, color: textColor),
       waitDuration: const Duration(milliseconds: 420),
     ),
     progressIndicatorTheme: ProgressIndicatorThemeData(
