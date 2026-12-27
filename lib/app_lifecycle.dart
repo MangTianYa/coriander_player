@@ -6,21 +6,41 @@ import 'package:coriander_player/lyric/lyric_source.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/utils.dart';
 import 'package:flutter/widgets.dart';
+import 'package:window_manager/window_manager.dart';
 
 /// 应用当前是否处于前台可见状态。
 ///
-/// 退到后台或锁屏熄屏时置为 `false`，用于立即暂停波浪进度条、播放指示器、
-/// 间奏动画等基于 `Timer.periodic` 的 UI 动画，避免后台/锁屏持续唤醒 UI 线程耗电。
+/// 退到后台、窗口最小化或锁屏熄屏时置为 `false`，用于立即暂停波浪进度条、
+/// 播放指示器、间奏动画等基于 `Timer.periodic` 的不可见 UI 动画，降低后台耗电与 CPU。
 final ValueNotifier<bool> appInForeground = ValueNotifier<bool>(true);
 
-/// 应用生命周期监听：在退到后台、被系统回收或被从最近任务划掉之前，
-/// 保存当前播放的乐曲、进度、播放列表与播放/暂停状态；
-/// 同时在安卓端通知播放引擎进入/退出后台低功耗模式。
-///
-/// 安卓端直接划掉应用不会走 [exitApplication]，因此需要在这里落盘，
-/// 下次启动时由 `restoreLastPlayed` 恢复。
-class AppLifecycleSaver with WidgetsBindingObserver {
+/// 应用生命周期与桌面窗口最小化监听：
+/// - 退到后台、被系统回收或被从最近任务划掉之前保存当前播放状态；
+/// - 安卓端与 Windows 最小化（未开桌面歌词）时通知播放引擎进入低功耗轮询并暂停不可见 UI 动画。
+class AppLifecycleSaver with WidgetsBindingObserver, WindowListener {
   DateTime? _lastSaveAt;
+
+  void _enterBackground({required bool saveState}) {
+    appInForeground.value = false;
+    if (Platform.isAndroid) {
+      PlayService.instance.playbackService.setAppBackground(true);
+    } else if (Platform.isWindows &&
+        !PlayService.instance.desktopLyricService.isRunning) {
+      PlayService.instance.playbackService.setAppBackground(true);
+    }
+    if (saveState) {
+      savePlaybackState();
+    }
+  }
+
+  void _enterForeground() {
+    final wasBg = !appInForeground.value;
+    appInForeground.value = true;
+    PlayService.instance.playbackService.setAppBackground(false);
+    if (wasBg) {
+      PlayService.instance.lyricService.findCurrLyricLine();
+    }
+  }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -28,21 +48,30 @@ class AppLifecycleSaver with WidgetsBindingObserver {
       case AppLifecycleState.paused:
       case AppLifecycleState.hidden:
       case AppLifecycleState.detached:
-        appInForeground.value = false;
-        if (Platform.isAndroid) {
-          PlayService.instance.playbackService.setAppBackground(true);
-        }
-        savePlaybackState();
+        _enterBackground(saveState: true);
         break;
       case AppLifecycleState.resumed:
-        appInForeground.value = true;
-        if (Platform.isAndroid) {
-          PlayService.instance.playbackService.setAppBackground(false);
-          PlayService.instance.lyricService.findCurrLyricLine();
-        }
+        _enterForeground();
         break;
       case AppLifecycleState.inactive:
         break;
+    }
+  }
+
+  @override
+  void onWindowMinimize() {
+    _enterBackground(saveState: false);
+  }
+
+  @override
+  void onWindowRestore() {
+    _enterForeground();
+  }
+
+  @override
+  void onWindowFocus() {
+    if (!appInForeground.value) {
+      _enterForeground();
     }
   }
 

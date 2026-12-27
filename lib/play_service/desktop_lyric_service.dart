@@ -27,9 +27,14 @@ class DesktopLyricService extends ChangeNotifier {
 
   bool isLocked = false;
 
+  /// 桌面歌词独立进程当前是否处于运行中。
+  bool get isRunning => _activeProcess != null;
+
   Future<void> startDesktopLyric() async {
     // 桌面歌词仅 Windows 支持
     if (!Platform.isWindows) return;
+    // 启动桌面歌词时恢复 50ms 进度轮询，保证逐字/逐行歌词流畅同步
+    _playbackService.setAppBackground(false);
     // 先清理已有进程，避免重复启动泄漏孤儿进程
     if (_activeProcess != null) {
       killDesktopLyric();
