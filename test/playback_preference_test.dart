@@ -1,4 +1,5 @@
 import 'package:coriander_player/app_preference.dart';
+import 'package:coriander_player/app_settings.dart';
 import 'package:coriander_player/play_service/playback_service.dart';
 import 'package:coriander_player/src/bass/bass_player.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -88,5 +89,26 @@ void main() {
       'volumeDsp': 1,
     });
     expect(legacy.linuxAlsaDevice, '');
+  });
+
+  test('Linux XDG 数据目录解析稳定一致，不随启动环境漂移', () {
+    expect(
+      resolveLinuxAppDataPath(
+        xdgDataHome: '/custom/data',
+        home: '/home/user',
+      ),
+      '/custom/data/coriander_player',
+    );
+    expect(
+      resolveLinuxAppDataPath(
+        xdgDataHome: '   ',
+        home: '/home/user',
+      ),
+      '/home/user/.local/share/coriander_player',
+    );
+    expect(
+      resolveLinuxAppDataPath(xdgDataHome: null, home: null),
+      isNull,
+    );
   });
 }

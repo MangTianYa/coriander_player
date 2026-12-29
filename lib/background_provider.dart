@@ -100,10 +100,14 @@ class BackgroundProvider extends ChangeNotifier {
     return (base + veil).clamp(0.0, brightness == Brightness.dark ? 0.78 : 0.80);
   }
 
+  /// 桌面/移动端背景图解码最大宽度（避免 4K/超宽原图未降采样占用数十 MB 纹理内存）。
+  static const int _maxDecodedBgWidth = 1920;
+
   void _loadImage() {
     final p = _path;
     if (p != null && p.isNotEmpty && File(p).existsSync()) {
-      _image = _VersionedFileImage(File(p), version: _imageRevision);
+      final raw = _VersionedFileImage(File(p), version: _imageRevision);
+      _image = ResizeImage.resizeIfNeeded(_maxDecodedBgWidth, null, raw);
     } else {
       _image = null;
     }

@@ -182,26 +182,36 @@ static void my_application_activate(GApplication* application) {
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
 
-  // 默认使用无边框自绘标题栏（与 window_manager 配合）；
-  // 在不支持客户端装饰的桌面环境下保留窗口标题元数据。
-  gboolean use_header_bar = TRUE;
+  // 默认直接以无边框自绘标题栏创建窗口（避免在 KDE Plasma Wayland 下首帧先绘制
+  // GtkHeaderBar 再被 window_manager 隐藏导致的标题栏闪烁）；
+  // 仅当用户显式设置 CORIANDER_NATIVE_TITLEBAR=1 时启用系统原生标题栏。
+  const gchar* native_tb_env = g_getenv("CORIANDER_NATIVE_TITLEBAR");
+  const gboolean use_native_titlebar =
+      (native_tb_env != nullptr && std::strcmp(native_tb_env, "1") == 0);
+
+  if (use_native_titlebar) {
+    gboolean use_header_bar = TRUE;
 #ifdef GDK_WINDOWING_X11
-  GdkScreen* screen = gtk_window_get_screen(window);
-  if (GDK_IS_X11_SCREEN(screen)) {
-    const gchar* wm_name = gdk_x11_screen_get_window_manager_name(screen);
-    if (wm_name != nullptr && std::strcmp(wm_name, "GNOME Shell") != 0) {
-      use_header_bar = FALSE;
+    GdkScreen* screen = gtk_window_get_screen(window);
+    if (GDK_IS_X11_SCREEN(screen)) {
+      const gchar* wm_name = gdk_x11_screen_get_window_manager_name(screen);
+      if (wm_name != nullptr && std::strcmp(wm_name, "GNOME Shell") != 0) {
+        use_header_bar = FALSE;
+      }
     }
-  }
 #endif
-  if (use_header_bar) {
-    GtkHeaderBar* header_bar = GTK_HEADER_BAR(gtk_header_bar_new());
-    gtk_widget_show(GTK_WIDGET(header_bar));
-    gtk_header_bar_set_title(header_bar, "Coriander Player");
-    gtk_header_bar_set_show_close_button(header_bar, TRUE);
-    gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
+    if (use_header_bar) {
+      GtkHeaderBar* header_bar = GTK_HEADER_BAR(gtk_header_bar_new());
+      gtk_widget_show(GTK_WIDGET(header_bar));
+      gtk_header_bar_set_title(header_bar, "Coriander Player");
+      gtk_header_bar_set_show_close_button(header_bar, TRUE);
+      gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
+    } else {
+      gtk_window_set_title(window, "Coriander Player");
+    }
   } else {
     gtk_window_set_title(window, "Coriander Player");
+    gtk_window_set_decorated(window, FALSE);
   }
 
   ApplyWindowIcon(window);

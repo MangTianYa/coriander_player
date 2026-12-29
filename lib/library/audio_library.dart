@@ -38,6 +38,35 @@ String? Function(String coverItemId)? jellyfinCoverUrlResolver;
 Future<Directory>? _coverCacheDirFuture;
 bool _coverCachePruned = false;
 
+/// 有界 LRU 封面 Future 缓存：避免每首播放过的曲目把 200/400px 高清 `MemoryImage`
+/// 永久钉死在 `Audio` 实例中导致长时间播放后内存持续增长。
+class _BoundedCoverCache {
+  _BoundedCoverCache(this.maxEntries);
+
+  final int maxEntries;
+  final Map<String, Future<ImageProvider?>> _map = {};
+
+  Future<ImageProvider?> getOrLoad(
+    String key,
+    Future<ImageProvider?> Function() loader,
+  ) {
+    final existing = _map.remove(key);
+    if (existing != null) {
+      _map[key] = existing;
+      return existing;
+    }
+    final future = loader().catchError((_) => null);
+    _map[key] = future;
+    while (_map.length > maxEntries) {
+      _map.remove(_map.keys.first);
+    }
+    return future;
+  }
+}
+
+final _mediumCoverLru = _BoundedCoverCache(32);
+final _largeCoverLru = _BoundedCoverCache(8);
+
 /// 封面缩略图磁盘缓存目录（应用数据目录下的 cover_cache）。
 Future<Directory> _getCoverCacheDir() async {
   final future = _coverCacheDirFuture ??= () async {
@@ -616,8 +645,9 @@ class Audio {
       return ResizeImage(NetworkImage(sizedUrl), width: w, height: h);
     }
 
-    // 安卓端：封面缩略图缓存到磁盘，重启应用后无需重新读取音频文件标签。
-    if (Platform.isAndroid) {
+    // 安卓端与 Linux 桌面端：封面缩略图缓存到磁盘，避免反复滚动时在 Rust 多线程中
+    // 重复解码无损原图导致高 CPU 与 glibc 多 arena 内存膨胀。
+    if (Platform.isAndroid || Platform.isLinux) {
       try {
         final cacheDir = await _getCoverCacheDir();
         final key = _coverCacheKey("$path|$modified|$w|$h");
@@ -670,17 +700,17 @@ class Audio {
         .catchError((_) => null);
   }
 
-  /// audio detail page 不需要频繁调用，缓存 Future 避免重建时重复读取
-  /// 200 * 200
-  Future<ImageProvider?>? _mediumCoverFuture;
-  Future<ImageProvider?> get mediumCover => _mediumCoverFuture ??=
-      _getResizedPic(width: 200, height: 200).catchError((_) => null);
+  /// audio detail page（200 * 200），走全局有界 LRU（最多 32 张），避免无限常驻内存
+  Future<ImageProvider?> get mediumCover => _mediumCoverLru.getOrLoad(
+        "$path|$modified|200",
+        () => _getResizedPic(width: 200, height: 200),
+      );
 
-  /// now playing 不需要频繁调用，所以不缓存图片
-  /// size: 400 * devicePixelRatio（屏幕缩放大小）
-  Future<ImageProvider?>? _largeCoverFuture;
-  Future<ImageProvider?> get largeCover => _largeCoverFuture ??=
-      _getResizedPic(width: 400, height: 400).catchError((_) => null);
+  /// now playing（400 * devicePixelRatio），走全局有界 LRU（最多 8 张），切歌自动淘汰旧图
+  Future<ImageProvider?> get largeCover => _largeCoverLru.getOrLoad(
+        "$path|$modified|400",
+        () => _getResizedPic(width: 400, height: 400),
+      );
 
   Future<Uint8List?>? _artworkFuture;
 

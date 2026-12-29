@@ -1135,20 +1135,21 @@ class MochiFloatingSurface extends StatelessWidget {
         final fillColor = baseBg.withValues(alpha: effectiveAlpha);
         final borderRadius = BorderRadius.circular(radius >= 999.0 ? 999.0 : radius);
 
+        // 当用户启用自定义背景并将全局高斯模糊滑块调至 0 时，彻底关闭 BackdropFilter，
+        // 避免误回退到 20px 重度实时模糊导致播放期间持续占用高 CPU/GPU。
+        final effectiveFrosted =
+            frosted && !(bgActive && bg.glassBlur <= 0.01);
+
         Widget content;
-        if (frosted) {
+        if (effectiveFrosted) {
           // 120fps GPU 优化：
           // 1. 使用硬件加速 ClipRRect 替代复杂 Bezier ClipPath 裁剪 BackdropFilter；
           // 2. 移动端将高斯模糊半径限制在 12–14（视觉几乎一致，GPU 像素着色开销降低约 4 倍）；
           // 3. 用 Stack + 独立 RepaintBoundary 把静态模糊层与前景动画（如底栏滑块）彻底隔离，
           //    避免滑块每帧移动都触发全宽 BackdropFilter 重算。
           final sigma = Platform.isAndroid
-              ? (bgActive && bg.glassBlur > 0
-                  ? bg.glassBlur.clamp(8.0, 14.0)
-                  : 12.0)
-              : (bgActive && bg.glassBlur > 0
-                  ? bg.glassBlur.clamp(12.0, 24.0)
-                  : 20.0);
+              ? (bgActive ? bg.glassBlur.clamp(2.0, 14.0) : 12.0)
+              : (bgActive ? bg.glassBlur.clamp(2.0, 24.0) : 20.0);
           content = ClipRRect(
             borderRadius: borderRadius,
             child: Stack(

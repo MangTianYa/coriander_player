@@ -3,6 +3,7 @@ use std::{
     fs::{self},
     io::{self, Cursor, Write},
     path::{Path, PathBuf},
+    sync::{Condvar, Mutex, OnceLock},
     time::{Duration, UNIX_EPOCH},
 };
 
@@ -623,10 +624,56 @@ fn _get_picture_by_lofty(path: &String) -> Option<Vec<u8>> {
     None
 }
 
+/// 限制封面图片并发解码数（最多 2 路并行）：
+/// 避免滚动大曲库时 30+ 线程池同时解码高分辨率 FLAC 内嵌封面导致 glibc 创建大量
+/// 线程私有 malloc arena 并长期滞留数百 MB 匿名内存。
+struct CoverDecodeGuard {
+    lock: &'static (Mutex<usize>, Condvar),
+}
+
+impl CoverDecodeGuard {
+    fn acquire() -> Self {
+        static SEM: OnceLock<(Mutex<usize>, Condvar)> = OnceLock::new();
+        let lock = SEM.get_or_init(|| (Mutex::new(2), Condvar::new()));
+        let mut avail = lock.0.lock().unwrap_or_else(|e| e.into_inner());
+        while *avail == 0 {
+            avail = lock.1.wait(avail).unwrap_or_else(|e| e.into_inner());
+        }
+        *avail -= 1;
+        Self { lock }
+    }
+}
+
+impl Drop for CoverDecodeGuard {
+    fn drop(&mut self) {
+        let mut avail = self.lock.0.lock().unwrap_or_else(|e| e.into_inner());
+        *avail += 1;
+        self.lock.1.notify_one();
+    }
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn maybe_trim_linux_heap() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    extern "C" {
+        fn malloc_trim(pad: usize) -> std::os::raw::c_int;
+    }
+    static DECODES: AtomicUsize = AtomicUsize::new(0);
+    if (DECODES.fetch_add(1, Ordering::Relaxed) + 1) % 16 == 0 {
+        unsafe {
+            malloc_trim(0);
+        }
+    }
+}
+
 /// for Flutter  
 /// 如果无法通过 Lofty 获取则通过 Windows 获取
 pub fn get_picture_from_path(path: String, width: u32, height: u32) -> Option<Vec<u8>> {
+    let _guard = CoverDecodeGuard::acquire();
+    #[cfg(target_os = "windows")]
     let mut pic_option = _get_picture_by_lofty(&path);
+    #[cfg(not(target_os = "windows"))]
+    let pic_option = _get_picture_by_lofty(&path);
 
     #[cfg(target_os = "windows")]
     if pic_option.is_none() {
@@ -639,38 +686,48 @@ pub fn get_picture_from_path(path: String, width: u32, height: u32) -> Option<Ve
         };
     }
 
-    if let Some(pic) = &pic_option {
-        if let Ok(loaded_pic) = image::load_from_memory(pic) {
-            // 图片本身不超过目标尺寸时直接返回原始字节，避免无意义的重新编码
-            if loaded_pic.width() <= width && loaded_pic.height() <= height {
-                return Some(pic.clone());
-            }
+    let result = match pic_option {
+        Some(pic) => {
+            if let Ok(loaded_pic) = image::load_from_memory(&pic) {
+                // 图片本身不超过目标尺寸时直接返回原始字节，避免无意义的重新编码
+                if loaded_pic.width() <= width && loaded_pic.height() <= height {
+                    Some(pic)
+                } else {
+                    // 计算新的宽高，保持原比例
+                    let pic_ratio = loaded_pic.width() as f32 / loaded_pic.height() as f32;
 
-            // 计算新的宽高，保持原比例
-            let pic_ratio = loaded_pic.width() as f32 / loaded_pic.height() as f32;
+                    let (result_width, result_height) = if pic_ratio > 1.0 {
+                        (width, ((width as f32 / pic_ratio).round() as u32).max(1))
+                    } else {
+                        (((height as f32 * pic_ratio).round() as u32).max(1), height)
+                    };
 
-            let (result_width, result_height) = if pic_ratio > 1.0 {
-                (width, ((width as f32 / pic_ratio).round() as u32).max(1))
+                    // 缩略图使用快速缩放 + JPEG 编码（比 PNG 编码快很多），
+                    // 降低滚动加载封面时的 CPU 占用与卡顿
+                    let resized_img =
+                        imageops::thumbnail(&loaded_pic.to_rgb8(), result_width, result_height);
+
+                    let mut output = Cursor::new(Vec::new());
+                    if image::DynamicImage::ImageRgb8(resized_img)
+                        .write_to(&mut output, image::ImageFormat::Jpeg)
+                        .is_ok()
+                    {
+                        Some(output.into_inner())
+                    } else {
+                        Some(pic)
+                    }
+                }
             } else {
-                (((height as f32 * pic_ratio).round() as u32).max(1), height)
-            };
-
-            // 缩略图使用快速缩放 + JPEG 编码（比 PNG 编码快很多），
-            // 降低安卓端滚动加载封面时的 CPU 占用与卡顿
-            let resized_img =
-                imageops::thumbnail(&loaded_pic.to_rgb8(), result_width, result_height);
-
-            let mut output = Cursor::new(Vec::new());
-            if image::DynamicImage::ImageRgb8(resized_img)
-                .write_to(&mut output, image::ImageFormat::Jpeg)
-                .is_ok()
-            {
-                return Some(output.into_inner());
+                Some(pic)
             }
         }
-    }
+        None => None,
+    };
 
-    pic_option
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    maybe_trim_linux_heap();
+
+    result
 }
 
 fn _get_lyric_from_lofty(path: &String) -> Option<String> {

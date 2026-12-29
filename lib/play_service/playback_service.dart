@@ -211,16 +211,17 @@ class PlaybackService extends ChangeNotifier {
   late final _exclusiveMode = ValueNotifier(_player.exclusiveMode);
   ValueNotifier<bool> get exclusiveMode => _exclusiveMode;
 
-  /// 独占模式（Windows：WASAPI 独占；Android：USB 独占 · 位完美）
+  /// 独占模式（Windows：WASAPI 独占；Linux：ALSA 硬件直通；Android：USB 独占 · 位完美）
   Future<void> useExclusiveMode(bool exclusive) async {
     if (Platform.isAndroid) {
       await _useAndroidUsbExclusiveMode(exclusive);
       return;
     }
     await _player.useExclusiveMode(exclusive);
-    // 若独占启动失败自动回退到共享模式，同步真实状态
+    // 若独占启动失败自动回退到共享模式，同步真实状态并通知订阅方刷新界面
     _exclusiveMode.value = _player.exclusiveMode;
     _updateDirectPcmStatus();
+    notifyListeners();
   }
 
   /// 安卓 USB 独占开关：先通过 Kotlin 桥打开设备拿 fd，再交给 [BassPlayer]。

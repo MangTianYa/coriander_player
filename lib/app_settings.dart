@@ -33,13 +33,27 @@ Future<void> migrateAppData() async {
   }
 }
 
+/// 解析 Linux 用户数据目录（统一遵循 XDG Base Directory 规范，不随启动方式漂移）。
+String? resolveLinuxAppDataPath({String? xdgDataHome, String? home}) {
+  final xdg = (xdgDataHome ?? "").trim();
+  if (xdg.isNotEmpty) {
+    return path.posix.join(xdg, "coriander_player");
+  }
+  final h = (home ?? "").trim();
+  if (h.isNotEmpty) {
+    return path.posix.join(h, ".local", "share", "coriander_player");
+  }
+  return null;
+}
+
 Future<Directory> getAppDataDir() async {
   if (Platform.isLinux) {
-    // Linux 遵循 XDG Base Directory 规范：$XDG_DATA_HOME/coriander_player
-    final xdgDataHome = Platform.environment["XDG_DATA_HOME"];
-    if (xdgDataHome != null && xdgDataHome.trim().isNotEmpty) {
-      return Directory(path.join(xdgDataHome.trim(), "coriander_player"))
-          .create(recursive: true);
+    final resolved = resolveLinuxAppDataPath(
+      xdgDataHome: Platform.environment["XDG_DATA_HOME"],
+      home: Platform.environment["HOME"],
+    );
+    if (resolved != null) {
+      return Directory(resolved).create(recursive: true);
     }
     final support = await getApplicationSupportDirectory();
     return Directory(support.path).create(recursive: true);
