@@ -65,7 +65,7 @@ Future<Directory> getAppDataDir() async {
 
 class AppSettings {
   static final github = GitHub();
-  static const String version = "1.6.67";
+  static const String version = "1.6.68";
 
   /// `settings.json` 中的旧版本号是否与当前 [version] 不一致（待窗口初始化后异步写回）。
   static bool needsVersionSync = false;
