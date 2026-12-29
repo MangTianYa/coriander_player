@@ -36,6 +36,7 @@ mkdir -p \
   "${PKG_ROOT}/usr/bin" \
   "${PKG_ROOT}/usr/share/applications" \
   "${PKG_ROOT}/usr/share/icons/hicolor/256x256/apps" \
+  "${PKG_ROOT}/usr/share/pixmaps" \
   dist
 
 cp -a "${BUNDLE_DIR}/." "${PKG_ROOT}/opt/coriander_player/"
@@ -44,6 +45,8 @@ ln -s /opt/coriander_player/coriander_player "${PKG_ROOT}/usr/bin/coriander_play
 
 cp linux/assets/coriander_player.png \
   "${PKG_ROOT}/usr/share/icons/hicolor/256x256/apps/coriander_player.png"
+cp linux/assets/coriander_player.png \
+  "${PKG_ROOT}/usr/share/pixmaps/coriander_player.png"
 sed "s|^Exec=.*|Exec=/usr/bin/coriander_player %U|" \
   linux/assets/coriander_player.desktop \
   > "${PKG_ROOT}/usr/share/applications/com.mangtianya.coriander_player.desktop"
