@@ -300,6 +300,13 @@ SignalPathSnapshot buildSignalPathSnapshot({
   int windowsWasapiFormat = -1,
   int windowsBufferMs = 0,
   String windowsDeviceName = "",
+  bool isLinux = false,
+  int linuxOutputRate = 0,
+  int linuxOutputChannels = 0,
+  int linuxBufferMs = 0,
+  String linuxDeviceName = "",
+  String linuxDriver = "",
+  bool linuxAlsaExclusive = false,
 }) {
   final versionText = [
     if (bassVersion.isNotEmpty) "BASS $bassVersion",
@@ -624,6 +631,71 @@ SignalPathSnapshot buildSignalPathSnapshot({
     hasResampling =
         sourceRateHz > 0 && sharedMixRate > 0 && sourceRateHz != sharedMixRate;
     if (hasResampling) resampleAlgoLabel = "系统 AudioFlinger 重采样";
+  } else if (isLinux && (linuxAlsaExclusive || exclusiveMode)) {
+    outputAvailable = true;
+    outputModeShort = "ALSA 独占";
+    outputName = "ALSA 硬件直通";
+    outputEngineLabel = "ALSA Direct (Hardware)";
+    audioSessionLabel =
+        linuxDriver.isNotEmpty ? "ALSA $linuxDriver" : "ALSA 硬件直通";
+    outputDeviceName = linuxDeviceName;
+    requestedFlagLabel = "ALSA_DIRECT";
+    actualFlagLabel = "ALSA_DIRECT";
+    outputFormatLabel = "32 位浮点 PCM";
+    final outHz = linuxOutputRate > 0 ? linuxOutputRate : sourceRateHz;
+    final outCh = linuxOutputChannels > 0 ? linuxOutputChannels : srcChans;
+    outputRateHz = outHz;
+    initRateLabel = outHz > 0 ? usbRateLabel(outHz) : "—";
+    outputSampleRateLabel = outHz > 0 ? usbRateLabel(outHz) : "—";
+    outputChannelsLabel = formatChannelCount(outCh);
+    if (linuxBufferMs > 0) {
+      bufferLevelLabel = "$linuxBufferMs ms";
+    }
+    outputCardSubtitle = [
+      "ALSA 独占",
+      if (outputSampleRateLabel != "—") outputSampleRateLabel,
+      if (outputDeviceName.isNotEmpty) outputDeviceName,
+    ].join(" · ");
+    outputCardBadge = "独占";
+    hasResampling = sourceRateHz > 0 && outHz > 0 && sourceRateHz != outHz;
+    if (hasResampling) resampleAlgoLabel = "ALSA / BASS 重采样";
+  } else if (isLinux) {
+    outputAvailable = true;
+    final lowerName = linuxDeviceName.toLowerCase();
+    final lowerDriver = linuxDriver.toLowerCase();
+    final backendName = lowerName.contains("pipewire") ||
+            lowerDriver.contains("pipewire")
+        ? "PipeWire"
+        : (lowerName.contains("pulse") || lowerDriver.contains("pulse"))
+            ? "PulseAudio"
+            : "ALSA";
+    outputModeShort = "$backendName 共享";
+    outputName = "Linux 共享输出 ($backendName)";
+    outputEngineLabel = "Linux $backendName (共享)";
+    audioSessionLabel = "$backendName 共享会话";
+    outputDeviceName = linuxDeviceName;
+    requestedFlagLabel = "SHARED";
+    actualFlagLabel = "SHARED";
+    outputFormatLabel = "32 位浮点 PCM";
+    final outHz = linuxOutputRate > 0
+        ? linuxOutputRate
+        : (sharedMixRate > 0 ? sharedMixRate : sourceRateHz);
+    final outCh = linuxOutputChannels > 0 ? linuxOutputChannels : srcChans;
+    outputRateHz = outHz;
+    initRateLabel = outHz > 0 ? usbRateLabel(outHz) : "—";
+    outputSampleRateLabel = outHz > 0 ? usbRateLabel(outHz) : "—";
+    outputChannelsLabel = formatChannelCount(outCh);
+    if (linuxBufferMs > 0) {
+      bufferLevelLabel = "$linuxBufferMs ms";
+    }
+    outputCardSubtitle = [
+      "$backendName 共享",
+      if (outputSampleRateLabel != "—") outputSampleRateLabel,
+      if (outputDeviceName.isNotEmpty) outputDeviceName,
+    ].join(" · ");
+    outputCardBadge = backendName;
+    hasResampling = sourceRateHz > 0 && outHz > 0 && sourceRateHz != outHz;
+    if (hasResampling) resampleAlgoLabel = "$backendName 混音器重采样";
   } else if (exclusiveMode) {
     outputAvailable = true;
     outputModeShort = "WASAPI 独占";
@@ -759,6 +831,10 @@ SignalPathSnapshot buildSignalPathSnapshot({
       (directPcmStatus?.isDirect ?? false) &&
       !dspActive) {
     isBitPerfect = true;
+  } else if (isLinux && (linuxAlsaExclusive || exclusiveMode) && !dspActive) {
+    isBitPerfect = true;
+    outputCardBadge = "位完美";
+    actualFlagLabel = "BIT-PERFECT";
   }
 
   final String dspCardSubtitle;

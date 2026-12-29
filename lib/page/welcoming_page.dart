@@ -9,6 +9,7 @@ import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/play_service/auto_tag_service.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/app_paths.dart' as app_paths;
+import 'package:coriander_player/utils.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -138,7 +139,7 @@ class _FolderSelectorViewState extends State<FolderSelectorView> {
                           AppSettings.instance.saveSettings(),
                           AudioLibrary.initFromIndex(),
                         ]);
-                        if (Platform.isAndroid) {
+                        if (!AutoTagService.instance.isAvailable) {
                           PlayService.instance.playbackService
                               .startBalanceScan();
                         } else {
@@ -278,13 +279,13 @@ class __WindowControllsState extends State<_WindowControlls>
   @override
   void initState() {
     super.initState();
-    if (!Platform.isWindows) return;
+    if (!isDesktop) return;
     windowManager.addListener(this);
   }
 
   @override
   void dispose() {
-    if (Platform.isWindows) windowManager.removeListener(this);
+    if (isDesktop) windowManager.removeListener(this);
     super.dispose();
   }
 
@@ -305,7 +306,9 @@ class __WindowControllsState extends State<_WindowControlls>
 
   @override
   Widget build(BuildContext context) {
-    if (!Platform.isWindows) return const SizedBox.shrink();
+    final useNativeTitleBar = Platform.isLinux &&
+        Platform.environment["CORIANDER_NATIVE_TITLEBAR"] == "1";
+    if (!isDesktop || useNativeTitleBar) return const SizedBox.shrink();
     return Wrap(
       spacing: 8.0,
       children: [

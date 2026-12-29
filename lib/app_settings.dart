@@ -8,10 +8,11 @@ import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/window_manager.dart';
 
-/// 把旧的 app data 目录（如果存在）移到新的目录
+/// 把旧的 app data 目录（如果存在）移到新的目录（仅 Windows 旧版迁移）。
 /// 只在新 app data 目录没有数据时进行
 /// 从 C:\Users\$username\AppData\Roaming\com.example\coriander_player 移到 C:\Users\$username\Documents\coriander_player
 Future<void> migrateAppData() async {
+  if (!Platform.isWindows) return;
   try {
     final newAppDataDir = await getAppDataDir();
     if (newAppDataDir.listSync().isNotEmpty) return;
@@ -21,8 +22,8 @@ Future<void> migrateAppData() async {
     if (oldAppDataDir.existsSync()) {
       final datas = oldAppDataDir.listSync();
       for (var item in datas) {
-        final oldDataFile = File(item.path);
-        oldDataFile.copySync(
+        if (item is! File) continue;
+        item.copySync(
           path.join(newAppDataDir.path, path.basename(item.path)),
         );
       }
@@ -33,6 +34,16 @@ Future<void> migrateAppData() async {
 }
 
 Future<Directory> getAppDataDir() async {
+  if (Platform.isLinux) {
+    // Linux 遵循 XDG Base Directory 规范：$XDG_DATA_HOME/coriander_player
+    final xdgDataHome = Platform.environment["XDG_DATA_HOME"];
+    if (xdgDataHome != null && xdgDataHome.trim().isNotEmpty) {
+      return Directory(path.join(xdgDataHome.trim(), "coriander_player"))
+          .create(recursive: true);
+    }
+    final support = await getApplicationSupportDirectory();
+    return Directory(support.path).create(recursive: true);
+  }
   final dir = await getApplicationDocumentsDirectory();
   return Directory(path.join(dir.path, "coriander_player"))
       .create(recursive: true);
@@ -117,13 +128,19 @@ class AppSettings {
           WidgetsBinding.instance.platformDispatcher.platformBrightness;
       return brightness == Brightness.dark ? ThemeMode.dark : ThemeMode.light;
     }
-    final systemTheme = SystemTheme.getSystemTheme();
+    try {
+      final systemTheme = SystemTheme.getSystemTheme();
 
-    final isDarkMode = (((5 * systemTheme.fore.$3) +
-            (2 * systemTheme.fore.$2) +
-            systemTheme.fore.$4) >
-        (8 * 128));
-    return isDarkMode ? ThemeMode.dark : ThemeMode.light;
+      final isDarkMode = (((5 * systemTheme.fore.$3) +
+              (2 * systemTheme.fore.$2) +
+              systemTheme.fore.$4) >
+          (8 * 128));
+      return isDarkMode ? ThemeMode.dark : ThemeMode.light;
+    } catch (_) {
+      final brightness =
+          WidgetsBinding.instance.platformDispatcher.platformBrightness;
+      return brightness == Brightness.dark ? ThemeMode.dark : ThemeMode.light;
+    }
   }
 
   static int getWindowsTheme() {
@@ -131,13 +148,17 @@ class AppSettings {
       // 安卓端无系统壁纸取色时回退为 Mochi 默认鼠尾草青绿
       return 0xFF2B6A5A;
     }
-    final systemTheme = SystemTheme.getSystemTheme();
-    return Color.fromARGB(
-      systemTheme.accent.$1,
-      systemTheme.accent.$2,
-      systemTheme.accent.$3,
-      systemTheme.accent.$4,
-    ).value;
+    try {
+      final systemTheme = SystemTheme.getSystemTheme();
+      return Color.fromARGB(
+        systemTheme.accent.$1,
+        systemTheme.accent.$2,
+        systemTheme.accent.$3,
+        systemTheme.accent.$4,
+      ).value;
+    } catch (_) {
+      return 0xFF2B6A5A;
+    }
   }
 
   AppSettings._();
@@ -304,7 +325,7 @@ class AppSettings {
     try {
       var isMaximized = false;
       var isFullScreen = false;
-      if (Platform.isWindows) {
+      if (isDesktop) {
         isMaximized = await windowManager.isMaximized();
         isFullScreen = await windowManager.isFullScreen();
       }
@@ -335,7 +356,7 @@ class AppSettings {
       // 只有在窗口不是最大化且不是全屏时才保存窗口尺寸
       // 这样windowSize始终保存的是窗口化时的尺寸
       Size sizeToSave = windowSize;
-      if (Platform.isWindows && !isMaximized && !isFullScreen) {
+      if (isDesktop && !isMaximized && !isFullScreen) {
         sizeToSave = await windowManager.getSize();
       }
       settingsMap["WindowSize"] =

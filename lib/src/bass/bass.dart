@@ -79,6 +79,15 @@ const int BASS_CONFIG_NET_TIMEOUT = 11;
 const int BASS_CONFIG_NET_READTIMEOUT = 18;
 const int BASS_CONFIG_NET_AGENT = 16;
 
+/// 让默认设备索引（-1）跟随系统默认输出设备变更（Windows / Linux / macOS）
+const int BASS_CONFIG_DEV_DEFAULT = 36;
+
+/// BASS_DEVICEINFO.flags 常量（来自官方 `bass.h`）
+const int BASS_DEVICE_ENABLED = 1;
+const int BASS_DEVICE_DEFAULT = 2;
+const int BASS_DEVICE_INIT = 4;
+const int BASS_DEVICE_LOOPBACK = 8;
+
 const int BASS_ACTIVE_STOPPED = 0;
 
 const int BASS_ACTIVE_PLAYING = 1;
@@ -125,8 +134,11 @@ const int BASS_ERROR_FORMAT = 6;
 
 const int BASS_ERROR_MEM = 1;
 
-typedef DWORD = ffi.UnsignedLong;
-typedef QWORD = ffi.UnsignedLongLong;
+/// BASS 在所有平台上 DWORD 恒为 32 位无符号整型（Windows 为 unsigned long，
+/// Linux/Android LP64 下为 uint32_t）；QWORD 恒为 64 位无符号整型。
+/// 必须使用定宽 Uint32/Uint64，避免 LP64 平台下 ffi.UnsignedLong 膨胀为 8 字节导致 ABI 错位。
+typedef DWORD = ffi.Uint32;
+typedef QWORD = ffi.Uint64;
 
 typedef BOOL = ffi.Int;
 
@@ -140,6 +152,16 @@ final class HWND__ extends ffi.Struct {
 }
 
 typedef HWND = ffi.Pointer<HWND__>;
+
+/// BASS_DEVICEINFO 结构体（用于枚举与查询输出设备名、驱动与状态标志）。
+final class BASS_DEVICEINFO extends ffi.Struct {
+  external ffi.Pointer<ffi.Char> name;
+
+  external ffi.Pointer<ffi.Char> driver;
+
+  @DWORD()
+  external int flags;
+}
 
 /// BASS_CHANNELINFO 结构体（用于获取通道的采样率、声道数等信息）。
 final class BASS_INFO extends ffi.Struct {
@@ -452,6 +474,28 @@ class Bass {
           'BASS_GetInfo');
   late final _BASS_GetInfo =
       _BASS_GetInfoPtr.asFunction<int Function(ffi.Pointer<BASS_INFO>)>();
+
+  int BASS_GetDevice() {
+    return _BASS_GetDevice();
+  }
+
+  late final _BASS_GetDevicePtr =
+      _lookup<ffi.NativeFunction<DWORD Function()>>('BASS_GetDevice');
+  late final _BASS_GetDevice = _BASS_GetDevicePtr.asFunction<int Function()>();
+
+  int BASS_GetDeviceInfo(
+    int device,
+    ffi.Pointer<BASS_DEVICEINFO> info,
+  ) {
+    return _BASS_GetDeviceInfo(device, info);
+  }
+
+  late final _BASS_GetDeviceInfoPtr = _lookup<
+      ffi.NativeFunction<
+          BOOL Function(
+              DWORD, ffi.Pointer<BASS_DEVICEINFO>)>>('BASS_GetDeviceInfo');
+  late final _BASS_GetDeviceInfo = _BASS_GetDeviceInfoPtr.asFunction<
+      int Function(int, ffi.Pointer<BASS_DEVICEINFO>)>();
 
   int BASS_ErrorGetCode() {
     return _BASS_ErrorGetCode();

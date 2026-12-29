@@ -24,7 +24,7 @@ class AppLifecycleSaver with WidgetsBindingObserver, WindowListener {
     appInForeground.value = false;
     if (Platform.isAndroid) {
       PlayService.instance.playbackService.setAppBackground(true);
-    } else if (Platform.isWindows &&
+    } else if (isDesktop &&
         !PlayService.instance.desktopLyricService.isRunning) {
       PlayService.instance.playbackService.setAppBackground(true);
     }

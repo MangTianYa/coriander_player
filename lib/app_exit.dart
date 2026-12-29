@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/app_settings.dart';
 import 'package:coriander_player/hotkeys_helper.dart';
@@ -20,7 +18,7 @@ Future<void> exitApplication() async {
   _exitingApp = true;
 
   // 先隐藏窗口，避免等待保存与释放音频资源期间窗口滞留造成退出卡顿。
-  if (Platform.isWindows) {
+  if (isDesktop) {
     try {
       await windowManager.hide();
     } catch (err, trace) {
@@ -42,7 +40,7 @@ Future<void> exitApplication() async {
     LOGGER.e("[exit app] $err", stackTrace: trace);
   }
 
-  if (!Platform.isWindows) {
+  if (!isDesktop) {
     // 安卓端没有窗口可关闭，保存与释放资源后直接返回
     PlayService.instance.close();
     return;

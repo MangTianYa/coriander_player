@@ -16,7 +16,7 @@ const int BASS_WASAPI_FORMAT_16BIT = 2;
 const int BASS_WASAPI_FORMAT_24BIT = 3;
 const int BASS_WASAPI_FORMAT_32BIT = 4;
 
-const int BASS_DEVICE_DEFAULT = 2;
+// const int BASS_DEVICE_DEFAULT = 2; // 已定义在 bass.dart
 const int BASS_DEVICE_INPUT = 16;
 
 final class BASS_WASAPI_DEVICEINFO extends ffi.Struct {

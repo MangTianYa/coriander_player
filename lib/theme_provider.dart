@@ -5,6 +5,7 @@ import 'package:coriander_player/background_provider.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/mochi_ui.dart';
 import 'package:coriander_player/play_service/play_service.dart';
+import 'package:coriander_player/utils.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -25,7 +26,7 @@ class ThemeProvider extends ChangeNotifier {
 
   ThemeProvider._() {
     BackgroundProvider.instance.addListener(_onBackgroundChanged);
-    if (Platform.isWindows) {
+    if (isDesktop) {
       monetHighlight = Color(AppSettings.getWindowsTheme());
     }
     refreshSchemes(notify: false);
@@ -99,7 +100,7 @@ class ThemeProvider extends ChangeNotifier {
           monetHighlight = Color(accent);
         }
       } catch (_) {}
-    } else if (Platform.isWindows) {
+    } else if (isDesktop) {
       monetHighlight = Color(AppSettings.getWindowsTheme());
     }
     refreshSchemes();

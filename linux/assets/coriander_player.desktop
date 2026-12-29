@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Coriander Player
+Comment=High-resolution local & Jellyfin music player
+Exec=coriander_player %U
+Icon=coriander_player
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+StartupWMClass=com.mangtianya.coriander_player
+Keywords=music;audio;player;flac;dsd;jellyfin;

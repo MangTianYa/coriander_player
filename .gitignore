@@ -48,3 +48,5 @@ lib/page/settings_page/cpfeedback_key.dart
 # Build output / installer artifacts
 /dist/
 /android/app/build/
+/linux/flutter/ephemeral/
+/linux/libs/

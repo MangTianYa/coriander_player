@@ -117,4 +117,41 @@ void main() {
     expect(systemArgs, isNot(contains("/CURRENTUSER")));
     expect(systemArgs, contains("/VERYSILENT"));
   });
+
+  test('挑选 Linux 安装包资产：优先 .AppImage → .deb → linux .tar.gz', () {
+    final full = Release(
+      tagName: "v1.6.64",
+      assets: [
+        ReleaseAsset(name: "coriander_player-1.6.64-linux-x64.tar.gz"),
+        ReleaseAsset(name: "coriander_player-1.6.64-linux-amd64.deb"),
+        ReleaseAsset(name: "coriander_player-1.6.64-linux-x86_64.AppImage"),
+      ],
+    );
+    expect(
+      pickLinuxAsset(full)?.name,
+      "coriander_player-1.6.64-linux-x86_64.AppImage",
+    );
+
+    final tarOnly = Release(
+      tagName: "v1.6.64",
+      assets: [
+        ReleaseAsset(name: "coriander_player-1.6.64-setup.exe"),
+        ReleaseAsset(name: "coriander_player-1.6.64-linux-debug.tar.gz"),
+        ReleaseAsset(name: "coriander_player-1.6.64-linux-x64.tar.gz"),
+      ],
+    );
+    expect(
+      pickLinuxAsset(tarOnly)?.name,
+      "coriander_player-1.6.64-linux-x64.tar.gz",
+    );
+
+    final none = Release(
+      tagName: "v1.6.64",
+      assets: [
+        ReleaseAsset(name: "coriander_player-1.6.64-setup.exe"),
+        ReleaseAsset(name: "coriander_player-1.6.64-android-release.apk"),
+      ],
+    );
+    expect(pickLinuxAsset(none), isNull);
+  });
 }

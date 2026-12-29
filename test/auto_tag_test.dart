@@ -108,4 +108,36 @@ void main() {
       [r'C:\Music\a\2.flac'],
     ]);
   });
+
+  test('Linux rsgain 路径解析：优先内置目录，其次系统 PATH，缺失时返回 null', () {
+    final bundled = AutoTagService.resolveRsgainPathForPlatform(
+      isWindows: false,
+      isLinux: true,
+      executablePath: '/opt/coriander/coriander_player',
+      currentDir: '/tmp',
+      pathEnv: '/usr/local/bin:/usr/bin',
+      fileExists: (p) => p == '/opt/coriander/rsgain/rsgain',
+    );
+    expect(bundled, '/opt/coriander/rsgain/rsgain');
+
+    final fromPath = AutoTagService.resolveRsgainPathForPlatform(
+      isWindows: false,
+      isLinux: true,
+      executablePath: '/opt/coriander/coriander_player',
+      currentDir: '/tmp',
+      pathEnv: '/usr/local/bin:/usr/bin',
+      fileExists: (p) => p == '/usr/bin/rsgain',
+    );
+    expect(fromPath, '/usr/bin/rsgain');
+
+    final missing = AutoTagService.resolveRsgainPathForPlatform(
+      isWindows: false,
+      isLinux: true,
+      executablePath: '/opt/coriander/coriander_player',
+      currentDir: '/tmp',
+      pathEnv: '/usr/local/bin:/usr/bin',
+      fileExists: (_) => false,
+    );
+    expect(missing, isNull);
+  });
 }

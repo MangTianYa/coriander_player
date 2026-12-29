@@ -7,7 +7,6 @@ import 'package:coriander_player/component/title_bar.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/page/audio_detail_page.dart';
 import 'package:flutter/material.dart';
-import 'package:window_manager/window_manager.dart';
 
 /// 播放页「详细信息」页面：沿用播放页的模糊封面背景与 Mochi 材质配色，
 /// 从播放页进入 / 返回时背景保持连续，并与列表页「详细信息」完全统一设计语言。
@@ -102,9 +101,9 @@ class NowPlayingDetailPage extends StatelessWidget {
                                     fontWeight: FontWeight.w700,
                                   ),
                                 ),
-                                const Expanded(
-                                  child: DragToMoveArea(
-                                    child: SizedBox.expand(),
+                                Expanded(
+                                  child: dragArea(
+                                    child: const SizedBox.expand(),
                                   ),
                                 ),
                                 const WindowControlls(),

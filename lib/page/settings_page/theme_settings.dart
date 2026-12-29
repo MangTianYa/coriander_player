@@ -184,7 +184,9 @@ class UseSystemThemeSwitch extends StatelessWidget {
             icon: Symbols.wallpaper,
             backgroundColor: Color(0xFF0D9488),
           ),
-          description: Platform.isAndroid ? "跟随系统莫奈取色" : "跟随 Windows 系统强调色",
+          description: Platform.isAndroid
+              ? "跟随系统莫奈取色"
+              : (Platform.isLinux ? "跟随系统强调色" : "跟随 Windows 系统强调色"),
           subtitle: Platform.isAndroid
               ? "读取 Android 12+ 壁纸莫奈调色板生成全局 M3 配色"
               : "读取系统强调色生成 Mochi 莫奈色阶",

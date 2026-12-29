@@ -33,7 +33,14 @@ class MochiTokens {
   /// 平台 CJK 字体回退链。
   static List<String> get fontFamilyFallback => Platform.isWindows
       ? const ['Microsoft YaHei UI', 'Segoe UI']
-      : const ['Noto Sans CJK SC', 'sans-serif'];
+      : Platform.isLinux
+          ? const [
+              'Noto Sans CJK SC',
+              'Source Han Sans SC',
+              'WenQuanYi Micro Hei',
+              'sans-serif',
+            ]
+          : const ['Noto Sans CJK SC', 'sans-serif'];
 
   /// 极小圆角（内部芯片/标签）。
   static const double radiusExtraSmall = 8.0;

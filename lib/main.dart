@@ -28,13 +28,17 @@ import 'package:window_manager/window_manager.dart';
 
 Future<void> initWindow() async {
   await windowManager.ensureInitialized();
+  // Linux Wayland 下可选通过环境变量回退系统原生标题栏
+  final useNativeTitleBar = Platform.isLinux &&
+      Platform.environment["CORIANDER_NATIVE_TITLEBAR"] == "1";
   WindowOptions windowOptions = WindowOptions(
     minimumSize: const Size(507, 507),
     size: AppSettings.instance.windowSize,
     center: true,
     backgroundColor: Colors.transparent,
     skipTaskbar: false,
-    titleBarStyle: TitleBarStyle.hidden,
+    titleBarStyle:
+        useNativeTitleBar ? TitleBarStyle.normal : TitleBarStyle.hidden,
   );
   windowManager.waitUntilReadyToShow(windowOptions, () async {
     await windowManager.show();
@@ -85,11 +89,15 @@ Future<void> initDesktopStartup(String supportPath) async {
   ]);
   // 恢复上一次关闭应用时正在播放的乐曲与进度（保持暂停，等待用户继续播放）
   PlayService.instance.playbackService.restoreLastPlayed();
-  // 先为缺少 ReplayGain 标签的本地曲目自动写入标签（仅桌面端有内置 rsgain），
-  // 完成后再启动响度分析
-  AutoTagService.instance.start().whenComplete(() {
+  // 若存在内置/系统 rsgain，先为缺少 ReplayGain 标签的本地曲目自动写入标签，
+  // 完成后再启动响度分析；否则直接启动响度分析。
+  if (AutoTagService.instance.isAvailable) {
+    AutoTagService.instance.start().whenComplete(() {
+      PlayService.instance.playbackService.startBalanceScan();
+    });
+  } else {
     PlayService.instance.playbackService.startBalanceScan();
-  });
+  }
 }
 
 /// 帧耗时统计（仅在 --dart-define=FRAME_STATS=true 时启用，用于性能测试）。
@@ -177,7 +185,7 @@ Future<void> main() async {
     LOGGER.i("[rs]: $msg");
   });
 
-  if (Platform.isWindows) {
+  if (isDesktop) {
     // For hot reload, `unregisterAll()` needs to be called.
     await HotkeysHelper.unregisterAll();
     HotkeysHelper.registerHotKeys();
@@ -215,7 +223,7 @@ Future<void> main() async {
     }
   }
 
-  if (Platform.isWindows) {
+  if (isDesktop) {
     await initWindow();
     windowManager.addListener(lifecycleSaver);
   }

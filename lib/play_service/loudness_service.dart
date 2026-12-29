@@ -7,6 +7,8 @@ import 'dart:math' as math;
 import 'package:coriander_player/app_settings.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/src/bass/bass_loudness.dart';
+import 'package:coriander_player/src/bass/bass_player.dart'
+    show resolveBassLibraryPath;
 import 'package:coriander_player/utils.dart';
 import 'package:path/path.dart' as path;
 
@@ -173,14 +175,7 @@ class LoudnessService {
     }
   }
 
-  String _resolveBassLibPath() {
-    if (Platform.isAndroid) return "libbass.so";
-    return path.join(
-      path.dirname(Platform.resolvedExecutable),
-      "BASS",
-      "bass.dll",
-    );
-  }
+  String _resolveBassLibPath() => resolveBassLibraryPath();
 
   /// 该曲目是否还需要自动分析（远程音源、带 ReplayGain 标签、已缓存均不需要；
   /// 安卓端不支持本地分析，始终返回 false）。

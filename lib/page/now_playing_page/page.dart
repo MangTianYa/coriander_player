@@ -340,14 +340,14 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
   }
 }
 
-/// 切换独占模式：Windows 为 WASAPI 独占，Android 为 USB 独占（位完美）。
+/// 切换独占模式：Windows 为 WASAPI 独占，Linux 为 ALSA 硬件直通，Android 为 USB 独占（位完美）。
 /// 设备不支持独占输出时会自动回退到共享模式并提示。
 class _ExclusiveModeSwitch extends StatelessWidget {
   const _ExclusiveModeSwitch();
 
   @override
   Widget build(BuildContext context) {
-    if (!Platform.isWindows && !Platform.isAndroid) {
+    if (!Platform.isWindows && !Platform.isLinux && !Platform.isAndroid) {
       return const SizedBox.shrink();
     }
     final scheme = Theme.of(context).colorScheme;
@@ -356,7 +356,9 @@ class _ExclusiveModeSwitch extends StatelessWidget {
       builder: (context, exclusive, _) {
         final tooltip = Platform.isAndroid
             ? "独占模式（USB 独占 · 位完美）；现在：${exclusive ? "启用" : "禁用"}"
-            : "独占模式（WASAPI 独占输出）；现在：${exclusive ? "启用" : "禁用"}";
+            : Platform.isLinux
+                ? "独占模式（ALSA 硬件直通输出）；现在：${exclusive ? "启用" : "禁用"}"
+                : "独占模式（WASAPI 独占输出）；现在：${exclusive ? "启用" : "禁用"}";
         if (Platform.isAndroid) {
           return MochiIconButton(
             tooltip: tooltip,

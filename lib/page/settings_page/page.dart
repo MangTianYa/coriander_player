@@ -7,6 +7,7 @@ import 'package:coriander_player/page/settings_page/check_update.dart';
 import 'package:coriander_player/page/settings_page/custom_background_settings.dart';
 import 'package:coriander_player/page/settings_page/other_settings.dart';
 import 'package:coriander_player/page/settings_page/theme_settings.dart';
+import 'package:coriander_player/play_service/auto_tag_service.dart';
 import 'package:flutter/material.dart';
 
 class SettingsPage extends StatelessWidget {
@@ -36,7 +37,8 @@ class SettingsPage extends StatelessWidget {
               const VolumeBalanceControl(),
               if (isAndroid) const AndroidOutputControl(),
               if (isAndroid) const AndroidUsbExclusiveControl(),
-              if (!isAndroid) const ReplayGainTagControl(),
+              if (AutoTagService.instance.isAvailable)
+                const ReplayGainTagControl(),
               const DefaultLyricSourceControl(),
             ],
           ),

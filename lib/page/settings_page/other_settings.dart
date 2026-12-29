@@ -503,8 +503,8 @@ class _AudioLibraryEditorDialogState extends State<AudioLibraryEditorDialog> {
                                     readPlaylists(),
                                     readLyricSources(),
                                   ]);
-                                  // 安卓端没有内置 rsgain，跳过自动写入标签
-                                  if (!Platform.isAndroid) {
+                                  // 仅在存在内置/系统 rsgain 时自动写入标签
+                                  if (AutoTagService.instance.isAvailable) {
                                     AutoTagService.instance.start();
                                   }
                                   if (context.mounted) {

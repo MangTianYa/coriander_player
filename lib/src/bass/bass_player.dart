@@ -99,6 +99,69 @@ const BASS_PLUGINS_ANDROID = [
   "basswv",
 ];
 
+/// Linux 解码插件动态库文件名列表（优先在可执行文件旁 `lib/`、`BASS/` 目录查找）。
+const BASS_PLUGINS_LINUX = [
+  "libbassflac.so",
+  "libbassape.so",
+  "libbassdsd.so",
+  "libbassmidi.so",
+  "libbassopus.so",
+  "libbasswv.so",
+  "libbassalac.so",
+];
+
+/// 按当前运行平台解析 BASS 核心动态库路径，供 [BassPlayer] 与 [LoudnessService] 共用。
+String resolveBassLibraryPath() {
+  if (Platform.isAndroid) return "libbass.so";
+  final exeDir = path.dirname(Platform.resolvedExecutable);
+  if (Platform.isLinux) {
+    final bundledLib = path.join(exeDir, "lib", "libbass.so");
+    if (File(bundledLib).existsSync()) return bundledLib;
+    final bassSubdir = path.join(exeDir, "BASS", "libbass.so");
+    if (File(bassSubdir).existsSync()) return bassSubdir;
+    return "libbass.so";
+  }
+  return path.join(exeDir, "BASS", "bass.dll");
+}
+
+/// Linux 输出设备信息（来自 `BASS_GetDeviceInfo`）。
+class LinuxAudioDevice {
+  const LinuxAudioDevice({
+    required this.index,
+    required this.name,
+    required this.driver,
+    required this.isDefault,
+    required this.isAlsaHardware,
+  });
+
+  final int index;
+  final String name;
+  final String driver;
+  final bool isDefault;
+  final bool isAlsaHardware;
+}
+
+/// Linux 端实时 BASS / ALSA 输出设备遥测快照（供「信号路径」展示）。
+class LinuxOutputInfo {
+  const LinuxOutputInfo({
+    this.rate = 0,
+    this.channels = 0,
+    this.bufferMs = 0,
+    this.deviceName = "",
+    this.driver = "",
+    this.isAlsaExclusive = false,
+    this.deviceIndex = -1,
+  });
+
+  final int rate;
+  final int channels;
+  final int bufferMs;
+  final String deviceName;
+  final String driver;
+  final bool isAlsaExclusive;
+  final int deviceIndex;
+}
+
 /// 当前解码通道的原始音频格式信息（供「信号路径」面板实时展示）。
 class BassSourceFormat {
   const BassSourceFormat({
@@ -187,6 +250,10 @@ class BassPlayer {
   int _wasapiOutputRate = 0;
   int _wasapiOutputChannels = 0;
 
+  /// Linux ALSA 硬件直通设备索引（>0 表示选中了特定 `hw:` 设备；-1 表示默认共享输出）。
+  int _linuxAlsaDeviceIndex = -1;
+  int _linuxOutputRate = 0;
+
   /// 安卓 USB 独占输出（位完美）的 native 封装；仅 Android 加载，缺失时为 null。
   AndroidUsbExclusiveOutput? _usbExclusive;
 
@@ -274,7 +341,9 @@ class BassPlayer {
       (_directPcm?.isAvailable ?? false);
 
   /// 当前 BASS 通道是否以纯解码模式（BASS_STREAM_DECODE）创建。
-  bool get _usesDecodeChannel => exclusiveMode || _useDirectPcmEngine;
+  /// Linux 独占采用 ALSA 硬件设备直接 `BASS_Init`，仍使用常规播放通道，无需解码流。
+  bool get _usesDecodeChannel =>
+      (exclusiveMode && !Platform.isLinux) || _useDirectPcmEngine;
 
   /// 当前 Direct PCM 激活状态快照；未启用或未打开时为 null。
   DirectPcmStatus? get directPcmStatus =>
@@ -503,9 +572,31 @@ class BassPlayer {
     return timer;
   }
 
-  void _bassInit() {
+  void _bassInit({int? linuxDevice, int? linuxFreq, bool linuxForceFreq = false}) {
     if (Platform.isAndroid) {
       _initAndroidOutput();
+      return;
+    }
+    if (Platform.isLinux) {
+      try {
+        _bass.BASS_SetConfig(BASS.BASS_CONFIG_DEV_DEFAULT, 1);
+      } catch (_) {}
+      final dev = linuxDevice ?? (exclusiveMode && _linuxAlsaDeviceIndex > 0 ? _linuxAlsaDeviceIndex : -1);
+      final freq = (linuxFreq != null && linuxFreq > 0) ? linuxFreq : 48000;
+      final flags = linuxForceFreq ? BASS.BASS_DEVICE_FREQ : 0;
+      if (_bass.BASS_Init(dev, freq, flags, ffi.nullptr, ffi.nullptr) == 0) {
+        final code = _bass.BASS_ErrorGetCode();
+        // 设备已初始化时允许先释放后重连
+        if (code == BASS.BASS_ERROR_ALREADY) {
+          _bass.BASS_Free();
+          if (_bass.BASS_Init(dev, freq, flags, ffi.nullptr, ffi.nullptr) != 0) {
+            _linuxOutputRate = freq;
+            return;
+          }
+        }
+        throw FormatException("Linux BASS_Init 失败（设备 $dev，错误码 ${_bass.BASS_ErrorGetCode()}）。");
+      }
+      _linuxOutputRate = freq;
       return;
     }
     if (_bass.BASS_Init(
@@ -875,12 +966,42 @@ class BassPlayer {
       if (_directPcm == null) {
         LOGGER.w("[direct pcm] libcoriander_usb.so 不可用，Direct PCM 将回退 BASS 共享输出");
       }
+    } else if (Platform.isLinux) {
+      final bassLibPath = resolveBassLibraryPath();
+      _bassLib = ffi.DynamicLibrary.open(bassLibPath);
+      _bass = BASS.Bass(_bassLib);
+
+      final exeDir = path.dirname(Platform.resolvedExecutable);
+      String resolveLinuxSo(String name) {
+        final inLib = path.join(exeDir, "lib", name);
+        if (File(inLib).existsSync()) return inLib;
+        final inBass = path.join(exeDir, "BASS", name);
+        if (File(inBass).existsSync()) return inBass;
+        return name;
+      }
+
+      try {
+        _bassMixLib = ffi.DynamicLibrary.open(resolveLinuxSo("libbassmix.so"));
+        _bassMix = BASS_MIX.BassMix(_bassMixLib!);
+      } catch (err) {
+        LOGGER.w("[bass mix] 加载 libbassmix.so 失败（非必需）：$err");
+        _bassMixLib = null;
+        _bassMix = null;
+      }
+
+      for (final plugin in BASS_PLUGINS_LINUX) {
+        final pluginPath = resolveLinuxSo(plugin);
+        final pluginPathP = pluginPath.toNativeUtf8().cast<ffi.Char>();
+        final hplugin = _bass.BASS_PluginLoad(pluginPathP, 0);
+        ffi.malloc.free(pluginPathP);
+        if (hplugin == 0) {
+          LOGGER.w(
+            "[bass plugin] Linux 加载 $plugin 失败（错误码 ${_bass.BASS_ErrorGetCode()}）",
+          );
+        }
+      }
     } else {
-      final bassLibPath = path.join(
-        path.dirname(Platform.resolvedExecutable),
-        "BASS",
-        "bass.dll",
-      );
+      final bassLibPath = resolveBassLibraryPath();
       _bassLib = ffi.DynamicLibrary.open(bassLibPath);
       _bass = BASS.Bass(_bassLib);
 
@@ -971,7 +1092,10 @@ class BassPlayer {
         onUsbClosed: onUsbClosed,
       );
     }
-    // 独占模式仅支持 Windows（WASAPI 独占）与 Android（USB 独占）
+    if (Platform.isLinux) {
+      return _useLinuxAlsaExclusiveMode(exclusive);
+    }
+    // 独占模式支持 Windows（WASAPI 独占）、Android（USB 独占）与 Linux（ALSA 硬件直通）
     if (!Platform.isWindows) return false;
     final prevState = exclusiveMode;
     if (prevState == exclusive) return true;
@@ -1406,14 +1530,7 @@ class BassPlayer {
     }
   }
 
-  String _resolveBassLibPath() {
-    if (Platform.isAndroid) return "libbass.so";
-    return path.join(
-      path.dirname(Platform.resolvedExecutable),
-      "BASS",
-      "bass.dll",
-    );
-  }
+  String _resolveBassLibPath() => resolveBassLibraryPath();
 
   /// 单曲循环开关：直接给当前解码流设置/清除 [BASS.BASS_SAMPLE_LOOP]。
   ///
@@ -1748,6 +1865,186 @@ class BassPlayer {
       mixRate: mixRate,
       deviceName: deviceName,
     );
+  }
+
+  /// 枚举 Linux 下所有可用 BASS 输出设备（标记默认设备与 ALSA 硬件直通设备）。
+  List<LinuxAudioDevice> listLinuxAudioDevices() {
+    if (!Platform.isLinux) return const [];
+    final devices = <LinuxAudioDevice>[];
+    final info = ffi.calloc<BASS.BASS_DEVICEINFO>();
+    try {
+      // 设备 0 为 No sound，从 1 开始枚举真实输出设备
+      for (var i = 1; i < 64; i++) {
+        if (_bass.BASS_GetDeviceInfo(i, info) == 0) break;
+        final flags = info.ref.flags;
+        if ((flags & BASS.BASS_DEVICE_ENABLED) == 0) continue;
+        final name = _safeNativeString(info.ref.name);
+        final driver = _safeNativeString(info.ref.driver);
+        final isDef = (flags & BASS.BASS_DEVICE_DEFAULT) != 0;
+        final lowerDriver = driver.toLowerCase();
+        final lowerName = name.toLowerCase();
+        final isAlsaHw = lowerDriver.startsWith("hw:") ||
+            lowerDriver.startsWith("plughw:") ||
+            (!isDef &&
+                lowerDriver.isNotEmpty &&
+                lowerDriver != "default" &&
+                !lowerName.contains("pulseaudio") &&
+                !lowerName.contains("pipewire") &&
+                !lowerName.contains("default"));
+        devices.add(LinuxAudioDevice(
+          index: i,
+          name: name,
+          driver: driver,
+          isDefault: isDef,
+          isAlsaHardware: isAlsaHw,
+        ));
+      }
+    } catch (err) {
+      LOGGER.w("[linux audio devices] $err");
+    } finally {
+      ffi.calloc.free(info);
+    }
+    return devices;
+  }
+
+  /// 读取 Linux 端实时 BASS / ALSA 输出设备参数（供「信号路径」面板展示）。
+  LinuxOutputInfo get linuxOutputInfo {
+    if (!Platform.isLinux) return const LinuxOutputInfo();
+    String deviceName = "";
+    String driver = "";
+    int rate = 0;
+    int chans = 0;
+    int bufferMs = 0;
+    int devIdx = -1;
+
+    try {
+      final rawDev = _bass.BASS_GetDevice();
+      if (rawDev != 0xFFFFFFFF && rawDev > 0) {
+        devIdx = rawDev;
+        final dinfo = ffi.calloc<BASS.BASS_DEVICEINFO>();
+        try {
+          if (_bass.BASS_GetDeviceInfo(devIdx, dinfo) != 0) {
+            deviceName = _safeNativeString(dinfo.ref.name);
+            driver = _safeNativeString(dinfo.ref.driver);
+          }
+        } finally {
+          ffi.calloc.free(dinfo);
+        }
+      }
+      final binfo = ffi.calloc<BASS.BASS_INFO>();
+      try {
+        if (_bass.BASS_GetInfo(binfo) != 0) {
+          rate = binfo.ref.freq;
+          chans = binfo.ref.speakers;
+          bufferMs = binfo.ref.latency;
+        }
+      } finally {
+        ffi.calloc.free(binfo);
+      }
+    } catch (err) {
+      LOGGER.w("[linux output info] $err");
+    }
+
+    return LinuxOutputInfo(
+      rate: rate > 0 ? rate : _linuxOutputRate,
+      channels: chans,
+      bufferMs: bufferMs,
+      deviceName: deviceName,
+      driver: driver,
+      isAlsaExclusive: exclusiveMode && _linuxAlsaDeviceIndex > 0,
+      deviceIndex: devIdx,
+    );
+  }
+
+  /// Linux ALSA 硬件直通独占切换：
+  /// 开启时查找可用 ALSA 硬件设备（`hw:`），按当前曲目采样率重新初始化 BASS；
+  /// 关闭或失败时切回默认共享输出（PipeWire / PulseAudio / ALSA default）。
+  Future<bool> _useLinuxAlsaExclusiveMode(bool exclusive) async {
+    final prevExclusive = exclusiveMode;
+    if (prevExclusive == exclusive) return true;
+
+    final lastPath = _fPath;
+    final lastUrl = _fIsUrl;
+    final lastPos = position;
+    final wasPlaying = playerState == PlayerState.playing ||
+        playerState == PlayerState.stalled;
+    final srcRate = currentSourceFormat?.freq ?? 48000;
+
+    if (exclusive) {
+      final hwDevices =
+          listLinuxAudioDevices().where((d) => d.isAlsaHardware).toList();
+      if (hwDevices.isEmpty) {
+        showTextOnSnackBar("未检测到可用的 ALSA 硬件直通设备，保持系统共享输出");
+        return false;
+      }
+      final target = hwDevices.first;
+      try {
+        _positionUpdater?.cancel();
+        _positionUpdater = null;
+        if (_fstream != null) {
+          freeFStream();
+          _fstream = null;
+        }
+        _bass.BASS_Free();
+        _linuxAlsaDeviceIndex = target.index;
+        exclusiveMode = true;
+        _bassInit(
+          linuxDevice: target.index,
+          linuxFreq: srcRate > 0 ? srcRate : 48000,
+          linuxForceFreq: true,
+        );
+        if (lastPath != null) {
+          setSource(lastPath, isUrl: lastUrl);
+          setVolumeDsp(AppPreference.instance.playbackPref.volumeDsp);
+          if (lastPos > 0) seek(lastPos);
+          if (wasPlaying) start();
+        }
+        showTextOnSnackBar("已切换 ALSA 硬件直通：${target.name}");
+        return true;
+      } catch (err, trace) {
+        LOGGER.e("[linux alsa exclusive] failed: $err", stackTrace: trace);
+        _linuxAlsaDeviceIndex = -1;
+        exclusiveMode = false;
+        try {
+          _bass.BASS_Free();
+        } catch (_) {}
+        try {
+          _bassInit();
+          if (lastPath != null) {
+            setSource(lastPath, isUrl: lastUrl);
+            setVolumeDsp(AppPreference.instance.playbackPref.volumeDsp);
+            if (lastPos > 0) seek(lastPos);
+            if (wasPlaying) start();
+          }
+        } catch (_) {}
+        showTextOnSnackBar("ALSA 硬件直通失败（设备可能正被 PipeWire/PulseAudio 占用），已回退共享输出");
+        return false;
+      }
+    }
+
+    // 退出 ALSA 硬件直通，切回系统默认共享输出
+    try {
+      _positionUpdater?.cancel();
+      _positionUpdater = null;
+      if (_fstream != null) {
+        freeFStream();
+        _fstream = null;
+      }
+      _bass.BASS_Free();
+      _linuxAlsaDeviceIndex = -1;
+      exclusiveMode = false;
+      _bassInit();
+      if (lastPath != null) {
+        setSource(lastPath, isUrl: lastUrl);
+        setVolumeDsp(AppPreference.instance.playbackPref.volumeDsp);
+        if (lastPos > 0) seek(lastPos);
+        if (wasPlaying) start();
+      }
+      return true;
+    } catch (err, trace) {
+      LOGGER.e("[linux alsa exit] failed: $err", stackTrace: trace);
+      return false;
+    }
   }
 
   String _safeNativeString(ffi.Pointer<ffi.Char> ptr) {
@@ -2528,7 +2825,7 @@ class BassPlayer {
   void start() {
     if (_fstream == null) return;
 
-    if (exclusiveMode) {
+    if (exclusiveMode && !Platform.isLinux) {
       if (Platform.isAndroid) {
         try {
           return _startAndroidUsbExclusive();
@@ -2598,7 +2895,7 @@ class BassPlayer {
   void pause() {
     if (_fstream == null) return;
 
-    if (exclusiveMode) {
+    if (exclusiveMode && !Platform.isLinux) {
       if (Platform.isAndroid) return _pauseAndroidUsbExclusive();
       return _pause_wasapiExclusive();
     }

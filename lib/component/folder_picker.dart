@@ -10,8 +10,26 @@ const _platformChannel = MethodChannel("coriander_player/platform");
 
 /// 选择音乐文件夹：
 /// - Windows：使用系统文件夹选择对话框；
+/// - Linux：调用 GTK 原生文件夹选择器（GtkFileChooserNative / XDG Portal）；
 /// - 安卓：调用系统原生文件夹选择器（SAF），并把选中的目录解析为真实路径。
 Future<String?> pickMusicFolder(BuildContext context) async {
+  if (Platform.isLinux) {
+    try {
+      final path = await _platformChannel
+          .invokeMethod<String>("pickFolder")
+          .timeout(const Duration(minutes: 5));
+      if (path != null && path.isNotEmpty) return path;
+      return null;
+    } on TimeoutException {
+      showTextOnSnackBar("文件夹选择超时，请重试。");
+      return null;
+    } catch (err, trace) {
+      LOGGER.e("[pickFolder] linux native failed: $err", stackTrace: trace);
+      showTextOnSnackBar("无法打开文件夹选择器：$err");
+      return null;
+    }
+  }
+
   if (Platform.isWindows) {
     try {
       final path = await _platformChannel

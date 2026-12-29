@@ -1,6 +1,6 @@
 # Coriander Player
 
-**平台**：Windows 10/11（`x64`） · Android 5.0+（`arm64-v8a`） ｜ **框架**：Flutter 3.27.4 + Rust + BASS ｜ **设计语言**：Mochi Material 3 Expressive ｜ **许可证**：[GPL-3.0](LICENSE)
+**平台**：Windows 10/11（`x64`） · Linux（`x86_64`） · Android 5.0+（`arm64-v8a`） ｜ **框架**：Flutter 3.27.4 + Rust + BASS ｜ **设计语言**：Mochi Material 3 Expressive ｜ **许可证**：[GPL-3.0](LICENSE)
 
 一套代码同时运行在 Windows 与 Android 上的跨平台本地 / Jellyfin 高解析度音乐播放器：Flutter 负责双端统一的 **Mochi Material 3 Expressive** 界面与 120Hz 交互，Rust 负责音频标签读取与系统集成，Un4seen BASS 负责全格式解码，并为双端提供完整的**实时信号路径可视化**与**位完美独占输出**——Windows 走 **WASAPI 独占**，Android 走 **Direct PCM（含 32-bit 浮点）** 与自研 **USB Audio Host（usbfs 等时 URB，支持 PCM 与 Native DSD / DoP / dCS）直通 USB DAC**。
 
@@ -176,6 +176,22 @@ flutter build windows --release
 # 将 64 位 BASS DLL 复制到 build\windows\x64\runner\Release\BASS\
 # 如需桌面歌词，将 desktop_lyric.exe 放入同级 desktop_lyric\ 目录
 ISCC.exe installer\coriander_player.iss
+```
+
+### 构建 Linux
+```sh
+# Debian / Ubuntu 安装构建依赖
+sudo apt-get install -y clang cmake ninja-build pkg-config \
+  libgtk-3-dev liblzma-dev libasound2-dev
+
+# 将 64 位 Linux BASS .so（libbass.so、libbassflac.so、libbassape.so、
+# libbassdsd.so、libbassmidi.so、libbassmix.so、libbassopus.so、libbasswv.so）
+# 放入 linux/libs/x64/ 目录，随后编译打包：
+flutter pub get
+flutter build linux --release
+./scripts/package_linux.sh
+./scripts/package_linux_deb.sh
+# Wayland 环境下如需回退系统原生标题栏，可设置 CORIANDER_NATIVE_TITLEBAR=1 启动
 ```
 
 ### 构建 Android

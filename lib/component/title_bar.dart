@@ -11,14 +11,20 @@ import 'package:coriander_player/mochi_ui.dart';
 import 'package:coriander_player/page/audios_page.dart'
     show requestAudiosInlineSearch;
 import 'package:coriander_player/play_service/play_service.dart';
+import 'package:coriander_player/utils.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:window_manager/window_manager.dart';
 
-/// 桌面端用 [DragToMoveArea] 支持拖动窗口，安卓端直接返回子组件。
+bool get _useCustomWindowChrome =>
+    isDesktop &&
+    !(Platform.isLinux &&
+        Platform.environment["CORIANDER_NATIVE_TITLEBAR"] == "1");
+
+/// 桌面端用 [DragToMoveArea] 支持拖动窗口，安卓端及启用 Linux 原生标题栏时直接返回子组件。
 Widget dragArea({required Widget child}) {
-  if (!Platform.isWindows) return child;
+  if (!_useCustomWindowChrome) return child;
   return DragToMoveArea(child: child);
 }
 
@@ -206,9 +212,13 @@ class _LiveAudioOutputPill extends StatelessWidget {
       ]),
       builder: (context, _) {
         final snap = playbackService.signalPathSnapshot;
+        final exclusiveFallback =
+            Platform.isLinux ? "ALSA 独占" : "WASAPI 独占";
         final label = snap.outputCardBadge.isNotEmpty
             ? snap.outputCardBadge
-            : (playbackService.exclusiveMode.value ? "WASAPI 独占" : "共享输出");
+            : (playbackService.exclusiveMode.value
+                ? exclusiveFallback
+                : "共享输出");
         final active = snap.isBitPerfect || playbackService.exclusiveMode.value;
         return Tooltip(
           message: "点击查看实时信号路径",
@@ -306,7 +316,7 @@ class _WindowControllsState extends State<WindowControlls> with WindowListener {
   @override
   void initState() {
     super.initState();
-    if (!Platform.isWindows) return;
+    if (!isDesktop) return;
     windowManager.addListener(this);
     windowManager.setPreventClose(true);
     _updateWindowStates();
@@ -357,7 +367,7 @@ class _WindowControllsState extends State<WindowControlls> with WindowListener {
 
   @override
   void dispose() {
-    if (Platform.isWindows) windowManager.removeListener(this);
+    if (isDesktop) windowManager.removeListener(this);
     super.dispose();
   }
 
@@ -395,7 +405,7 @@ class _WindowControllsState extends State<WindowControlls> with WindowListener {
 
   @override
   Widget build(BuildContext context) {
-    if (!Platform.isWindows) return const SizedBox.shrink();
+    if (!_useCustomWindowChrome) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
     return Row(
       mainAxisSize: MainAxisSize.min,

@@ -92,9 +92,16 @@ class AutoTagService {
     int maxFilesPerBatch = 40,
     int maxCommandChars = 20000,
   }) {
+    String parentDirOf(String file) {
+      final slash = file.lastIndexOf('/');
+      final backslash = file.lastIndexOf('\\');
+      final idx = slash > backslash ? slash : backslash;
+      return idx >= 0 ? file.substring(0, idx) : '.';
+    }
+
     final groups = <String, List<String>>{};
     for (final file in paths) {
-      groups.putIfAbsent(p.dirname(file), () => []).add(file);
+      groups.putIfAbsent(parentDirOf(file), () => []).add(file);
     }
     final dirs = groups.keys.toList()..sort();
     final batches = <List<String>>[];
@@ -119,19 +126,67 @@ class AutoTagService {
     return batches;
   }
 
-  /// 解析内置 rsgain.exe 路径（可执行文件目录下的 rsgain\rsgain.exe）。
-  String? resolveRsgainPath() {
-    if (rsgainPathOverride != null && File(rsgainPathOverride!).existsSync()) {
-      return rsgainPathOverride;
+  /// 当前平台是否存在可用的 rsgain 二进制。
+  bool get isAvailable => !Platform.isAndroid && resolveRsgainPath() != null;
+
+  /// 解析 rsgain 路径（纯逻辑辅助，便于单元测试）。
+  @visibleForTesting
+  static String? resolveRsgainPathForPlatform({
+    required bool isWindows,
+    required bool isLinux,
+    required String executablePath,
+    required String currentDir,
+    String? pathEnv,
+    String? overridePath,
+    bool Function(String path)? fileExists,
+  }) {
+    final exists = fileExists ?? (String path) => File(path).existsSync();
+    if (overridePath != null && exists(overridePath)) {
+      return overridePath;
     }
-    final candidates = [
-      p.join(p.dirname(Platform.resolvedExecutable), "rsgain", "rsgain.exe"),
-      p.join(Directory.current.path, "rsgain", "rsgain.exe"),
-    ];
-    for (final candidate in candidates) {
-      if (File(candidate).existsSync()) return candidate;
+    if (isWindows) {
+      final ctx = p.windows;
+      final exeDir = ctx.dirname(executablePath);
+      final candidates = [
+        ctx.join(exeDir, "rsgain", "rsgain.exe"),
+        ctx.join(currentDir, "rsgain", "rsgain.exe"),
+      ];
+      for (final c in candidates) {
+        if (exists(c)) return c;
+      }
+      return null;
+    }
+    if (isLinux) {
+      final ctx = p.posix;
+      final exeDir = ctx.dirname(executablePath);
+      final candidates = <String>[
+        ctx.join(exeDir, "rsgain", "rsgain"),
+        ctx.join(exeDir, "rsgain"),
+        ctx.join(currentDir, "rsgain", "rsgain"),
+      ];
+      if (pathEnv != null && pathEnv.isNotEmpty) {
+        for (final dir in pathEnv.split(":")) {
+          if (dir.trim().isEmpty) continue;
+          candidates.add(ctx.join(dir.trim(), "rsgain"));
+        }
+      }
+      for (final c in candidates) {
+        if (exists(c)) return c;
+      }
     }
     return null;
+  }
+
+  /// 解析内置或系统 PATH 中的 rsgain 路径。
+  String? resolveRsgainPath() {
+    return resolveRsgainPathForPlatform(
+      isWindows: Platform.isWindows,
+      isLinux: Platform.isLinux,
+      executablePath: Platform.resolvedExecutable,
+      currentDir: Directory.current.path,
+      pathEnv: Platform.environment["PATH"],
+      overridePath: rsgainPathOverride,
+    );
   }
 
   /// 扫描本地曲库并后台写入标签。会等待本轮完成（可 await）。
@@ -159,8 +214,10 @@ class AutoTagService {
   Future<void> _runOnce() async {
     final rsgain = resolveRsgainPath();
     if (rsgain == null) {
-      LOGGER.e("[auto tag] rsgain.exe not found");
-      status.value = "未找到内置 rsgain，无法自动写入标签";
+      LOGGER.w("[auto tag] rsgain not found");
+      status.value = Platform.isLinux
+          ? "未检测到 rsgain，跳过自动写入标签"
+          : "未找到内置 rsgain，无法自动写入标签";
       return;
     }
 

@@ -16,13 +16,24 @@ import 'package:path/path.dart' as path;
 const _platformChannel = MethodChannel("coriander_player/platform");
 
 /// 使用系统默认方式打开外部链接。
-/// 安卓端走原生 Intent.ACTION_VIEW（Rust 的 launchInBrowser 仅支持 Windows）。
+/// 安卓端走原生 Intent.ACTION_VIEW；Linux 优先走 Rust xdg-open，失败回退 GTK 平台通道。
 Future<void> openExternalUrl(String url) async {
   if (Platform.isAndroid) {
     try {
       await _platformChannel.invokeMethod("openUrl", {"uri": url});
     } catch (err, trace) {
       LOGGER.w("[openUrl] $err", stackTrace: trace);
+    }
+    return;
+  }
+  if (Platform.isLinux) {
+    final opened = await launchInBrowser(uri: url);
+    if (!opened) {
+      try {
+        await _platformChannel.invokeMethod("openUrl", {"uri": url});
+      } catch (err, trace) {
+        LOGGER.w("[openUrl] linux fallback $err", stackTrace: trace);
+      }
     }
     return;
   }
@@ -82,6 +93,27 @@ ReleaseAsset? pickApkAsset(Release release) {
     }
   }
   return androidFallback ?? fallback;
+}
+
+/// 从 Release 资产中挑选 Linux 安装包（优先 `.AppImage` → `.deb` → `linux` `.tar.gz`）。
+ReleaseAsset? pickLinuxAsset(Release release) {
+  final assets = release.assets ?? const <ReleaseAsset>[];
+  ReleaseAsset? appImage;
+  ReleaseAsset? deb;
+  ReleaseAsset? tarball;
+  for (final asset in assets) {
+    final name = (asset.name ?? "").toLowerCase();
+    if (name.contains("debug")) continue;
+    if (name.endsWith(".appimage")) {
+      appImage ??= asset;
+    } else if (name.endsWith(".deb")) {
+      deb ??= asset;
+    } else if (name.contains("linux") &&
+        (name.endsWith(".tar.gz") || name.endsWith(".tgz"))) {
+      tarball ??= asset;
+    }
+  }
+  return appImage ?? deb ?? tarball;
 }
 
 /// 构造 Inno Setup 覆盖安装参数：静默安装、自动关闭占用文件的旧应用。
@@ -315,12 +347,30 @@ class _NewestUpdateViewState extends State<NewestUpdateView> {
   Future<void> _downloadAndInstall() async {
     if (_busy) return;
     final isAndroid = Platform.isAndroid;
-    final asset =
-        isAndroid ? pickApkAsset(release) : pickInstallerAsset(release);
+    final isLinux = Platform.isLinux;
+    final asset = isAndroid
+        ? pickApkAsset(release)
+        : isLinux
+            ? pickLinuxAsset(release)
+            : pickInstallerAsset(release);
     final url = asset?.browserDownloadUrl;
     if (asset == null || url == null || url.isEmpty) {
       setState(() {
-        _error = isAndroid ? "该版本未找到安卓安装包" : "该版本未找到 Windows 安装包";
+        _error = isAndroid
+            ? "该版本未找到安卓安装包"
+            : isLinux
+                ? "该版本未找到 Linux 安装包"
+                : "该版本未找到 Windows 安装包";
+      });
+      return;
+    }
+
+    if (isLinux) {
+      await openExternalUrl(url);
+      if (!mounted) return;
+      setState(() {
+        _error = null;
+        _status = "已在系统浏览器中打开 Linux 安装包下载链接。下载完成后解压或安装即可覆盖升级。";
       });
       return;
     }
@@ -517,7 +567,9 @@ class _NewestUpdateViewState extends State<NewestUpdateView> {
                         icon: const Icon(Symbols.download),
                         label: Text(_busy
                             ? "下载中…"
-                            : (Platform.isAndroid ? "前往下载" : "获取更新")),
+                            : (Platform.isAndroid || Platform.isLinux
+                                ? "前往下载"
+                                : "获取更新")),
                       ),
                     ],
                   ),

@@ -82,10 +82,40 @@ fn _read_fonts_in_folder(path: &Path, result: &mut Vec<InstalledFont>) -> anyhow
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+fn _read_fonts_recursive(path: &Path, depth: u8, result: &mut Vec<InstalledFont>) {
+    if depth == 0 || !path.is_dir() {
+        return;
+    }
+    let _ = _read_fonts_in_folder(path, result);
+    if let Ok(entries) = read_dir(path) {
+        for entry in entries.flatten() {
+            let child = entry.path();
+            if child.is_dir() {
+                _read_fonts_recursive(&child, depth - 1, result);
+            }
+        }
+    }
+}
+
 fn _get_installed_fonts() -> Result<Vec<InstalledFont>, anyhow::Error> {
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
     {
-        // 非 Windows 平台暂不枚举系统字体
+        let mut installed_fonts: Vec<InstalledFont> = vec![];
+        _read_fonts_recursive(Path::new("/usr/share/fonts"), 4, &mut installed_fonts);
+        _read_fonts_recursive(Path::new("/usr/local/share/fonts"), 4, &mut installed_fonts);
+        if let Ok(home) = env::var("HOME") {
+            let user_fonts = PathBuf::from(&home).join(".local/share/fonts");
+            _read_fonts_recursive(&user_fonts, 4, &mut installed_fonts);
+            let legacy_fonts = PathBuf::from(home).join(".fonts");
+            _read_fonts_recursive(&legacy_fonts, 4, &mut installed_fonts);
+        }
+        Ok(installed_fonts)
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        // 其他非桌面平台暂不枚举系统字体
         Ok(vec![])
     }
 

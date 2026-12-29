@@ -15,10 +15,11 @@ class CustomBackgroundControl extends StatelessWidget {
   const CustomBackgroundControl({super.key});
 
   Future<void> _pickImage() async {
-    if (!Platform.isAndroid && !Platform.isWindows) return;
-    // 双端统一走原生平台通道：
+    if (!Platform.isAndroid && !isDesktop) return;
+    // 跨平台统一走原生平台通道：
     // - Android：系统图片选择器并复制到应用私有目录；
-    // - Windows：主 Win32 STA 线程 IFileOpenDialog（规避 Dart 线程 MTA COM 冲突）。
+    // - Windows：主 Win32 STA 线程 IFileOpenDialog（规避 Dart 线程 MTA COM 冲突）；
+    // - Linux：GTK 原生图片选择器（GtkFileChooserNative / XDG Portal）。
     try {
       final path = await _platformChannel
           .invokeMethod<String>("pickImage")

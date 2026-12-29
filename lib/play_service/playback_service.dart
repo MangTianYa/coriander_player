@@ -410,13 +410,20 @@ class PlaybackService extends ChangeNotifier {
     final np = nowPlaying;
     final usbStats = _player.usbTransportStats;
     final liveDpStatus = _player.directPcmStatus ?? directPcmStatus.value;
-    final winOut =
-        Platform.isWindows ? _player.windowsOutputInfo : const WindowsOutputInfo();
+    final winOut = Platform.isWindows
+        ? _player.windowsOutputInfo
+        : const WindowsOutputInfo();
+    final linuxOut = Platform.isLinux
+        ? _player.linuxOutputInfo
+        : const LinuxOutputInfo();
     final effectiveMixRate = Platform.isWindows && winOut.mixRate > 0
         ? winOut.mixRate
-        : _player.sharedOutputMixRate;
+        : (Platform.isLinux && linuxOut.rate > 0
+            ? linuxOut.rate
+            : _player.sharedOutputMixRate);
     return buildSignalPathSnapshot(
       isAndroid: Platform.isAndroid,
+      isLinux: Platform.isLinux,
       nowPlaying: np == null
           ? null
           : SignalPathTrackInfo(
@@ -454,6 +461,12 @@ class PlaybackService extends ChangeNotifier {
       windowsWasapiFormat: winOut.wasapiFormat,
       windowsBufferMs: winOut.bufferMs,
       windowsDeviceName: winOut.deviceName,
+      linuxOutputRate: linuxOut.rate,
+      linuxOutputChannels: linuxOut.channels,
+      linuxBufferMs: linuxOut.bufferMs,
+      linuxDeviceName: linuxOut.deviceName,
+      linuxDriver: linuxOut.driver,
+      linuxAlsaExclusive: linuxOut.isAlsaExclusive,
     );
   }
 

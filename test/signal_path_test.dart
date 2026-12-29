@@ -404,5 +404,103 @@ void main() {
       expect(_fieldValue(snap.outputFields, "输出格式"), "24 位整型 PCM");
       expect(_fieldValue(snap.outputFields, "缓冲区水位"), "50 ms");
     });
+
+    test("Linux PipeWire shared mode reports device and resampling", () {
+      final audio = _makeAudio(
+        path: "/home/user/Music/hi_res.flac",
+        sampleRate: 96000,
+        bitrate: 3200,
+      );
+      final snap = buildSignalPathSnapshot(
+        isAndroid: false,
+        isLinux: true,
+        nowPlaying: audio,
+        sourceFormat: const BassSourceFormat(
+          freq: 96000,
+          chans: 2,
+          origBits: 24,
+          ctype: 0x10900,
+        ),
+        streamLoaded: true,
+        exclusiveMode: false,
+        androidOutput: AndroidAudioOutput.aaudio,
+        usbStatus: null,
+        usbUsesDigitalVolume: false,
+        usbExclusiveOpened: false,
+        directPcmStatus: null,
+        directPcmTrackFallback: false,
+        sharedOutputRate: 0,
+        sharedMixRate: 48000,
+        sharedOutputDeviceName: "",
+        wasapiOutputRate: 0,
+        wasapiOutputChannels: 0,
+        volumeBalanceEnabled: false,
+        volumeBalanceBypassed: false,
+        balanceGainDb: null,
+        volumeDsp: 1.0,
+        duckGain: 1.0,
+        linuxOutputRate: 48000,
+        linuxOutputChannels: 2,
+        linuxBufferMs: 20,
+        linuxDeviceName: "PipeWire Sound Server",
+        linuxDriver: "default",
+      );
+
+      expect(snap.outputName, "Linux 共享输出 (PipeWire)");
+      expect(snap.outputCardBadge, "PipeWire");
+      expect(snap.outputSampleRateLabel, "48 kHz");
+      expect(snap.isBitPerfect, isFalse);
+      expect(_fieldValue(snap.resampleFields, "插值算法"), "PipeWire 混音器重采样");
+      expect(_fieldValue(snap.outputFields, "缓冲区水位"), "20 ms");
+    });
+
+    test("Linux ALSA hardware direct mode marks bit-perfect when untouched", () {
+      final audio = _makeAudio(
+        path: "/home/user/Music/master.flac",
+        sampleRate: 96000,
+        bitrate: 3200,
+      );
+      final snap = buildSignalPathSnapshot(
+        isAndroid: false,
+        isLinux: true,
+        nowPlaying: audio,
+        sourceFormat: const BassSourceFormat(
+          freq: 96000,
+          chans: 2,
+          origBits: 24,
+          ctype: 0x10900,
+        ),
+        streamLoaded: true,
+        exclusiveMode: true,
+        androidOutput: AndroidAudioOutput.aaudio,
+        usbStatus: null,
+        usbUsesDigitalVolume: false,
+        usbExclusiveOpened: false,
+        directPcmStatus: null,
+        directPcmTrackFallback: false,
+        sharedOutputRate: 0,
+        sharedMixRate: 48000,
+        sharedOutputDeviceName: "",
+        wasapiOutputRate: 0,
+        wasapiOutputChannels: 0,
+        volumeBalanceEnabled: false,
+        volumeBalanceBypassed: false,
+        balanceGainDb: null,
+        volumeDsp: 1.0,
+        duckGain: 1.0,
+        linuxOutputRate: 96000,
+        linuxOutputChannels: 2,
+        linuxBufferMs: 12,
+        linuxDeviceName: "USB Audio DAC",
+        linuxDriver: "hw:1,0",
+        linuxAlsaExclusive: true,
+      );
+
+      expect(snap.outputName, "ALSA 硬件直通");
+      expect(snap.isBitPerfect, isTrue);
+      expect(snap.outputCardBadge, "位完美");
+      expect(snap.dspActive, isFalse);
+      expect(_fieldValue(snap.outputFields, "输出设备"), "USB Audio DAC");
+    });
   });
 }

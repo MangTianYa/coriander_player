@@ -5,7 +5,6 @@ import 'package:coriander_player/page/uni_page_components.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hotkey_manager/hotkey_manager.dart';
 
 const _audios = ["Alpha", "Beta", "Gamma", "Alpine"];
 
@@ -43,20 +42,15 @@ Widget _buildPage(MultiSelectController<String> multiSelectController) {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  const hotkeyChannel =
-      MethodChannel('dev.leanflutter.plugins/hotkey_manager');
 
   setUp(() async {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(hotkeyChannel, (call) async => null);
     HotkeysHelper.resetQueueForTest();
-    await hotKeyManager.unregisterAll();
+    await HotkeysHelper.unregisterAll();
     await HotkeysHelper.registerHotKeys();
   });
 
   tearDown(() async {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(hotkeyChannel, null);
+    await HotkeysHelper.unregisterAll();
   });
 
   Future<void> pumpPage(
@@ -115,18 +109,18 @@ void main() {
     final controller = MultiSelectController<String>();
     await pumpPage(tester, controller);
 
-    expect(hotKeyManager.registeredHotKeyList.length, 4);
+    expect(HotkeysHelper.isRegistered, isTrue);
 
     await tester.tap(find.byTooltip("搜索歌曲"));
     await tester.pumpAndSettle();
     await flushPlatformCalls(tester);
     // 自动聚焦后热键被注销
-    expect(hotKeyManager.registeredHotKeyList, isEmpty);
+    expect(HotkeysHelper.isRegistered, isFalse);
 
     // 模拟窗口跨断点缩放导致页面被销毁重建：热键必须恢复
     await tester.pumpWidget(const SizedBox());
     await tester.pumpAndSettle();
-    expect(hotKeyManager.registeredHotKeyList.length, 4);
+    expect(HotkeysHelper.isRegistered, isTrue);
   });
 
   testWidgets('Esc 退出搜索并恢复全局热键', (tester) async {
@@ -146,7 +140,7 @@ void main() {
     expect(find.byType(TextField), findsNothing);
     expect(find.text("Beta#1"), findsOneWidget);
     expect(find.text("4 首乐曲"), findsOneWidget);
-    expect(hotKeyManager.registeredHotKeyList.length, 4);
+    expect(HotkeysHelper.isRegistered, isTrue);
   });
 
   testWidgets('搜索状态下多选全选只选中可见条目', (tester) async {

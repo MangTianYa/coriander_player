@@ -10,6 +10,9 @@ import 'package:flutter/scheduler.dart';
 import 'package:logger/logger.dart';
 import 'package:pinyin/pinyin.dart';
 
+/// 是否为桌面平台（Windows 或 Linux）。
+bool get isDesktop => Platform.isWindows || Platform.isLinux;
+
 extension StringHMMSS on Duration {
   /// Returns a string with hours, minutes, seconds,
   /// in the following format: H:MM:SS
