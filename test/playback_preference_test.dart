@@ -75,4 +75,18 @@ void main() {
         AndroidAudioOutput.direct);
     expect(AndroidAudioOutput.direct.label, 'Direct');
   });
+
+  test('linuxAlsaDevice 序列化往返与旧版默认空串', () {
+    final pref = PlaybackPreference(PlayMode.forward, 1.0,
+        linuxAlsaDevice: 'hw:2,0');
+    final map = pref.toMap();
+    expect(map['linuxAlsaDevice'], 'hw:2,0');
+    expect(PlaybackPreference.fromMap(map).linuxAlsaDevice, 'hw:2,0');
+
+    final legacy = PlaybackPreference.fromMap({
+      'playMode': 'forward',
+      'volumeDsp': 1,
+    });
+    expect(legacy.linuxAlsaDevice, '');
+  });
 }

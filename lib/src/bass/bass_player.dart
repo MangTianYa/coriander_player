@@ -151,6 +151,7 @@ class LinuxOutputInfo {
     this.driver = "",
     this.isAlsaExclusive = false,
     this.deviceIndex = -1,
+    this.soundServer = "",
   });
 
   final int rate;
@@ -160,6 +161,58 @@ class LinuxOutputInfo {
   final String driver;
   final bool isAlsaExclusive;
   final int deviceIndex;
+
+  /// 当前 Linux 共享音频服务类型（`"PipeWire"` / `"PulseAudio"` / `"ALSA"`）。
+  final String soundServer;
+}
+
+/// 根据用户偏好与硬件类型从 Linux 设备列表中挑选目标 ALSA 硬件直通设备（纯逻辑，便于单测）。
+///
+/// 优先级：
+/// 1. 用户在设置页明确指定的 `preferredDriver`（如 `"hw:2,0"`）；
+/// 2. 自动模式优先 USB Audio DAC，其次非 HDMI/DP 的模拟硬件设备，最后回退首个硬件设备。
+LinuxAudioDevice? selectLinuxAlsaDevice(
+  List<LinuxAudioDevice> devices, {
+  String preferredDriver = "",
+}) {
+  final hw = devices.where((d) => d.isAlsaHardware).toList();
+  if (hw.isEmpty) return null;
+  final pref = preferredDriver.trim().toLowerCase();
+  if (pref.isNotEmpty) {
+    for (final d in hw) {
+      if (d.driver.toLowerCase() == pref) return d;
+    }
+  }
+  for (final d in hw) {
+    if (d.name.toLowerCase().contains("usb")) return d;
+  }
+  for (final d in hw) {
+    final lower = d.name.toLowerCase();
+    if (!lower.contains("hdmi") && !lower.contains("displayport")) {
+      return d;
+    }
+  }
+  return hw.first;
+}
+
+/// 检测 Linux 运行时音频服务（PipeWire / PulseAudio / ALSA）。
+///
+/// 通过 `$XDG_RUNTIME_DIR` 下的 Unix socket 存在性判断，零子进程开销。
+String detectLinuxSoundServer({
+  String? xdgRuntimeDir,
+  bool Function(String path)? pathExists,
+}) {
+  final exists = pathExists ??
+      (String p) =>
+          FileSystemEntity.typeSync(p, followLinks: true) !=
+          FileSystemEntityType.notFound;
+  final runtimeDir =
+      (xdgRuntimeDir ?? Platform.environment["XDG_RUNTIME_DIR"] ?? "").trim();
+  if (runtimeDir.isNotEmpty) {
+    if (exists("$runtimeDir/pipewire-0")) return "PipeWire";
+    if (exists("$runtimeDir/pulse/native")) return "PulseAudio";
+  }
+  return "ALSA";
 }
 
 /// 当前解码通道的原始音频格式信息（供「信号路径」面板实时展示）。
@@ -253,6 +306,32 @@ class BassPlayer {
   /// Linux ALSA 硬件直通设备索引（>0 表示选中了特定 `hw:` 设备；-1 表示默认共享输出）。
   int _linuxAlsaDeviceIndex = -1;
   int _linuxOutputRate = 0;
+
+  /// 最近一次向 ALSA 硬件设备请求的采样率（避免定频 DAC 在切歌时反复无效重载）。
+  int _linuxLastRequestedRate = 0;
+
+  /// 用户指定的首选 ALSA 硬件驱动名（如 `"hw:2,0"`；空串表示自动优先 USB DAC）。
+  String _linuxPreferredAlsaDriver = "";
+
+  /// 检测到的 Linux 共享音频服务名（`"PipeWire"` / `"PulseAudio"` / `"ALSA"`）。
+  late final String _linuxSoundServer =
+      Platform.isLinux ? detectLinuxSoundServer() : "";
+
+  String get linuxPreferredAlsaDriver => _linuxPreferredAlsaDriver;
+
+  /// 读取当前已初始化的 Linux BASS 输出实际采样率（Hz）。
+  int _readActualBassFreq(int fallback) {
+    final binfo = ffi.calloc<BASS.BASS_INFO>();
+    try {
+      if (_bass.BASS_GetInfo(binfo) != 0 && binfo.ref.freq > 0) {
+        return binfo.ref.freq;
+      }
+    } catch (_) {
+    } finally {
+      ffi.calloc.free(binfo);
+    }
+    return fallback;
+  }
 
   /// 安卓 USB 独占输出（位完美）的 native 封装；仅 Android 加载，缺失时为 null。
   AndroidUsbExclusiveOutput? _usbExclusive;
@@ -590,13 +669,13 @@ class BassPlayer {
         if (code == BASS.BASS_ERROR_ALREADY) {
           _bass.BASS_Free();
           if (_bass.BASS_Init(dev, freq, flags, ffi.nullptr, ffi.nullptr) != 0) {
-            _linuxOutputRate = freq;
+            _linuxOutputRate = _readActualBassFreq(freq);
             return;
           }
         }
         throw FormatException("Linux BASS_Init 失败（设备 $dev，错误码 ${_bass.BASS_ErrorGetCode()}）。");
       }
-      _linuxOutputRate = freq;
+      _linuxOutputRate = _readActualBassFreq(freq);
       return;
     }
     if (_bass.BASS_Init(
@@ -1361,6 +1440,21 @@ class BassPlayer {
       }
     }
 
+    // Linux ALSA 硬件直通：切歌时自动随动源曲目采样率（定频 DAC 自动去重不重复重载）。
+    if (handle != 0 &&
+        Platform.isLinux &&
+        exclusiveMode &&
+        _linuxAlsaDeviceIndex > 0) {
+      final trackFreq = _channelFormat(handle).freq;
+      if (trackFreq > 0 &&
+          trackFreq != _linuxOutputRate &&
+          trackFreq != _linuxLastRequestedRate) {
+        _bass.BASS_StreamFree(handle);
+        _reinitLinuxAlsaForRate(trackFreq);
+        handle = isUrl ? createUrlStream() : createLocalStream();
+      }
+    }
+
     if (handle != 0) {
       _fstream = handle;
       _fPath = path;
@@ -1497,6 +1591,29 @@ class BassPlayer {
       if (target != _sharedOutputRate) {
         _bass.BASS_StreamFree(handle);
         _reinitSharedOutput(target);
+        final retry = await createUrlStreamAsync();
+        handle = retry.$1;
+        errorCode = retry.$2;
+        if (generation != _loadGeneration) {
+          if (handle != 0) {
+            _bass.BASS_StreamFree(handle);
+          }
+          return;
+        }
+      }
+    }
+
+    // Linux ALSA 硬件直通：网络流切歌时同样自动随动源曲目采样率。
+    if (handle != 0 &&
+        Platform.isLinux &&
+        exclusiveMode &&
+        _linuxAlsaDeviceIndex > 0) {
+      final trackFreq = _channelFormat(handle).freq;
+      if (trackFreq > 0 &&
+          trackFreq != _linuxOutputRate &&
+          trackFreq != _linuxLastRequestedRate) {
+        _bass.BASS_StreamFree(handle);
+        _reinitLinuxAlsaForRate(trackFreq);
         final retry = await createUrlStreamAsync();
         handle = retry.$1;
         errorCode = retry.$2;
@@ -1953,12 +2070,134 @@ class BassPlayer {
       driver: driver,
       isAlsaExclusive: exclusiveMode && _linuxAlsaDeviceIndex > 0,
       deviceIndex: devIdx,
+      soundServer: _linuxSoundServer,
     );
   }
 
+  /// 更新 Linux 首选 ALSA 硬件设备驱动名（空串 = 自动优先 USB DAC）。
+  ///
+  /// 若当前已处于 ALSA 独占模式，立即热切换到新设备并续播。
+  Future<bool> setLinuxPreferredAlsaDriver(String driver) async {
+    _linuxPreferredAlsaDriver = driver.trim();
+    if (!Platform.isLinux || !exclusiveMode) return true;
+    return _switchLinuxAlsaExclusiveDevice();
+  }
+
+  /// Linux ALSA 独占模式下按新曲目采样率重新初始化硬件设备。
+  void _reinitLinuxAlsaForRate(int targetRate) {
+    if (!Platform.isLinux || !exclusiveMode || _linuxAlsaDeviceIndex <= 0) {
+      return;
+    }
+    _linuxLastRequestedRate = targetRate;
+    try {
+      _bass.BASS_Free();
+    } catch (_) {}
+    try {
+      _bassInit(
+        linuxDevice: _linuxAlsaDeviceIndex,
+        linuxFreq: targetRate,
+        linuxForceFreq: true,
+      );
+      LOGGER.i(
+        "[linux alsa rate] requested=$targetRate Hz, actual=$_linuxOutputRate Hz (dev $_linuxAlsaDeviceIndex)",
+      );
+    } catch (err) {
+      LOGGER.w(
+          "[linux alsa rate] switch to $targetRate Hz failed: $err, falling back to 48kHz");
+      try {
+        _bassInit(
+          linuxDevice: _linuxAlsaDeviceIndex,
+          linuxFreq: 48000,
+          linuxForceFreq: false,
+        );
+      } catch (err2) {
+        LOGGER.e(
+            "[linux alsa rate] fallback failed: $err2, reverting to shared");
+        _linuxAlsaDeviceIndex = -1;
+        _linuxLastRequestedRate = 0;
+        exclusiveMode = false;
+        try {
+          _bassInit();
+        } catch (_) {}
+      }
+    }
+  }
+
+  /// 已在 ALSA 独占模式下热切换目标硬件设备。
+  Future<bool> _switchLinuxAlsaExclusiveDevice() async {
+    final target = selectLinuxAlsaDevice(
+      listLinuxAudioDevices(),
+      preferredDriver: _linuxPreferredAlsaDriver,
+    );
+    if (target == null) {
+      showTextOnSnackBar("未检测到可用的 ALSA 硬件直通设备");
+      return false;
+    }
+    if (target.index == _linuxAlsaDeviceIndex) return true;
+
+    final lastPath = _fPath;
+    final lastUrl = _fIsUrl;
+    final lastPos = position;
+    final wasPlaying = playerState == PlayerState.playing ||
+        playerState == PlayerState.stalled;
+    final srcRate = currentSourceFormat?.freq ?? 48000;
+    final prevIdx = _linuxAlsaDeviceIndex;
+
+    try {
+      _positionUpdater?.cancel();
+      _positionUpdater = null;
+      if (_fstream != null) {
+        freeFStream();
+        _fstream = null;
+      }
+      _bass.BASS_Free();
+      _linuxAlsaDeviceIndex = target.index;
+      _linuxLastRequestedRate = srcRate > 0 ? srcRate : 48000;
+      _bassInit(
+        linuxDevice: target.index,
+        linuxFreq: _linuxLastRequestedRate,
+        linuxForceFreq: true,
+      );
+      if (lastPath != null) {
+        setSource(lastPath, isUrl: lastUrl);
+        setVolumeDsp(AppPreference.instance.playbackPref.volumeDsp);
+        if (lastPos > 0) seek(lastPos);
+        if (wasPlaying) start();
+      }
+      showTextOnSnackBar("已切换 ALSA 硬件直通：${target.name}");
+      return true;
+    } catch (err, trace) {
+      LOGGER.e("[linux alsa switch] failed: $err", stackTrace: trace);
+      _linuxAlsaDeviceIndex = prevIdx;
+      try {
+        _bass.BASS_Free();
+      } catch (_) {}
+      try {
+        if (prevIdx > 0) {
+          _bassInit(
+            linuxDevice: prevIdx,
+            linuxFreq: srcRate,
+            linuxForceFreq: true,
+          );
+        } else {
+          exclusiveMode = false;
+          _bassInit();
+        }
+        if (lastPath != null) {
+          setSource(lastPath, isUrl: lastUrl);
+          setVolumeDsp(AppPreference.instance.playbackPref.volumeDsp);
+          if (lastPos > 0) seek(lastPos);
+          if (wasPlaying) start();
+        }
+      } catch (_) {}
+      showTextOnSnackBar("无法切换到 ${target.name}（可能正被系统占用）");
+      return false;
+    }
+  }
+
   /// Linux ALSA 硬件直通独占切换：
-  /// 开启时查找可用 ALSA 硬件设备（`hw:`），按当前曲目采样率重新初始化 BASS；
-  /// 关闭或失败时切回默认共享输出（PipeWire / PulseAudio / ALSA default）。
+  /// 开启时按用户偏好（或自动优先 USB DAC）选取 ALSA 硬件设备（`hw:`），
+  /// 按当前曲目采样率重新初始化 BASS；关闭或失败时切回默认共享输出。
   Future<bool> _useLinuxAlsaExclusiveMode(bool exclusive) async {
     final prevExclusive = exclusiveMode;
     if (prevExclusive == exclusive) return true;
@@ -1971,13 +2210,14 @@ class BassPlayer {
     final srcRate = currentSourceFormat?.freq ?? 48000;
 
     if (exclusive) {
-      final hwDevices =
-          listLinuxAudioDevices().where((d) => d.isAlsaHardware).toList();
-      if (hwDevices.isEmpty) {
+      final target = selectLinuxAlsaDevice(
+        listLinuxAudioDevices(),
+        preferredDriver: _linuxPreferredAlsaDriver,
+      );
+      if (target == null) {
         showTextOnSnackBar("未检测到可用的 ALSA 硬件直通设备，保持系统共享输出");
         return false;
       }
-      final target = hwDevices.first;
       try {
         _positionUpdater?.cancel();
         _positionUpdater = null;
@@ -1987,10 +2227,11 @@ class BassPlayer {
         }
         _bass.BASS_Free();
         _linuxAlsaDeviceIndex = target.index;
+        _linuxLastRequestedRate = srcRate > 0 ? srcRate : 48000;
         exclusiveMode = true;
         _bassInit(
           linuxDevice: target.index,
-          linuxFreq: srcRate > 0 ? srcRate : 48000,
+          linuxFreq: _linuxLastRequestedRate,
           linuxForceFreq: true,
         );
         if (lastPath != null) {
@@ -2004,6 +2245,7 @@ class BassPlayer {
       } catch (err, trace) {
         LOGGER.e("[linux alsa exclusive] failed: $err", stackTrace: trace);
         _linuxAlsaDeviceIndex = -1;
+        _linuxLastRequestedRate = 0;
         exclusiveMode = false;
         try {
           _bass.BASS_Free();
@@ -2032,6 +2274,7 @@ class BassPlayer {
       }
       _bass.BASS_Free();
       _linuxAlsaDeviceIndex = -1;
+      _linuxLastRequestedRate = 0;
       exclusiveMode = false;
       _bassInit();
       if (lastPath != null) {

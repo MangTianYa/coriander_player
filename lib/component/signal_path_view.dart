@@ -12,6 +12,7 @@ import 'package:material_symbols_icons/symbols.dart';
 Listenable _signalPathListenable(PlaybackService ps) => Listenable.merge([
       ps,
       ps.exclusiveMode,
+      ps.linuxAlsaDevice,
       ps.usbStatus,
       ps.directPcmStatus,
       ps.androidOutput,

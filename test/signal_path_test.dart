@@ -502,5 +502,131 @@ void main() {
       expect(snap.dspActive, isFalse);
       expect(_fieldValue(snap.outputFields, "输出设备"), "USB Audio DAC");
     });
+
+    test("Linux generic Default device uses detected PipeWire soundServer", () {
+      final audio = _makeAudio(
+        path: "/home/user/Music/song.flac",
+        sampleRate: 44100,
+        bitrate: 900,
+      );
+      final snap = buildSignalPathSnapshot(
+        isAndroid: false,
+        isLinux: true,
+        nowPlaying: audio,
+        sourceFormat: const BassSourceFormat(
+          freq: 44100,
+          chans: 2,
+          origBits: 16,
+          ctype: 0x10900,
+        ),
+        streamLoaded: true,
+        exclusiveMode: false,
+        androidOutput: AndroidAudioOutput.aaudio,
+        usbStatus: null,
+        usbUsesDigitalVolume: false,
+        usbExclusiveOpened: false,
+        directPcmStatus: null,
+        directPcmTrackFallback: false,
+        sharedOutputRate: 0,
+        sharedMixRate: 48000,
+        sharedOutputDeviceName: "",
+        wasapiOutputRate: 0,
+        wasapiOutputChannels: 0,
+        volumeBalanceEnabled: false,
+        volumeBalanceBypassed: false,
+        balanceGainDb: null,
+        volumeDsp: 1.0,
+        duckGain: 1.0,
+        linuxOutputRate: 48000,
+        linuxOutputChannels: 2,
+        linuxBufferMs: 32,
+        linuxDeviceName: "Default",
+        linuxDriver: "default",
+        linuxSoundServer: "PipeWire",
+      );
+
+      expect(snap.outputName, "Linux 共享输出 (PipeWire)");
+      expect(snap.outputCardBadge, "PipeWire");
+      expect(_fieldValue(snap.outputFields, "输出设备"), "PipeWire 默认设备");
+      expect(_fieldValue(snap.resampleFields, "插值算法"), "PipeWire 混音器重采样");
+    });
+
+    test("selectLinuxAlsaDevice honors preference and prefers USB DAC in auto",
+        () {
+      const devices = [
+        LinuxAudioDevice(
+          index: 1,
+          name: "Default",
+          driver: "default",
+          isDefault: true,
+          isAlsaHardware: false,
+        ),
+        LinuxAudioDevice(
+          index: 2,
+          name: "HDA Intel PCH: ALC3254 Analog",
+          driver: "hw:0,0",
+          isDefault: false,
+          isAlsaHardware: true,
+        ),
+        LinuxAudioDevice(
+          index: 3,
+          name: "HDA NVidia: HDMI 0",
+          driver: "hw:1,3",
+          isDefault: false,
+          isAlsaHardware: true,
+        ),
+        LinuxAudioDevice(
+          index: 10,
+          name: "AB13X USB Audio: USB Audio",
+          driver: "hw:2,0",
+          isDefault: false,
+          isAlsaHardware: true,
+        ),
+      ];
+
+      // Auto prefers USB DAC
+      expect(selectLinuxAlsaDevice(devices)?.driver, "hw:2,0");
+      // Explicit preference overrides auto
+      expect(
+        selectLinuxAlsaDevice(devices, preferredDriver: "hw:1,3")?.driver,
+        "hw:1,3",
+      );
+      // Without USB DAC, auto prefers analog over HDMI
+      expect(
+        selectLinuxAlsaDevice(devices.sublist(0, 3))?.driver,
+        "hw:0,0",
+      );
+      // Only HDMI left -> picks HDMI
+      expect(
+        selectLinuxAlsaDevice([devices[0], devices[2]])?.driver,
+        "hw:1,3",
+      );
+      // No hardware devices -> null
+      expect(selectLinuxAlsaDevice([devices[0]]), isNull);
+    });
+
+    test("detectLinuxSoundServer detects PipeWire, PulseAudio, and ALSA", () {
+      expect(
+        detectLinuxSoundServer(
+          xdgRuntimeDir: "/run/user/1000",
+          pathExists: (p) => p == "/run/user/1000/pipewire-0",
+        ),
+        "PipeWire",
+      );
+      expect(
+        detectLinuxSoundServer(
+          xdgRuntimeDir: "/run/user/1000",
+          pathExists: (p) => p == "/run/user/1000/pulse/native",
+        ),
+        "PulseAudio",
+      );
+      expect(
+        detectLinuxSoundServer(
+          xdgRuntimeDir: "/run/user/1000",
+          pathExists: (_) => false,
+        ),
+        "ALSA",
+      );
+    });
   });
 }

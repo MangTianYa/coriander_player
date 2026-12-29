@@ -300,6 +300,132 @@ class UsbDigitalVolumeControl extends StatelessWidget {
   }
 }
 
+/// Linux ALSA 硬件直通独占输出与硬件设备选择器（支持 USB DAC / 模拟声卡 / HDMI）。
+class LinuxAudioOutputControl extends StatefulWidget {
+  const LinuxAudioOutputControl({super.key});
+
+  @override
+  State<LinuxAudioOutputControl> createState() =>
+      _LinuxAudioOutputControlState();
+}
+
+class _LinuxAudioOutputControlState extends State<LinuxAudioOutputControl> {
+  final playbackService = PlayService.instance.playbackService;
+  late List<LinuxAudioDevice> _devices;
+
+  @override
+  void initState() {
+    super.initState();
+    _devices = playbackService.listLinuxHardwareDevices();
+  }
+
+  void _refreshDevices() {
+    setState(() {
+      _devices = playbackService.listLinuxHardwareDevices();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        playbackService,
+        playbackService.exclusiveMode,
+        playbackService.linuxAlsaDevice,
+      ]),
+      builder: (context, _) {
+        final exclusive = playbackService.exclusiveMode.value;
+        final selected = playbackService.linuxAlsaDevice.value;
+        final info = playbackService.linuxOutputInfo;
+        final validSelected = selected.isEmpty ||
+                _devices.any((d) => d.driver == selected)
+            ? selected
+            : "";
+
+        final exclusiveSubtitle = exclusive
+            ? "当前直通：${info.deviceName.isNotEmpty ? info.deviceName : info.driver}"
+                "${info.rate > 0 ? " · ${(info.rate / 1000).toStringAsFixed(info.rate % 1000 == 0 ? 0 : 1)} kHz" : ""}"
+                "（切歌自动随动硬件采样率）"
+            : "绕过 ${info.soundServer.isNotEmpty ? info.soundServer : "系统"} 混音器直连 ALSA 硬件设备（降低延迟与 CPU）";
+
+        return Column(
+          children: [
+            SettingsTile(
+              description: "ALSA 硬件直通独占",
+              subtitle: exclusiveSubtitle,
+              action: MochiSwitch(
+                value: exclusive,
+                onChanged: (value) async {
+                  await playbackService.useExclusiveMode(value);
+                  if (mounted) _refreshDevices();
+                },
+              ),
+            ),
+            Divider(
+              height: 1.0,
+              thickness: 1.0,
+              indent: 16.0,
+              endIndent: 16.0,
+              color: MochiTokens.dividerColor(scheme),
+            ),
+            SettingsTile(
+              description: "ALSA 独占输出设备",
+              subtitle: _devices.isEmpty
+                  ? "未检测到可用的 ALSA 硬件设备"
+                  : "自动模式优先外接 USB DAC，可手动指定声卡或 HDMI 音频输出",
+              action: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: "刷新设备列表",
+                    onPressed: _refreshDevices,
+                    icon: const Icon(Symbols.refresh, size: 19.0),
+                  ),
+                  const SizedBox(width: 4.0),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 260.0),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        isExpanded: true,
+                        value: validSelected,
+                        borderRadius: BorderRadius.circular(14.0),
+                        items: [
+                          const DropdownMenuItem<String>(
+                            value: "",
+                            child: Text(
+                              "自动（优先 USB DAC）",
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          for (final d in _devices)
+                            DropdownMenuItem<String>(
+                              value: d.driver,
+                              child: Text(
+                                "${d.name} (${d.driver})",
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged: _devices.isEmpty
+                            ? null
+                            : (val) async {
+                                if (val == null) return;
+                                await playbackService.setLinuxAlsaDevice(val);
+                              },
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
 class ReplayGainTagControl extends StatefulWidget {
   const ReplayGainTagControl({super.key});
 

@@ -307,6 +307,7 @@ SignalPathSnapshot buildSignalPathSnapshot({
   String linuxDeviceName = "",
   String linuxDriver = "",
   bool linuxAlsaExclusive = false,
+  String linuxSoundServer = "",
 }) {
   final versionText = [
     if (bassVersion.isNotEmpty) "BASS $bassVersion",
@@ -668,12 +669,14 @@ SignalPathSnapshot buildSignalPathSnapshot({
         ? "PipeWire"
         : (lowerName.contains("pulse") || lowerDriver.contains("pulse"))
             ? "PulseAudio"
-            : "ALSA";
+            : (linuxSoundServer.isNotEmpty ? linuxSoundServer : "ALSA");
     outputModeShort = "$backendName 共享";
     outputName = "Linux 共享输出 ($backendName)";
     outputEngineLabel = "Linux $backendName (共享)";
     audioSessionLabel = "$backendName 共享会话";
-    outputDeviceName = linuxDeviceName;
+    outputDeviceName = (linuxDeviceName.isEmpty || lowerName == "default")
+        ? "$backendName 默认设备"
+        : linuxDeviceName;
     requestedFlagLabel = "SHARED";
     actualFlagLabel = "SHARED";
     outputFormatLabel = "32 位浮点 PCM";

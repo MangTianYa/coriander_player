@@ -83,6 +83,9 @@ class PlaybackService extends ChangeNotifier {
     // 恢复 USB 独占音量方式（数字音量 / DAC 硬件音量）与 DSD 输出设置。
     _player.setUsbDigitalVolume(_pref.androidUsbDigitalVolume);
     _syncUsbDsdConfig();
+    if (Platform.isLinux) {
+      unawaited(_player.setLinuxPreferredAlsaDriver(_pref.linuxAlsaDevice));
+    }
     // 监听 Direct PCM 路由与协商状态变化
     _player.onDirectPcmStateChanged = _updateDirectPcmStatus;
   }
@@ -405,6 +408,33 @@ class PlaybackService extends ChangeNotifier {
     await AppPreference.instance.save();
   }
 
+  /// Linux 首选 ALSA 硬件直通设备驱动名（空串 = 自动优先 USB DAC）。
+  late final ValueNotifier<String> linuxAlsaDevice =
+      ValueNotifier(_pref.linuxAlsaDevice);
+
+  /// 枚举当前 Linux 系统上可用于 ALSA 硬件直通的输出设备。
+  List<LinuxAudioDevice> listLinuxHardwareDevices() {
+    if (!Platform.isLinux) return const [];
+    return _player
+        .listLinuxAudioDevices()
+        .where((d) => d.isAlsaHardware)
+        .toList();
+  }
+
+  /// 当前 Linux 输出设备遥测快照。
+  LinuxOutputInfo get linuxOutputInfo => _player.linuxOutputInfo;
+
+  /// 设置 Linux ALSA 独占首选硬件设备（若当前已开启独占则立即热切换）。
+  Future<void> setLinuxAlsaDevice(String driver) async {
+    final normalized = driver.trim();
+    _pref.linuxAlsaDevice = normalized;
+    linuxAlsaDevice.value = normalized;
+    await _player.setLinuxPreferredAlsaDriver(normalized);
+    _exclusiveMode.value = _player.exclusiveMode;
+    notifyListeners();
+    await AppPreference.instance.save();
+  }
+
   /// 当前音频信号路径实时快照（音源 → BASS CORE → 播放流 → 采样率转换 → DSP → 输出）。
   SignalPathSnapshot get signalPathSnapshot {
     final np = nowPlaying;
@@ -467,6 +497,7 @@ class PlaybackService extends ChangeNotifier {
       linuxDeviceName: linuxOut.deviceName,
       linuxDriver: linuxOut.driver,
       linuxAlsaExclusive: linuxOut.isAlsaExclusive,
+      linuxSoundServer: linuxOut.soundServer,
     );
   }
 

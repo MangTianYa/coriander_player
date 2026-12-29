@@ -121,6 +121,9 @@ class PlaybackPreference {
   /// DSD 起始静音时长（毫秒，默认 80 ms；避免曲目开头被 DAC 锁定截断）。
   int androidUsbDsdSilenceMs;
 
+  /// Linux ALSA 硬件直通首选驱动名（如 `"hw:2,0"`；空串表示自动优先 USB DAC）。
+  String linuxAlsaDevice;
+
   PlaybackPreference(
     this.playMode,
     this.volumeDsp, {
@@ -140,6 +143,7 @@ class PlaybackPreference {
     this.androidUsbDopMaxRate = 0,
     this.androidUsbNativeDsdMaxRate = 0,
     this.androidUsbDsdSilenceMs = 80,
+    this.linuxAlsaDevice = "",
   });
 
   Map toMap() => {
@@ -161,6 +165,7 @@ class PlaybackPreference {
         "androidUsbDopMaxRate": androidUsbDopMaxRate,
         "androidUsbNativeDsdMaxRate": androidUsbNativeDsdMaxRate,
         "androidUsbDsdSilenceMs": androidUsbDsdSilenceMs,
+        "linuxAlsaDevice": linuxAlsaDevice,
       };
 
   factory PlaybackPreference.fromMap(Map map) => PlaybackPreference(
@@ -192,6 +197,7 @@ class PlaybackPreference {
         androidUsbDsdSilenceMs:
             ((map["androidUsbDsdSilenceMs"] as num?)?.toInt() ?? 80)
                 .clamp(0, 2000),
+        linuxAlsaDevice: map["linuxAlsaDevice"] as String? ?? "",
       );
 
   static List<String> _stringList(dynamic value) {
