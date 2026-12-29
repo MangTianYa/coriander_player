@@ -38,7 +38,7 @@ class SettingsPage extends StatelessWidget {
               if (isAndroid) const AndroidOutputControl(),
               if (isAndroid) const AndroidUsbExclusiveControl(),
               if (Platform.isLinux) const LinuxAudioOutputControl(),
-              if (AutoTagService.instance.isAvailable)
+              if (AutoTagService.instance.isAvailable || Platform.isLinux)
                 const ReplayGainTagControl(),
               const DefaultLyricSourceControl(),
             ],

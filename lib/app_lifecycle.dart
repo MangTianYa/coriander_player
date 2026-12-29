@@ -14,6 +14,9 @@ import 'package:window_manager/window_manager.dart';
 /// 播放指示器、间奏动画等基于 `Timer.periodic` 的不可见 UI 动画，降低后台耗电与 CPU。
 final ValueNotifier<bool> appInForeground = ValueNotifier<bool>(true);
 
+/// 桌面端窗口当前是否拥有焦点（失焦时仍可能分屏可见，故仅降频而不彻底冻结 UI）。
+final ValueNotifier<bool> appWindowFocused = ValueNotifier<bool>(true);
+
 /// 应用生命周期与桌面窗口最小化监听：
 /// - 退到后台、被系统回收或被从最近任务划掉之前保存当前播放状态；
 /// - 安卓端与 Windows 最小化（未开桌面歌词）时通知播放引擎进入低功耗轮询并暂停不可见 UI 动画。
@@ -22,6 +25,7 @@ class AppLifecycleSaver with WidgetsBindingObserver, WindowListener {
 
   void _enterBackground({required bool saveState}) {
     appInForeground.value = false;
+    if (!PlayService.isInitialized) return;
     if (Platform.isAndroid) {
       PlayService.instance.playbackService.setAppBackground(true);
     } else if (isDesktop &&
@@ -36,6 +40,7 @@ class AppLifecycleSaver with WidgetsBindingObserver, WindowListener {
   void _enterForeground() {
     final wasBg = !appInForeground.value;
     appInForeground.value = true;
+    if (!PlayService.isInitialized) return;
     PlayService.instance.playbackService.setAppBackground(false);
     if (wasBg) {
       PlayService.instance.lyricService.findCurrLyricLine();
@@ -60,16 +65,35 @@ class AppLifecycleSaver with WidgetsBindingObserver, WindowListener {
 
   @override
   void onWindowMinimize() {
+    appWindowFocused.value = false;
     _enterBackground(saveState: false);
   }
 
   @override
   void onWindowRestore() {
+    appWindowFocused.value = true;
     _enterForeground();
+    if (PlayService.isInitialized) {
+      PlayService.instance.playbackService.setWindowFocused(true);
+    }
+  }
+
+  @override
+  void onWindowBlur() {
+    appWindowFocused.value = false;
+    if (PlayService.isInitialized &&
+        isDesktop &&
+        !PlayService.instance.desktopLyricService.isRunning) {
+      PlayService.instance.playbackService.setWindowFocused(false);
+    }
   }
 
   @override
   void onWindowFocus() {
+    appWindowFocused.value = true;
+    if (PlayService.isInitialized) {
+      PlayService.instance.playbackService.setWindowFocused(true);
+    }
     if (!appInForeground.value) {
       _enterForeground();
     }

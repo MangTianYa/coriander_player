@@ -33,10 +33,12 @@ class AnimatedPlayingIndicator extends StatefulWidget {
 }
 
 class _AnimatedPlayingIndicatorState extends State<AnimatedPlayingIndicator> {
-  static const _frameInterval = Duration(milliseconds: 100);
+  static const _focusedInterval = Duration(milliseconds: 100);
+  static const _unfocusedInterval = Duration(milliseconds: 250);
 
   final ValueNotifier<double> _time = ValueNotifier(0.0);
   Timer? _timer;
+  Duration? _activeInterval;
   double _elapsedSeconds = 0.0;
   bool _tickerEnabled = true;
 
@@ -44,6 +46,7 @@ class _AnimatedPlayingIndicatorState extends State<AnimatedPlayingIndicator> {
   void initState() {
     super.initState();
     appInForeground.addListener(_syncTimer);
+    appWindowFocused.addListener(_syncTimer);
   }
 
   @override
@@ -66,20 +69,27 @@ class _AnimatedPlayingIndicatorState extends State<AnimatedPlayingIndicator> {
   void _syncTimer() {
     final shouldRun =
         widget.playing && _tickerEnabled && appInForeground.value;
-    if (shouldRun && _timer == null) {
-      _timer = Timer.periodic(_frameInterval, (_) {
-        _elapsedSeconds += _frameInterval.inMilliseconds / 1000.0;
-        _time.value = _elapsedSeconds;
-      });
-    } else if (!shouldRun && _timer != null) {
+    if (!shouldRun) {
       _timer?.cancel();
       _timer = null;
+      _activeInterval = null;
+      return;
     }
+    final desiredInterval =
+        appWindowFocused.value ? _focusedInterval : _unfocusedInterval;
+    if (_timer != null && _activeInterval == desiredInterval) return;
+    _timer?.cancel();
+    _activeInterval = desiredInterval;
+    _timer = Timer.periodic(desiredInterval, (_) {
+      _elapsedSeconds += desiredInterval.inMilliseconds / 1000.0;
+      _time.value = _elapsedSeconds;
+    });
   }
 
   @override
   void dispose() {
     appInForeground.removeListener(_syncTimer);
+    appWindowFocused.removeListener(_syncTimer);
     _timer?.cancel();
     _time.dispose();
     super.dispose();

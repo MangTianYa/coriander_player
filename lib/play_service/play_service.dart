@@ -10,6 +10,7 @@ class PlayService {
   PlayService._();
 
   static PlayService? _instance;
+  static bool get isInitialized => _instance != null;
   static PlayService get instance {
     _instance ??= PlayService._();
     return _instance!;

@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 import 'package:coriander_player/app_preference.dart';
+import 'package:coriander_player/linux_media_session.dart';
 import 'package:coriander_player/play_service/audio_output_bridge.dart';
 import 'package:coriander_player/src/bass/bass_mix.dart' as BASS_MIX;
 import 'package:coriander_player/src/bass/bass_wasapi.dart' as BASS;
@@ -108,7 +109,16 @@ const BASS_PLUGINS_LINUX = [
   "libbassopus.so",
   "libbasswv.so",
   "libbassalac.so",
+  "libbass_aac.so",
 ];
+
+/// 从 ALSA 硬件驱动名（如 `"hw:1,0"`、`"plughw:2,0"`）解析声卡编号；非硬件设备返回 null。
+int? parseAlsaCardIndex(String driver) {
+  final m = RegExp(r'^(?:plug)?hw:(\d+)(?:,\d+)?$', caseSensitive: false)
+      .firstMatch(driver.trim());
+  if (m == null) return null;
+  return int.tryParse(m.group(1)!);
+}
 
 /// 按当前运行平台解析 BASS 核心动态库路径，供 [BassPlayer] 与 [LoudnessService] 共用。
 String resolveBassLibraryPath() {
@@ -541,6 +551,7 @@ class BassPlayer {
       _playerStateStreamController.stream;
 
   bool _isBackground = false;
+  bool _isWindowFocused = true;
 
   /// 切换安卓后台低功耗轮询模式：
   /// - 后台/锁屏时将轮询周期由 50ms 降为 250ms，且暂停向不可见 UI 推送高频进度流，
@@ -568,6 +579,20 @@ class BassPlayer {
     }
   }
 
+  /// 桌面端窗口失焦/获焦切换：失焦时将进度轮询从 50ms 降频为 200ms，
+  /// 保持分屏可见时的平滑进度显示，同时大幅减少后台播放的 GTK/EGL 唤醒与 CPU 占用。
+  void setWindowFocused(bool focused) {
+    if (_isWindowFocused == focused) return;
+    _isWindowFocused = focused;
+    if (!_isBackground && _positionUpdater != null) {
+      _positionUpdater!.cancel();
+      _positionUpdater = _getPositionUpdater();
+    }
+    if (focused && !_isBackground) {
+      _emitPosition();
+    }
+  }
+
   /// 立即向进度流推送一次当前进度（若当前没有监听者则忽略）。
   ///
   /// 用于 seek / pause 等不会经过 50ms 轮询的场景：暂停时轮询定时器已取消，
@@ -583,7 +608,9 @@ class BassPlayer {
     double? lastPosition;
     final interval = _isBackground
         ? const Duration(milliseconds: 250)
-        : const Duration(milliseconds: 50);
+        : (!_isWindowFocused
+            ? const Duration(milliseconds: 200)
+            : const Duration(milliseconds: 50));
     late final Timer timer;
     timer = Timer.periodic(
       interval,
@@ -657,10 +684,25 @@ class BassPlayer {
       return;
     }
     if (Platform.isLinux) {
+      final dev = linuxDevice ?? (exclusiveMode && _linuxAlsaDeviceIndex > 0 ? _linuxAlsaDeviceIndex : -1);
+      final isHwExclusive = exclusiveMode && dev > 0;
       try {
         _bass.BASS_SetConfig(BASS.BASS_CONFIG_DEV_DEFAULT, 1);
+        if (!isHwExclusive) {
+          // PipeWire / PulseAudio 经 ALSA 插件桥接时适当放宽设备与流缓冲，
+          // 消除长时间播放、切歌及 Dart GC 期间的 PipeWire XRUN 欠载。
+          _bass.BASS_SetConfig(BASS.BASS_CONFIG_DEV_BUFFER, 60);
+          _bass.BASS_SetConfig(BASS.BASS_CONFIG_DEV_PERIOD, 15);
+          _bass.BASS_SetConfig(BASS.BASS_CONFIG_BUFFER, 500);
+          _bass.BASS_SetConfig(BASS.BASS_CONFIG_UPDATEPERIOD, 25);
+        } else {
+          // ALSA 硬件直通独占：保持低延迟缓冲
+          _bass.BASS_SetConfig(BASS.BASS_CONFIG_DEV_BUFFER, 40);
+          _bass.BASS_SetConfig(BASS.BASS_CONFIG_DEV_PERIOD, 10);
+          _bass.BASS_SetConfig(BASS.BASS_CONFIG_BUFFER, 300);
+          _bass.BASS_SetConfig(BASS.BASS_CONFIG_UPDATEPERIOD, 20);
+        }
       } catch (_) {}
-      final dev = linuxDevice ?? (exclusiveMode && _linuxAlsaDeviceIndex > 0 ? _linuxAlsaDeviceIndex : -1);
       final freq = (linuxFreq != null && linuxFreq > 0) ? linuxFreq : 48000;
       final flags = linuxForceFreq ? BASS.BASS_DEVICE_FREQ : 0;
       if (_bass.BASS_Init(dev, freq, flags, ffi.nullptr, ffi.nullptr) == 0) {
@@ -2151,6 +2193,10 @@ class BassPlayer {
         _fstream = null;
       }
       _bass.BASS_Free();
+      final targetCard = parseAlsaCardIndex(target.driver);
+      if (targetCard != null) {
+        await LinuxMediaSession.reserveAudioDevice(targetCard);
+      }
       _linuxAlsaDeviceIndex = target.index;
       _linuxLastRequestedRate = srcRate > 0 ? srcRate : 48000;
       _bassInit(
@@ -2172,8 +2218,24 @@ class BassPlayer {
       try {
         _bass.BASS_Free();
       } catch (_) {}
+      if (prevIdx <= 0) {
+        await LinuxMediaSession.releaseAudioDevice();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
       try {
         if (prevIdx > 0) {
+          LinuxAudioDevice? prevDev;
+          for (final d in listLinuxAudioDevices()) {
+            if (d.index == prevIdx) {
+              prevDev = d;
+              break;
+            }
+          }
+          final prevCard =
+              prevDev != null ? parseAlsaCardIndex(prevDev.driver) : null;
+          if (prevCard != null) {
+            await LinuxMediaSession.reserveAudioDevice(prevCard);
+          }
           _bassInit(
             linuxDevice: prevIdx,
             linuxFreq: srcRate,
@@ -2196,8 +2258,8 @@ class BassPlayer {
   }
 
   /// Linux ALSA 硬件直通独占切换：
-  /// 开启时按用户偏好（或自动优先 USB DAC）选取 ALSA 硬件设备（`hw:`），
-  /// 按当前曲目采样率重新初始化 BASS；关闭或失败时切回默认共享输出。
+  /// 开启时先通过 WirePlumber D-Bus `ReserveDevice1` 请求释放目标声卡，
+  /// 再按当前曲目采样率重新初始化 BASS；关闭或失败时归还声卡并切回共享输出。
   Future<bool> _useLinuxAlsaExclusiveMode(bool exclusive) async {
     final prevExclusive = exclusiveMode;
     if (prevExclusive == exclusive) return true;
@@ -2226,6 +2288,11 @@ class BassPlayer {
           _fstream = null;
         }
         _bass.BASS_Free();
+        // 先向 WirePlumber 请求释放声卡并接管 ReserveDevice1，避免 BASS_ERROR_BUSY
+        final targetCard = parseAlsaCardIndex(target.driver);
+        if (targetCard != null) {
+          await LinuxMediaSession.reserveAudioDevice(targetCard);
+        }
         _linuxAlsaDeviceIndex = target.index;
         _linuxLastRequestedRate = srcRate > 0 ? srcRate : 48000;
         exclusiveMode = true;
@@ -2250,6 +2317,8 @@ class BassPlayer {
         try {
           _bass.BASS_Free();
         } catch (_) {}
+        await LinuxMediaSession.releaseAudioDevice();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
         try {
           _bassInit();
           if (lastPath != null) {
@@ -2259,12 +2328,12 @@ class BassPlayer {
             if (wasPlaying) start();
           }
         } catch (_) {}
-        showTextOnSnackBar("ALSA 硬件直通失败（设备可能正被 PipeWire/PulseAudio 占用），已回退共享输出");
+        showTextOnSnackBar("ALSA 硬件直通失败（设备可能正被系统占用），已回退共享输出");
         return false;
       }
     }
 
-    // 退出 ALSA 硬件直通，切回系统默认共享输出
+    // 退出 ALSA 硬件直通，归还 ReserveDevice1 占用并切回系统默认共享输出
     try {
       _positionUpdater?.cancel();
       _positionUpdater = null;
@@ -2276,6 +2345,8 @@ class BassPlayer {
       _linuxAlsaDeviceIndex = -1;
       _linuxLastRequestedRate = 0;
       exclusiveMode = false;
+      await LinuxMediaSession.releaseAudioDevice();
+      await Future<void>.delayed(const Duration(milliseconds: 120));
       _bassInit();
       if (lastPath != null) {
         setSource(lastPath, isUrl: lastUrl);
@@ -3316,6 +3387,9 @@ class BassPlayer {
           throw const FormatException(
               "The device is currently being reinitialized.");
       }
+    }
+    if (Platform.isLinux && exclusiveMode) {
+      unawaited(LinuxMediaSession.releaseAudioDevice());
     }
 
     _bassWasapiLib?.close();

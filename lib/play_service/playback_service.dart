@@ -92,7 +92,7 @@ class PlaybackService extends ChangeNotifier {
 
   final _player = BassPlayer();
   final _smtc = SmtcFlutter();
-  final _pref = AppPreference.instance.playbackPref;
+  PlaybackPreference get _pref => AppPreference.instance.playbackPref;
   final _loudness = LoudnessService.instance;
   final _usbBridge = UsbExclusiveBridge.instance;
 
@@ -1347,6 +1347,11 @@ class PlaybackService extends ChangeNotifier {
   /// 通知底层播放引擎应用进入或退出后台（安卓低功耗模式）。
   void setAppBackground(bool background) {
     _player.setAppBackground(background);
+  }
+
+  /// 通知底层播放引擎桌面端窗口失焦/获焦（失焦降频轮询以降低播放态 CPU 占用）。
+  void setWindowFocused(bool focused) {
+    _player.setWindowFocused(focused);
   }
 
   void seek(double position) {

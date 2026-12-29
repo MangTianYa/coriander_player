@@ -24,6 +24,8 @@ class _RectangleProgressIndicatorState
 
   /// position / length, [0, 1]
   final progress = ValueNotifier<double>(0);
+  DateTime _lastUpdate = DateTime.fromMillisecondsSinceEpoch(0);
+  double _lastPos = -1;
 
   @override
   void initState() {
@@ -33,27 +35,38 @@ class _RectangleProgressIndicatorState
     // 因此先用当前位置初始化，保证进度条直接显示在恢复的进度上。
     final length = playbackService.length;
     if (length > 0) {
-      progress.value = playbackService.position / length;
+      _lastPos = playbackService.position;
+      progress.value = (_lastPos / length).clamp(0.0, 1.0);
     }
     subscription = playbackService.positionStream.listen((event) {
-      progress.value = event / playbackService.length;
+      final now = DateTime.now();
+      final jumped = _lastPos < 0 || (event - _lastPos).abs() > 0.5;
+      if (jumped || now.difference(_lastUpdate).inMilliseconds >= 250) {
+        _lastUpdate = now;
+        _lastPos = event;
+        final len = playbackService.length;
+        progress.value = len > 0 ? (event / len).clamp(0.0, 1.0) : 0.0;
+      }
     });
   }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return CustomPaint(
-      size: widget.size,
-      painter: RectangleProgressPainter(progress: progress, scheme: scheme),
-      child: widget.child,
+    return RepaintBoundary(
+      child: CustomPaint(
+        size: widget.size,
+        painter: RectangleProgressPainter(progress: progress, scheme: scheme),
+        child: widget.child,
+      ),
     );
   }
 
   @override
   void dispose() {
-    super.dispose();
     subscription.cancel();
+    progress.dispose();
+    super.dispose();
   }
 }
 

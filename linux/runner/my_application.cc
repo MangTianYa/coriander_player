@@ -6,13 +6,16 @@
 #endif
 
 #include <cstring>
+#include <string>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "linux_desktop_bridge.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
   FlMethodChannel* platform_channel;
+  LinuxDesktopBridge* desktop_bridge;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -108,6 +111,88 @@ void ShowFileChooser(GtkWindow* parent, FlMethodCall* method_call,
   gtk_native_dialog_show(GTK_NATIVE_DIALOG(native));
 }
 
+void RespondBool(FlMethodCall* method_call, gboolean value) {
+  g_autoptr(FlValue) res = fl_value_new_bool(value);
+  g_autoptr(FlMethodResponse) resp =
+      FL_METHOD_RESPONSE(fl_method_success_response_new(res));
+  g_autoptr(GError) resp_err = nullptr;
+  if (!fl_method_call_respond(method_call, resp, &resp_err)) {
+    g_warning("Failed to respond to platform call: %s",
+              resp_err ? resp_err->message : "unknown");
+  }
+}
+
+void RespondNull(FlMethodCall* method_call) {
+  g_autoptr(FlMethodResponse) resp =
+      FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+  g_autoptr(GError) resp_err = nullptr;
+  if (!fl_method_call_respond(method_call, resp, &resp_err)) {
+    g_warning("Failed to respond to platform call: %s",
+              resp_err ? resp_err->message : "unknown");
+  }
+}
+
+std::string LookupStringArg(FlValue* map, const char* key) {
+  if (map == nullptr || fl_value_get_type(map) != FL_VALUE_TYPE_MAP) return "";
+  FlValue* v = fl_value_lookup_string(map, key);
+  if (v != nullptr && fl_value_get_type(v) == FL_VALUE_TYPE_STRING) {
+    const gchar* s = fl_value_get_string(v);
+    return s != nullptr ? std::string(s) : "";
+  }
+  return "";
+}
+
+int64_t LookupIntArg(FlValue* map, const char* key, int64_t fallback = 0) {
+  if (map == nullptr || fl_value_get_type(map) != FL_VALUE_TYPE_MAP) {
+    return fallback;
+  }
+  FlValue* v = fl_value_lookup_string(map, key);
+  if (v == nullptr) return fallback;
+  if (fl_value_get_type(v) == FL_VALUE_TYPE_INT) {
+    return fl_value_get_int(v);
+  }
+  if (fl_value_get_type(v) == FL_VALUE_TYPE_FLOAT) {
+    return static_cast<int64_t>(fl_value_get_float(v));
+  }
+  return fallback;
+}
+
+double LookupDoubleArg(FlValue* map, const char* key, double fallback = 0.0) {
+  if (map == nullptr || fl_value_get_type(map) != FL_VALUE_TYPE_MAP) {
+    return fallback;
+  }
+  FlValue* v = fl_value_lookup_string(map, key);
+  if (v == nullptr) return fallback;
+  if (fl_value_get_type(v) == FL_VALUE_TYPE_FLOAT) {
+    return fl_value_get_float(v);
+  }
+  if (fl_value_get_type(v) == FL_VALUE_TYPE_INT) {
+    return static_cast<double>(fl_value_get_int(v));
+  }
+  return fallback;
+}
+
+bool LookupBoolArg(FlValue* map, const char* key, bool fallback = false) {
+  if (map == nullptr || fl_value_get_type(map) != FL_VALUE_TYPE_MAP) {
+    return fallback;
+  }
+  FlValue* v = fl_value_lookup_string(map, key);
+  if (v != nullptr && fl_value_get_type(v) == FL_VALUE_TYPE_BOOL) {
+    return fl_value_get_bool(v) != FALSE;
+  }
+  return fallback;
+}
+
+gboolean DeferredQuitApplication(gpointer user_data) {
+  auto* app = MY_APPLICATION(user_data);
+  if (app->desktop_bridge != nullptr) {
+    app->desktop_bridge->Shutdown();
+  }
+  g_application_quit(G_APPLICATION(app));
+  g_object_unref(app);
+  return G_SOURCE_REMOVE;
+}
+
 void HandlePlatformMethodCall(FlMethodChannel* channel,
                               FlMethodCall* method_call, gpointer user_data) {
   auto* app = MY_APPLICATION(user_data);
@@ -124,36 +209,65 @@ void HandlePlatformMethodCall(FlMethodChannel* channel,
   }
   if (std::strcmp(method, "openUrl") == 0) {
     FlValue* args = fl_method_call_get_args(method_call);
-    const gchar* uri = nullptr;
-    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
-      FlValue* uri_val = fl_value_lookup_string(args, "uri");
-      if (uri_val != nullptr &&
-          fl_value_get_type(uri_val) == FL_VALUE_TYPE_STRING) {
-        uri = fl_value_get_string(uri_val);
-      }
-    }
-    if (uri != nullptr && uri[0] != '\0') {
+    const std::string uri = LookupStringArg(args, "uri");
+    if (!uri.empty()) {
       g_autoptr(GError) err = nullptr;
       const gboolean ok = gtk_show_uri_on_window(
-          window, uri, GDK_CURRENT_TIME, &err);
-      g_autoptr(FlValue) res = fl_value_new_bool(ok);
-      g_autoptr(FlMethodResponse) resp =
-          FL_METHOD_RESPONSE(fl_method_success_response_new(res));
-      g_autoptr(GError) resp_err = nullptr;
-      if (!fl_method_call_respond(method_call, resp, &resp_err)) {
-        g_warning("Failed to respond to openUrl: %s",
-                  resp_err ? resp_err->message : "unknown");
-      }
+          window, uri.c_str(), GDK_CURRENT_TIME, &err);
+      RespondBool(method_call, ok);
       return;
     }
-    g_autoptr(FlValue) res = fl_value_new_bool(FALSE);
-    g_autoptr(FlMethodResponse) resp =
-        FL_METHOD_RESPONSE(fl_method_success_response_new(res));
-    g_autoptr(GError) resp_err = nullptr;
-    if (!fl_method_call_respond(method_call, resp, &resp_err)) {
-      g_warning("Failed to respond to openUrl: %s",
-                resp_err ? resp_err->message : "unknown");
+    RespondBool(method_call, FALSE);
+    return;
+  }
+  if (std::strcmp(method, "reserveAudioDevice") == 0) {
+    FlValue* args = fl_method_call_get_args(method_call);
+    const int card_index =
+        static_cast<int>(LookupIntArg(args, "cardIndex", -1));
+    const gboolean ok =
+        (app->desktop_bridge != nullptr &&
+         app->desktop_bridge->ReserveAudioDevice(card_index))
+            ? TRUE
+            : FALSE;
+    RespondBool(method_call, ok);
+    return;
+  }
+  if (std::strcmp(method, "releaseAudioDevice") == 0) {
+    if (app->desktop_bridge != nullptr) {
+      app->desktop_bridge->ReleaseAudioDevice();
     }
+    RespondBool(method_call, TRUE);
+    return;
+  }
+  if (std::strcmp(method, "updateMediaMetadata") == 0) {
+    FlValue* args = fl_method_call_get_args(method_call);
+    if (app->desktop_bridge != nullptr) {
+      app->desktop_bridge->UpdateMediaMetadata(
+          LookupStringArg(args, "title"),
+          LookupStringArg(args, "artist"),
+          LookupStringArg(args, "album"),
+          LookupIntArg(args, "durationMs", 0),
+          LookupStringArg(args, "artUrl"));
+    }
+    RespondNull(method_call);
+    return;
+  }
+  if (std::strcmp(method, "updateMediaState") == 0) {
+    FlValue* args = fl_method_call_get_args(method_call);
+    if (app->desktop_bridge != nullptr) {
+      app->desktop_bridge->UpdateMediaState(
+          LookupStringArg(args, "status"),
+          LookupIntArg(args, "positionMs", 0),
+          LookupIntArg(args, "durationMs", 0),
+          LookupDoubleArg(args, "volume", 1.0),
+          LookupBoolArg(args, "seeked", false));
+    }
+    RespondNull(method_call);
+    return;
+  }
+  if (std::strcmp(method, "quitApplication") == 0) {
+    RespondNull(method_call);
+    g_idle_add(DeferredQuitApplication, g_object_ref(app));
     return;
   }
 
@@ -236,6 +350,11 @@ static void my_application_activate(GApplication* application) {
   fl_method_channel_set_method_call_handler(
       self->platform_channel, HandlePlatformMethodCall, self, nullptr);
 
+  delete self->desktop_bridge;
+  self->desktop_bridge =
+      new LinuxDesktopBridge(GTK_APPLICATION(self), self->platform_channel);
+  self->desktop_bridge->Init();
+
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
@@ -268,6 +387,11 @@ static void my_application_startup(GApplication* application) {
 // Implements GApplication::shutdown.
 static void my_application_shutdown(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
+  if (self->desktop_bridge != nullptr) {
+    self->desktop_bridge->Shutdown();
+    delete self->desktop_bridge;
+    self->desktop_bridge = nullptr;
+  }
   if (self->platform_channel != nullptr) {
     fl_method_channel_set_method_call_handler(
         self->platform_channel, nullptr, nullptr, nullptr);
@@ -279,6 +403,11 @@ static void my_application_shutdown(GApplication* application) {
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  if (self->desktop_bridge != nullptr) {
+    self->desktop_bridge->Shutdown();
+    delete self->desktop_bridge;
+    self->desktop_bridge = nullptr;
+  }
   g_clear_object(&self->platform_channel);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);

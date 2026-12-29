@@ -489,39 +489,47 @@ class LyricTransitionTileController extends ChangeNotifier {
   /// 圆点缩放动画的刷新间隔（约 20fps）：用低频定时器代替每帧触发的 Ticker，
   /// 避免以屏幕刷新率（60/120fps）持续调度整机渲染帧。
   static const _frameInterval = Duration(milliseconds: 50);
+  static const _unfocusedFrameInterval = Duration(milliseconds: 150);
 
   /// 单程（0→1 或 1→0）时长 3 秒，与原来 180 帧 @60fps 的观感一致。
   static const _halfCycleSeconds = 3.0;
 
   Timer? _factorTimer;
+  Duration? _activeFactorInterval;
   bool _stopped = false;
 
   LyricTransitionTileController([this.lrcLine, this.syncLine]) {
     positionStreamSub = playbackService.positionStream.listen(_updateProgress);
     appInForeground.addListener(_syncFactorTimer);
+    appWindowFocused.addListener(_syncFactorTimer);
     _syncFactorTimer();
   }
 
   void _syncFactorTimer() {
     final shouldRun = !_stopped && appInForeground.value;
-    if (shouldRun && _factorTimer == null) {
-      _factorTimer = Timer.periodic(_frameInterval, (_) {
-        sizeFactor += k *
-            (_frameInterval.inMilliseconds / 1000.0) /
-            _halfCycleSeconds;
-        if (sizeFactor > 1) {
-          k = -1;
-          sizeFactor = 1;
-        } else if (sizeFactor < 0) {
-          k = 1;
-          sizeFactor = 0;
-        }
-        notifyListeners();
-      });
-    } else if (!shouldRun && _factorTimer != null) {
+    if (!shouldRun) {
       _factorTimer?.cancel();
       _factorTimer = null;
+      _activeFactorInterval = null;
+      return;
     }
+    final desired =
+        appWindowFocused.value ? _frameInterval : _unfocusedFrameInterval;
+    if (_factorTimer != null && _activeFactorInterval == desired) return;
+    _factorTimer?.cancel();
+    _activeFactorInterval = desired;
+    _factorTimer = Timer.periodic(desired, (_) {
+      sizeFactor +=
+          k * (desired.inMilliseconds / 1000.0) / _halfCycleSeconds;
+      if (sizeFactor > 1) {
+        k = -1;
+        sizeFactor = 1;
+      } else if (sizeFactor < 0) {
+        k = 1;
+        sizeFactor = 0;
+      }
+      notifyListeners();
+    });
   }
 
   void _updateProgress(double position) {
@@ -550,9 +558,11 @@ class LyricTransitionTileController extends ChangeNotifier {
   void stop() {
     _stopped = true;
     appInForeground.removeListener(_syncFactorTimer);
+    appWindowFocused.removeListener(_syncFactorTimer);
     positionStreamSub.cancel();
     _factorTimer?.cancel();
     _factorTimer = null;
+    _activeFactorInterval = null;
   }
 
   @override

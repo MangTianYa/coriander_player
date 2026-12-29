@@ -437,22 +437,27 @@ class _ReplayGainTagControlState extends State<ReplayGainTagControl> {
   @override
   Widget build(BuildContext context) {
     final pref = AppPreference.instance.playbackPref;
+    final available = AutoTagService.instance.isAvailable;
     return ValueListenableBuilder<String?>(
       valueListenable: AutoTagService.instance.status,
       builder: (context, status, _) {
+        final subtitle = !available && Platform.isLinux
+            ? "未检测到系统 rsgain（本地响度分析仍通过内置 BASS EBU R128 自动运行）；如需自动写入文件标签，请安装 rsgain"
+            : (status ?? "检测到缺少 ReplayGain 标签的本地歌曲时，使用内置 rsgain 自动写入（仅本地文件）");
         return SettingsTile(
           description: "自动写入响度标签",
-          subtitle:
-              status ?? "检测到缺少 ReplayGain 标签的本地歌曲时，使用内置 rsgain 自动写入（仅本地文件）",
+          subtitle: subtitle,
           action: MochiSwitch(
-            value: pref.autoTagReplayGain,
-            onChanged: (value) async {
-              setState(() {
-                pref.autoTagReplayGain = value;
-              });
-              await AppPreference.instance.save();
-              if (value) AutoTagService.instance.start();
-            },
+            value: available ? pref.autoTagReplayGain : false,
+            onChanged: available
+                ? (value) async {
+                    setState(() {
+                      pref.autoTagReplayGain = value;
+                    });
+                    await AppPreference.instance.save();
+                    if (value) AutoTagService.instance.start();
+                  }
+                : null,
           ),
         );
       },

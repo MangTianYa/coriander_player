@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'package:coriander_player/app_preference.dart';
 import 'package:coriander_player/app_settings.dart';
 import 'package:coriander_player/hotkeys_helper.dart';
 import 'package:coriander_player/library/playlist.dart';
+import 'package:coriander_player/linux_media_session.dart';
 import 'package:coriander_player/lyric/lyric_source.dart';
 import 'package:coriander_player/play_service/play_service.dart';
 import 'package:coriander_player/utils.dart';
@@ -18,7 +21,10 @@ Future<void> exitApplication() async {
   _exitingApp = true;
 
   // 先隐藏窗口，避免等待保存与释放音频资源期间窗口滞留造成退出卡顿。
-  if (isDesktop) {
+  // Linux 下避免先 hide 再 windowManager.close 触发 Flutter GTK 引擎
+  // `FlutterEngineRemoveView: kInvalidArguments` / `g_object_weak_unref` 警告，
+  // 改为在保存与释放资源后走原生 `g_application_quit`。
+  if (isDesktop && !Platform.isLinux) {
     try {
       await windowManager.hide();
     } catch (err, trace) {
@@ -44,6 +50,19 @@ Future<void> exitApplication() async {
     // 安卓端没有窗口可关闭，保存与释放资源后直接返回
     PlayService.instance.close();
     return;
+  }
+
+  if (Platform.isLinux) {
+    try {
+      LinuxMediaSession.instance.dispose();
+      PlayService.instance.close();
+      await LinuxMediaSession.releaseAudioDevice();
+      await windowManager.setPreventClose(false);
+      await LinuxMediaSession.quitApplication();
+      return;
+    } catch (err, trace) {
+      LOGGER.e("[exit app] linux quit failed: $err", stackTrace: trace);
+    }
   }
 
   try {

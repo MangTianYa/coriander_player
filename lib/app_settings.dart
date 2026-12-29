@@ -67,6 +67,9 @@ class AppSettings {
   static final github = GitHub();
   static const String version = "1.6.67";
 
+  /// `settings.json` 中的旧版本号是否与当前 [version] 不一致（待窗口初始化后异步写回）。
+  static bool needsVersionSync = false;
+
   /// 项目信息（GitHub 仓库）
   static const String projectOwner = "MangTianYa";
   static const String projectRepo = "coriander_player";
@@ -330,6 +333,7 @@ class AppSettings {
       if (mfg is bool) {
         _instance.mochiFrostedGlass = mfg;
       }
+      needsVersionSync = settingsMap["Version"] != version;
     } catch (err, trace) {
       LOGGER.e(err, stackTrace: trace);
     }

@@ -111,4 +111,14 @@ void main() {
       isNull,
     );
   });
+
+  test('parseAlsaCardIndex 正确解析 ALSA 硬件声卡编号', () {
+    expect(parseAlsaCardIndex('hw:0,0'), 0);
+    expect(parseAlsaCardIndex('hw:1,0'), 1);
+    expect(parseAlsaCardIndex('plughw:2,3'), 2);
+    expect(parseAlsaCardIndex('HW:3'), 3);
+    expect(parseAlsaCardIndex('default'), isNull);
+    expect(parseAlsaCardIndex('pipewire'), isNull);
+    expect(parseAlsaCardIndex(''), isNull);
+  });
 }

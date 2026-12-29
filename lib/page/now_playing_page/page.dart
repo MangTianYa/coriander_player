@@ -1791,47 +1791,50 @@ class _NowPlayingLyricPreview extends StatelessWidget {
     Color textColor,
     PlaybackService playbackService,
   ) {
-    return StreamBuilder<double>(
-      stream: playbackService.positionStream,
-      initialData: playbackService.position,
-      builder: (context, snapshot) {
-        final posInMs = (snapshot.data ?? 0) * 1000;
-        return Wrap(
-          alignment: WrapAlignment.start,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            for (final word in line.words)
-              ShaderMask(
-                blendMode: BlendMode.dstIn,
-                shaderCallback: (bounds) {
-                  final posFromWordStart =
-                      max(posInMs - word.start.inMilliseconds, 0);
-                  final progress = word.length.inMilliseconds <= 0
-                      ? 1.0
-                      : min(posFromWordStart / word.length.inMilliseconds, 1.0);
-                  return LinearGradient(
-                    colors: [
-                      textColor,
-                      textColor,
-                      textColor.withValues(alpha: 0.42),
-                      textColor.withValues(alpha: 0.42),
-                    ],
-                    stops: [0, progress, progress, 1],
-                  ).createShader(bounds);
-                },
-                child: Text(
-                  word.content,
-                  style: TextStyle(
-                    color: textColor,
-                    fontSize: 17.5,
-                    fontWeight: FontWeight.w700,
-                    height: 1.3,
+    return RepaintBoundary(
+      child: StreamBuilder<double>(
+        stream: playbackService.positionStream,
+        initialData: playbackService.position,
+        builder: (context, snapshot) {
+          final posInMs = (snapshot.data ?? 0) * 1000;
+          return Wrap(
+            alignment: WrapAlignment.start,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              for (final word in line.words)
+                ShaderMask(
+                  blendMode: BlendMode.dstIn,
+                  shaderCallback: (bounds) {
+                    final posFromWordStart =
+                        max(posInMs - word.start.inMilliseconds, 0);
+                    final progress = word.length.inMilliseconds <= 0
+                        ? 1.0
+                        : min(posFromWordStart / word.length.inMilliseconds,
+                            1.0);
+                    return LinearGradient(
+                      colors: [
+                        textColor,
+                        textColor,
+                        textColor.withValues(alpha: 0.42),
+                        textColor.withValues(alpha: 0.42),
+                      ],
+                      stops: [0, progress, progress, 1],
+                    ).createShader(bounds);
+                  },
+                  child: Text(
+                    word.content,
+                    style: TextStyle(
+                      color: textColor,
+                      fontSize: 17.5,
+                      fontWeight: FontWeight.w700,
+                      height: 1.3,
+                    ),
                   ),
                 ),
-              ),
-          ],
-        );
-      },
+            ],
+          );
+        },
+      ),
     );
   }
 }

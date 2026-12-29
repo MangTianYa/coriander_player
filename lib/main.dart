@@ -11,6 +11,7 @@ import 'package:coriander_player/hotkeys_helper.dart';
 import 'package:coriander_player/library/audio_library.dart';
 import 'package:coriander_player/library/jellyfin/jellyfin_source.dart';
 import 'package:coriander_player/library/playlist.dart';
+import 'package:coriander_player/linux_media_session.dart';
 import 'package:coriander_player/lyric/lyric_source.dart';
 import 'package:coriander_player/play_service/auto_tag_service.dart';
 import 'package:coriander_player/play_service/loudness_service.dart';
@@ -154,10 +155,16 @@ void installFrameStatsReporter() {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (Platform.isLinux) {
+    // 控制 Flutter 解码图片内存缓存上限（默认 100MiB / 1000 张），避免常驻内存膨胀
+    PaintingBinding.instance.imageCache.maximumSize = 120;
+    PaintingBinding.instance.imageCache.maximumSizeBytes = 48 << 20;
+  }
   installFrameStatsReporter();
-  // 退到后台 / 最小化 / 被划掉前保存播放进度与切换低功耗 UI 状态
+  // 退到后台 / 最小化 / 被划掉前保存播放进度与切换低功耗 UI 状态；
+  // 延后到偏好与曲库初始化完成后再注册观察者，避免 Linux Wayland 首帧生命周期事件
+  // 抢跑构造 PlayService 导致读取到未加载的默认 PlaybackPreference。
   final lifecycleSaver = AppLifecycleSaver();
-  WidgetsBinding.instance.addObserver(lifecycleSaver);
 
   if (Platform.isAndroid) {
     // 沉浸式边到边：内容延伸到状态栏与手势导航栏（小白条）下方，系统栏透明
@@ -226,11 +233,18 @@ Future<void> main() async {
   if (isDesktop) {
     await initWindow();
     windowManager.addListener(lifecycleSaver);
+    if (AppSettings.needsVersionSync) {
+      unawaited(AppSettings.instance.saveSettings());
+    }
   }
+  WidgetsBinding.instance.addObserver(lifecycleSaver);
 
   if (Platform.isAndroid) {
     // 接入安卓媒体会话与前台播放服务（通知栏 / 锁屏媒体控制）
     AndroidMediaSession.instance.init();
+  } else if (Platform.isLinux) {
+    // 接入 Linux MPRIS2 桌面媒体会话（KDE/GNOME 媒体卡片、锁屏、蓝牙线控）
+    LinuxMediaSession.instance.init();
   }
 
   runApp(Entry(welcome: welcome));

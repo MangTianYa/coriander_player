@@ -559,6 +559,8 @@ jobs:
             "https://www.un4seen.com/files/bassmix24-linux.zip"
             "https://www.un4seen.com/files/bassopus24-linux.zip"
             "https://www.un4seen.com/files/basswv24-linux.zip"
+            "https://www.un4seen.com/files/bassalac24-linux.zip"
+            "https://www.un4seen.com/files/z/2/bass_aac24-linux.zip"
           )
           for u in "${urls[@]}"; do
             name="$(basename "$u")"
