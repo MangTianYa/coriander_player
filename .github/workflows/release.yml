@@ -525,7 +525,7 @@ jobs:
           sudo apt-get install -y \
             clang cmake ninja-build pkg-config \
             libgtk-3-dev liblzma-dev libasound2-dev \
-            curl unzip
+            curl unzip rpm zstd desktop-file-utils
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -594,15 +594,25 @@ jobs:
           test -f "$bundle/lib/libbass.so"
           ldd "$bundle/coriander_player"
 
-      - name: Package Linux tarball & deb
+      - name: Package Linux distributions (AppImage / deb / rpm / Arch / tar.gz)
         id: pkg
         run: |
           set -euo pipefail
           ver=$(sed -n 's/^version:[[:space:]]*\([^+]*\).*/\1/p' pubspec.yaml | head -n1)
-          chmod +x scripts/package_linux.sh scripts/package_linux_deb.sh
+          chmod +x \
+            scripts/package_linux.sh \
+            scripts/package_linux_deb.sh \
+            scripts/package_linux_rpm.sh \
+            scripts/package_linux_arch.sh \
+            scripts/package_linux_appimage.sh
           ./scripts/package_linux.sh "$ver" x64
           ./scripts/package_linux_deb.sh "$ver" x64
+          ./scripts/package_linux_rpm.sh "$ver" x64
+          ./scripts/package_linux_arch.sh "$ver" x64
+          ./scripts/package_linux_appimage.sh "$ver" x64
           dpkg-deb --info "dist/coriander_player-${ver}-linux-amd64.deb"
+          rpm -qip "dist/coriander_player-${ver}-linux-x86_64.rpm"
+          ls -lh dist/
           echo "version=$ver" >> "$GITHUB_OUTPUT"
 
       - name: Upload Linux artifacts
@@ -610,15 +620,21 @@ jobs:
         with:
           name: "coriander_player-${{ steps.pkg.outputs.version }}-linux-x64"
           path: |
-            dist/coriander_player-${{ steps.pkg.outputs.version }}-linux-x64.tar.gz
+            dist/coriander_player-${{ steps.pkg.outputs.version }}-linux-x86_64.AppImage
             dist/coriander_player-${{ steps.pkg.outputs.version }}-linux-amd64.deb
+            dist/coriander_player-${{ steps.pkg.outputs.version }}-linux-x86_64.rpm
+            dist/coriander_player-${{ steps.pkg.outputs.version }}-linux-x86_64.pkg.tar.zst
+            dist/coriander_player-${{ steps.pkg.outputs.version }}-linux-x64.tar.gz
 
       - name: Publish Linux packages to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.pkg.outputs.version }}
           files: |
-            dist/coriander_player-${{ steps.pkg.outputs.version }}-linux-x64.tar.gz
+            dist/coriander_player-${{ steps.pkg.outputs.version }}-linux-x86_64.AppImage
             dist/coriander_player-${{ steps.pkg.outputs.version }}-linux-amd64.deb
+            dist/coriander_player-${{ steps.pkg.outputs.version }}-linux-x86_64.rpm
+            dist/coriander_player-${{ steps.pkg.outputs.version }}-linux-x86_64.pkg.tar.zst
+            dist/coriander_player-${{ steps.pkg.outputs.version }}-linux-x64.tar.gz
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -92,9 +92,10 @@ class AlbumTile extends StatelessWidget {
             )
           : Material(
               color: MochiTokens.groupedCardColor(scheme),
-              shape: MochiTokens.continuousShape(16.0),
-              clipBehavior: Clip.antiAlias,
+              borderRadius: BorderRadius.circular(16.0),
+              clipBehavior: Clip.none,
               child: InkWell(
+                borderRadius: BorderRadius.circular(16.0),
                 onTap: () =>
                     context.push(app_paths.ALBUM_DETAIL_PAGE, extra: album),
                 child: Padding(
@@ -104,27 +105,43 @@ class AlbumTile extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
-                      FutureBuilder(
-                        future: album.works.isEmpty
-                            ? Future.value(null)
-                            : album.works.first.cover,
-                        builder: (context, snapshot) {
-                          if (snapshot.data == null) {
-                            return placeholder;
-                          }
-                          return ClipRRect(
-                            borderRadius: BorderRadius.circular(10.0),
-                            child: Image(
-                              image: snapshot.data!,
-                              width: 42.0,
-                              height: 42.0,
-                              fit: BoxFit.cover,
-                              gaplessPlayback: true,
-                              errorBuilder: (_, __, ___) => placeholder,
-                            ),
-                          );
-                        },
-                      ),
+                      if (album.works.isNotEmpty &&
+                          album.works.first.hasResolvedCover)
+                        (album.works.first.cachedCover == null
+                            ? placeholder
+                            : ClipRRect(
+                                borderRadius: BorderRadius.circular(10.0),
+                                child: Image(
+                                  image: album.works.first.cachedCover!,
+                                  width: 42.0,
+                                  height: 42.0,
+                                  fit: BoxFit.cover,
+                                  gaplessPlayback: true,
+                                  errorBuilder: (_, __, ___) => placeholder,
+                                ),
+                              ))
+                      else
+                        FutureBuilder(
+                          future: album.works.isEmpty
+                              ? Future.value(null)
+                              : album.works.first.cover,
+                          builder: (context, snapshot) {
+                            if (snapshot.data == null) {
+                              return placeholder;
+                            }
+                            return ClipRRect(
+                              borderRadius: BorderRadius.circular(10.0),
+                              child: Image(
+                                image: snapshot.data!,
+                                width: 42.0,
+                                height: 42.0,
+                                fit: BoxFit.cover,
+                                gaplessPlayback: true,
+                                errorBuilder: (_, __, ___) => placeholder,
+                              ),
+                            );
+                          },
+                        ),
                       Flexible(
                         child: Padding(
                           padding: const EdgeInsets.only(left: 10.0),

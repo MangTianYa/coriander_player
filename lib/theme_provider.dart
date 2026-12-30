@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:coriander_player/app_settings.dart';
@@ -70,19 +71,55 @@ class ThemeProvider extends ChangeNotifier {
   }
 
   /// 按当前设置重建 Mochi Material 3 浅色 / 深色莫奈色板。
+  /// 切歌高频更新时可只重算当前激活亮度，并将结果按 (seed, brightness, pureBlack) 缓存，
+  /// 避免每次切歌都在 UI 线程跑双份 ColorScheme.fromSeed + buildMochiTheme。
+  final Map<int, ColorScheme> _schemeCache = <int, ColorScheme>{};
+  final Map<int, ThemeData> _themeDataCache = <int, ThemeData>{};
+  Timer? _audioThemeDebounce;
+  int _audioThemeGeneration = 0;
+
+  ColorScheme _cachedScheme(
+    Brightness brightness,
+    Color seed,
+    bool pureBlack,
+  ) {
+    final key = Object.hash(brightness, seed.value, pureBlack);
+    final existing = _schemeCache[key];
+    if (existing != null) return existing;
+    final built = mochiColorScheme(
+      brightness,
+      seedColor: seed,
+      pureBlackDark: brightness == Brightness.dark && pureBlack,
+    );
+    if (_schemeCache.length >= 64) {
+      _schemeCache.remove(_schemeCache.keys.first);
+    }
+    _schemeCache[key] = built;
+    return built;
+  }
+
+  ThemeData cachedThemeData(Brightness brightness) {
+    final scheme = brightness == Brightness.dark ? darkScheme : lightScheme;
+    final key = Object.hash(brightness, scheme, fontFamily);
+    final existing = _themeDataCache[key];
+    if (existing != null) return existing;
+    final built = buildMochiTheme(
+      brightness: brightness,
+      colorScheme: scheme,
+      fontFamily: fontFamily,
+    );
+    if (_themeDataCache.length >= 32) {
+      _themeDataCache.remove(_themeDataCache.keys.first);
+    }
+    _themeDataCache[key] = built;
+    return built;
+  }
+
   void refreshSchemes({bool notify = true}) {
     final seed = _resolveEffectiveSeed();
     final pureBlack = AppSettings.instance.pureBlackDark;
-    lightScheme = mochiColorScheme(
-      Brightness.light,
-      seedColor: seed,
-      pureBlackDark: false,
-    );
-    darkScheme = mochiColorScheme(
-      Brightness.dark,
-      seedColor: seed,
-      pureBlackDark: pureBlack,
-    );
+    lightScheme = _cachedScheme(Brightness.light, seed, false);
+    darkScheme = _cachedScheme(Brightness.dark, seed, pureBlack);
     if (notify) {
       notifyListeners();
       _syncDesktopLyricTheme(effectiveThemeMode == ThemeMode.dark);
@@ -214,16 +251,51 @@ class ThemeProvider extends ChangeNotifier {
     refreshSchemes();
   }
 
-  /// 应用从封面提取的莫奈动态色板（双端均支持，420ms 平滑过渡）。
-  void applyThemeFromImage(ImageProvider image, ThemeMode targetMode) {
+  /// 封面动态取色结果缓存（按 路径|亮度 缓存主色，最多 128 条），
+  /// 避免重复点击/切回已播歌曲时在 UI 线程反复执行 Celebi 像素量化。
+  final Map<String, Color> _coverSeedCache = <String, Color>{};
+  static const int _maxCoverSeedCacheEntries = 128;
+
+  void _rememberCoverSeed(String key, Color color) {
+    _coverSeedCache.remove(key);
+    _coverSeedCache[key] = color;
+    while (_coverSeedCache.length > _maxCoverSeedCacheEntries) {
+      _coverSeedCache.remove(_coverSeedCache.keys.first);
+    }
+  }
+
+  /// 应用从封面提取的莫奈动态色板。
+  void applyThemeFromImage(
+    ImageProvider image,
+    ThemeMode targetMode, {
+    String? cacheKey,
+  }) {
     final brightness = targetMode == ThemeMode.dark
         ? Brightness.dark
         : Brightness.light;
+    final fullKey =
+        cacheKey != null ? "$cacheKey|${brightness.name}" : null;
+    if (fullKey != null) {
+      final cached = _coverSeedCache[fullKey];
+      if (cached != null) {
+        if (!AppSettings.instance.dynamicTheme) return;
+        if (_albumCoverSeed == cached) return;
+        _albumCoverSeed = cached;
+        refreshSchemes();
+        return;
+      }
+    }
+    // 降采样到 24x24 后再做 Celebi 色彩量化，像素量减少 4-16 倍，大幅降低主线程耗时
+    final sampledProvider = ResizeImage.resizeIfNeeded(24, 24, image);
     ColorScheme.fromImageProvider(
-      provider: image,
+      provider: sampledProvider,
       brightness: brightness,
     ).then((extracted) {
       if (!AppSettings.instance.dynamicTheme) return;
+      if (fullKey != null) {
+        _rememberCoverSeed(fullKey, extracted.primary);
+      }
+      if (_albumCoverSeed == extracted.primary) return;
       _albumCoverSeed = extracted.primary;
       refreshSchemes();
     }).catchError((_) {});
@@ -236,16 +308,54 @@ class ThemeProvider extends ChangeNotifier {
   }
 
   /// 切歌时从专辑封面提取莫奈动态种子色（若用户开启了「封面动态取色」）。
+  ///
+  /// 延迟 80ms 执行并带代次防抖：
+  /// 1. 把全树主题更新与点击切歌首帧错开，确保点击瞬间只做切歌与 2 行高亮（<3ms）；
+  /// 2. 快速连续切歌时自动跳过中间曲目的无效主题重建。
   void applyThemeFromAudio(Audio audio) {
     if (!AppSettings.instance.dynamicTheme) return;
 
-    audio.cover.then((image) {
-      if (image == null || !AppSettings.instance.dynamicTheme) return;
+    _audioThemeDebounce?.cancel();
+    final gen = ++_audioThemeGeneration;
+    _audioThemeDebounce = Timer(const Duration(milliseconds: 80), () {
+      if (gen != _audioThemeGeneration || !AppSettings.instance.dynamicTheme) {
+        return;
+      }
       if (PlayService.instance.playbackService.nowPlaying?.path != audio.path) {
         return;
       }
-      applyThemeFromImage(image, effectiveThemeMode);
-    }).catchError((_) {});
+      final targetMode = effectiveThemeMode;
+      final cacheKey = "${audio.path}|${audio.modified}";
+      final fullKey =
+          "$cacheKey|${(targetMode == ThemeMode.dark ? Brightness.dark : Brightness.light).name}";
+      final cached = _coverSeedCache[fullKey];
+      if (cached != null) {
+        if (_albumCoverSeed != cached) {
+          _albumCoverSeed = cached;
+          refreshSchemes();
+        }
+        return;
+      }
+
+      final syncCover = audio.cachedCover;
+      if (syncCover != null) {
+        applyThemeFromImage(syncCover, targetMode, cacheKey: cacheKey);
+        return;
+      }
+
+      audio.cover.then((image) {
+        if (gen != _audioThemeGeneration ||
+            image == null ||
+            !AppSettings.instance.dynamicTheme) {
+          return;
+        }
+        if (PlayService.instance.playbackService.nowPlaying?.path !=
+            audio.path) {
+          return;
+        }
+        applyThemeFromImage(image, effectiveThemeMode, cacheKey: cacheKey);
+      }).catchError((_) {});
+    });
   }
 
   void changeFontFamily(String? fontFamily) {

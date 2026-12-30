@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:coriander_player/mochi_ui.dart';
@@ -247,10 +248,13 @@ class _SignalPathBottomSheetState extends State<_SignalPathBottomSheet> {
   @override
   void initState() {
     super.initState();
-    // 面板打开期间每 500 ms 轻刷新一次实时缓冲区水位与流状态，关闭即释放。
-    _liveTicker = Timer.periodic(const Duration(milliseconds: 500), (_) {
-      if (mounted) setState(() {});
-    });
+    // 仅在 Android 端（USB 独占实时缓冲区水位）启用 500 ms 轻量刷新；
+    // 桌面端全部状态已由 _signalPathListenable 精确驱动，无需定时重建面板。
+    if (Platform.isAndroid) {
+      _liveTicker = Timer.periodic(const Duration(milliseconds: 500), (_) {
+        if (mounted) setState(() {});
+      });
+    }
   }
 
   @override
@@ -430,7 +434,6 @@ class _SignalPathBottomSheetState extends State<_SignalPathBottomSheet> {
                                       ? scheme.primary
                                       : scheme.onSurface.withValues(alpha: 0.85),
                                   fontSize: 13.5,
-                                  fontStyle: FontStyle.italic,
                                   fontWeight: FontWeight.w600,
                                   height: 1.3,
                                 ),
@@ -606,8 +609,8 @@ class _FieldLine extends StatelessWidget {
         ],
       );
     }
-    return RichText(
-      text: TextSpan(
+    return Text.rich(
+      TextSpan(
         children: [
           TextSpan(
             text: "${field.label} ",
@@ -677,7 +680,7 @@ class _SourceFormatBadge extends StatelessWidget {
             style: TextStyle(
               color: isDsd ? const Color(0xFFFFB020) : scheme.onSurface,
               fontSize: 13.0,
-              fontWeight: FontWeight.w800,
+              fontWeight: FontWeight.w700,
               letterSpacing: -0.3,
               height: 1.0,
             ),
@@ -770,8 +773,7 @@ class _StackedBadgeIcon extends StatelessWidget {
               style: TextStyle(
                 color: color,
                 fontSize: 11.5,
-                fontWeight: FontWeight.w900,
-                fontStyle: FontStyle.italic,
+                fontWeight: FontWeight.w700,
                 letterSpacing: -0.3,
                 height: 1.0,
               ),

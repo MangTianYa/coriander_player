@@ -284,28 +284,43 @@ class _NowPlayingInfoSection extends StatelessWidget {
             return Row(
               children: [
                 nowPlaying != null
-                    ? FutureBuilder(
-                        future: nowPlaying.cover,
-                        builder: (context, snapshot) =>
-                            switch (snapshot.connectionState) {
-                          ConnectionState.done => snapshot.data == null
-                              ? placeholder
-                              : ClipPath(
-                                  clipper: ShapeBorderClipper(
-                                    shape:
-                                        MochiTokens.continuousShape(coverRadius),
-                                  ),
-                                  child: Image(
-                                    image: snapshot.data!,
-                                    width: coverSize,
-                                    height: coverSize,
-                                    fit: BoxFit.cover,
-                                    errorBuilder: (_, __, ___) => placeholder,
-                                  ),
+                    ? (nowPlaying.hasResolvedCover
+                        ? (nowPlaying.cachedCover == null
+                            ? placeholder
+                            : ClipRRect(
+                                borderRadius:
+                                    BorderRadius.circular(coverRadius),
+                                child: Image(
+                                  image: nowPlaying.cachedCover!,
+                                  width: coverSize,
+                                  height: coverSize,
+                                  fit: BoxFit.cover,
+                                  gaplessPlayback: true,
+                                  errorBuilder: (_, __, ___) => placeholder,
                                 ),
-                          _ => placeholder,
-                        },
-                      )
+                              ))
+                        : FutureBuilder(
+                            future: nowPlaying.cover,
+                            builder: (context, snapshot) =>
+                                switch (snapshot.connectionState) {
+                              ConnectionState.done => snapshot.data == null
+                                  ? placeholder
+                                  : ClipRRect(
+                                      borderRadius:
+                                          BorderRadius.circular(coverRadius),
+                                      child: Image(
+                                        image: snapshot.data!,
+                                        width: coverSize,
+                                        height: coverSize,
+                                        fit: BoxFit.cover,
+                                        gaplessPlayback: true,
+                                        errorBuilder: (_, __, ___) =>
+                                            placeholder,
+                                      ),
+                                    ),
+                              _ => placeholder,
+                            },
+                          ))
                     : placeholder,
                 const SizedBox(width: 11.0),
                 Expanded(

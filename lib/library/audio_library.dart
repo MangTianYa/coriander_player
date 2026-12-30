@@ -509,6 +509,14 @@ class Audio {
   double? replayGainAlbumPeak;
 
   Future<ImageProvider?>? _coverFuture;
+  ImageProvider? _cachedCover;
+  bool _coverResolved = false;
+
+  /// 已解析完成的 48x48 封面同步缓存；命中时列表项可直接同步绘制，零占位闪烁与 FutureBuilder 开销。
+  ImageProvider? get cachedCover => _cachedCover;
+
+  /// 是否已完成过一次 48x48 封面解析（包含无封面的情况）。
+  bool get hasResolvedCover => _coverResolved;
 
   /// 缓存的文件大小（字节）；本地文件首次读取时通过 `File.lengthSync()` 获取并缓存。
   int? _fileSizeBytes;
@@ -656,10 +664,6 @@ class Audio {
         if (await cacheFile.exists()) {
           final bytes = await cacheFile.readAsBytes();
           if (bytes.isNotEmpty) {
-            // 更新访问时间，供 LRU 清理判断
-            cacheFile
-                .setLastModified(DateTime.now())
-                .then((_) {}, onError: (_) {});
             return MemoryImage(bytes);
           }
         }
@@ -696,8 +700,15 @@ class Audio {
   Future<ImageProvider?> get cover {
     // 复用同一个 Future，避免同一首歌被重复读取封面（例如列表项重建/多个组件同时请求）
     return _coverFuture ??= _getResizedPic(width: 48, height: 48)
-        .then<ImageProvider?>((value) => value)
-        .catchError((_) => null);
+        .then<ImageProvider?>((value) {
+          _cachedCover = value;
+          _coverResolved = true;
+          return value;
+        })
+        .catchError((_) {
+          _coverResolved = true;
+          return null;
+        });
   }
 
   /// audio detail page（200 * 200），走全局有界 LRU（最多 32 张），避免无限常驻内存

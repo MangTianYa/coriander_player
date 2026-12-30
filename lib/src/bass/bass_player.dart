@@ -327,21 +327,12 @@ class BassPlayer {
   late final String _linuxSoundServer =
       Platform.isLinux ? detectLinuxSoundServer() : "";
 
-  String get linuxPreferredAlsaDriver => _linuxPreferredAlsaDriver;
+  /// 缓存的 Linux 输出设备遥测快照：仅在 `BASS_Init` / 独占切换 / 采样率切换时刷新，
+  /// 避免在 UI 构建期（顶栏胶囊、设置页、信号路径面板）每次调用 `BASS_GetDeviceInfo` /
+  /// `BASS_GetInfo` 触发约 18–21 ms 的同步 ALSA/PipeWire 查询阻塞主线程。
+  LinuxOutputInfo? _cachedLinuxOutputInfo;
 
-  /// 读取当前已初始化的 Linux BASS 输出实际采样率（Hz）。
-  int _readActualBassFreq(int fallback) {
-    final binfo = ffi.calloc<BASS.BASS_INFO>();
-    try {
-      if (_bass.BASS_GetInfo(binfo) != 0 && binfo.ref.freq > 0) {
-        return binfo.ref.freq;
-      }
-    } catch (_) {
-    } finally {
-      ffi.calloc.free(binfo);
-    }
-    return fallback;
-  }
+  String get linuxPreferredAlsaDriver => _linuxPreferredAlsaDriver;
 
   /// 安卓 USB 独占输出（位完美）的 native 封装；仅 Android 加载，缺失时为 null。
   AndroidUsbExclusiveOutput? _usbExclusive;
@@ -711,13 +702,13 @@ class BassPlayer {
         if (code == BASS.BASS_ERROR_ALREADY) {
           _bass.BASS_Free();
           if (_bass.BASS_Init(dev, freq, flags, ffi.nullptr, ffi.nullptr) != 0) {
-            _linuxOutputRate = _readActualBassFreq(freq);
+            _refreshLinuxOutputInfo(fallbackFreq: freq);
             return;
           }
         }
         throw FormatException("Linux BASS_Init 失败（设备 $dev，错误码 ${_bass.BASS_ErrorGetCode()}）。");
       }
-      _linuxOutputRate = _readActualBassFreq(freq);
+      _refreshLinuxOutputInfo(fallbackFreq: freq);
       return;
     }
     if (_bass.BASS_Init(
@@ -2066,8 +2057,8 @@ class BassPlayer {
     return devices;
   }
 
-  /// 读取 Linux 端实时 BASS / ALSA 输出设备参数（供「信号路径」面板展示）。
-  LinuxOutputInfo get linuxOutputInfo {
+  /// 刷新并缓存 Linux 端当前已初始化 BASS / ALSA 输出设备参数。
+  LinuxOutputInfo _refreshLinuxOutputInfo({int fallbackFreq = 0}) {
     if (!Platform.isLinux) return const LinuxOutputInfo();
     String deviceName = "";
     String driver = "";
@@ -2104,8 +2095,13 @@ class BassPlayer {
       LOGGER.w("[linux output info] $err");
     }
 
-    return LinuxOutputInfo(
-      rate: rate > 0 ? rate : _linuxOutputRate,
+    final resolvedRate =
+        rate > 0 ? rate : (fallbackFreq > 0 ? fallbackFreq : _linuxOutputRate);
+    if (resolvedRate > 0) {
+      _linuxOutputRate = resolvedRate;
+    }
+    final snapshot = LinuxOutputInfo(
+      rate: resolvedRate,
       channels: chans,
       bufferMs: bufferMs,
       deviceName: deviceName,
@@ -2114,6 +2110,17 @@ class BassPlayer {
       deviceIndex: devIdx,
       soundServer: _linuxSoundServer,
     );
+    _cachedLinuxOutputInfo = snapshot;
+    return snapshot;
+  }
+
+  /// 读取 Linux 端 BASS / ALSA 输出设备参数（供「信号路径」面板与顶栏胶囊展示）。
+  /// 命中初始化期缓存，避免每次 UI 重建触发约 20 ms 的同步 ALSA/PipeWire 设备查询。
+  LinuxOutputInfo get linuxOutputInfo {
+    if (!Platform.isLinux) return const LinuxOutputInfo();
+    final cached = _cachedLinuxOutputInfo;
+    if (cached != null) return cached;
+    return _refreshLinuxOutputInfo(fallbackFreq: _linuxOutputRate);
   }
 
   /// 更新 Linux 首选 ALSA 硬件设备驱动名（空串 = 自动优先 USB DAC）。
@@ -2913,6 +2920,7 @@ class BassPlayer {
     _wasapiOutputChannels = 0;
     if (mixer == null) return;
     _exclusiveMixer = null;
+    _cachedLinuxOutputInfo = null;
     if (stopWasapi && exclusiveMode && Platform.isWindows) {
       try {
         _bassWasapi!.BASS_WASAPI_Stop(BASS.TRUE);
@@ -3347,6 +3355,7 @@ class BassPlayer {
       }
       _bass.BASS_StreamFree(_exclusiveMixer!);
       _exclusiveMixer = null;
+    _cachedLinuxOutputInfo = null;
     }
 
     if (_bass.BASS_StreamFree(_fstream!) == 0) {
@@ -3377,6 +3386,7 @@ class BassPlayer {
       _bassWasapi!.BASS_WASAPI_Free();
     }
     _exclusiveMixer = null;
+    _cachedLinuxOutputInfo = null;
 
     if (_bass.BASS_Free() == 0) {
       switch (_bass.BASS_ErrorGetCode()) {

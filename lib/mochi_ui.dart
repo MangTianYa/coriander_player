@@ -351,7 +351,11 @@ ThemeData buildMochiTheme({
     cardColor: cardBg,
     dividerColor: MochiTokens.dividerColor(scheme),
     indicatorColor: accent,
-    splashFactory: InkSparkle.splashFactory,
+    // Linux/桌面端在 Skia OpenGL 下 InkSparkle 会触发自定义片元着色器编译与额外绘制通道，
+    // 导致点击掉帧；桌面端改用轻量硬件绘制的 InkRipple，安卓保留 M3 InkSparkle。
+    splashFactory: Platform.isAndroid
+        ? InkSparkle.splashFactory
+        : InkRipple.splashFactory,
     textTheme: textTheme,
     primaryTextTheme: textTheme.apply(
       bodyColor: scheme.onPrimary,

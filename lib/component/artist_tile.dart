@@ -91,9 +91,10 @@ class ArtistTile extends StatelessWidget {
             )
           : Material(
               color: MochiTokens.groupedCardColor(scheme),
-              shape: MochiTokens.continuousShape(16.0),
-              clipBehavior: Clip.antiAlias,
+              borderRadius: BorderRadius.circular(16.0),
+              clipBehavior: Clip.none,
               child: InkWell(
+                borderRadius: BorderRadius.circular(16.0),
                 onTap: () =>
                     context.push(app_paths.ARTIST_DETAIL_PAGE, extra: artist),
                 child: Padding(
@@ -103,25 +104,41 @@ class ArtistTile extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
-                      FutureBuilder(
-                        future: artist.works.isEmpty
-                            ? Future.value(null)
-                            : artist.works.first.cover,
-                        builder: (context, snapshot) {
-                          if (snapshot.data == null) {
-                            return placeholder;
-                          }
-                          return ClipOval(
-                            child: Image(
-                              image: snapshot.data!,
-                              width: 42.0,
-                              height: 42.0,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => placeholder,
-                            ),
-                          );
-                        },
-                      ),
+                      if (artist.works.isNotEmpty &&
+                          artist.works.first.hasResolvedCover)
+                        (artist.works.first.cachedCover == null
+                            ? placeholder
+                            : ClipOval(
+                                child: Image(
+                                  image: artist.works.first.cachedCover!,
+                                  width: 42.0,
+                                  height: 42.0,
+                                  fit: BoxFit.cover,
+                                  gaplessPlayback: true,
+                                  errorBuilder: (_, __, ___) => placeholder,
+                                ),
+                              ))
+                      else
+                        FutureBuilder(
+                          future: artist.works.isEmpty
+                              ? Future.value(null)
+                              : artist.works.first.cover,
+                          builder: (context, snapshot) {
+                            if (snapshot.data == null) {
+                              return placeholder;
+                            }
+                            return ClipOval(
+                              child: Image(
+                                image: snapshot.data!,
+                                width: 42.0,
+                                height: 42.0,
+                                fit: BoxFit.cover,
+                                gaplessPlayback: true,
+                                errorBuilder: (_, __, ___) => placeholder,
+                              ),
+                            );
+                          },
+                        ),
                       Flexible(
                         child: Padding(
                           padding: const EdgeInsets.only(left: 10.0),

@@ -252,7 +252,10 @@ class _UniPageState<T> extends State<UniPage<T>> {
       oldWidget.searchTrigger?.removeListener(_onExternalSearchTrigger);
       widget.searchTrigger?.addListener(_onExternalSearchTrigger);
     }
-    currSortMethod?.method(widget.contentList, currSortOrder);
+    // 仅当外部传入了新的列表实例时才重新排序，避免主题变更/父组件重建时在 UI 线程反复全库排序
+    if (!identical(oldWidget.contentList, widget.contentList)) {
+      currSortMethod?.method(widget.contentList, currSortOrder);
+    }
   }
 
   @override
@@ -458,14 +461,15 @@ class _UniPageState<T> extends State<UniPage<T>> {
               )
             : widget.emptyState!)
         : switch (currContentView) {
-            ContentView.list => ClipPath(
-                clipper: ShapeBorderClipper(
-                  shape: MochiTokens.continuousShape(MochiTokens.sectionCorner),
-                ),
+            // 使用硬件加速 ClipRRect 替代三次贝塞尔 ClipPath(ContinuousRectangleBorder)，
+            // 避免 120/144Hz 滚轮滚动每帧在主线程触发全视口模板缓冲路径裁剪。
+            ContentView.list => ClipRRect(
+                borderRadius: BorderRadius.circular(MochiTokens.sectionCorner),
                 child: Material(
                   color: MochiTokens.groupedCardColor(scheme),
                   child: ListView.builder(
                     controller: scrollController,
+                    cacheExtent: 600.0,
                     padding: EdgeInsets.fromLTRB(
                       6.0,
                       6.0,
@@ -488,6 +492,7 @@ class _UniPageState<T> extends State<UniPage<T>> {
               ),
             ContentView.table => GridView.builder(
                 controller: scrollController,
+                cacheExtent: 600.0,
                 padding: EdgeInsets.only(
                   bottom: pixel ? 156.0 : (showFab ? 112.0 : 24.0),
                 ),

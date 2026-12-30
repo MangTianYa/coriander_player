@@ -40,6 +40,25 @@ class AudiosPage extends StatefulWidget {
 class _AudiosPageState extends State<AudiosPage> {
   bool _refreshing = false;
   final multiSelectController = MultiSelectController<Audio>();
+  List<Audio> _contentList = const [];
+  List<Audio>? _sourceRef;
+  int _sourceLen = -1;
+
+  void _syncContentList({bool force = false}) {
+    final src = AudioLibrary.instance.audioCollection;
+    if (!force && identical(_sourceRef, src) && _sourceLen == src.length) {
+      return;
+    }
+    _sourceRef = src;
+    _sourceLen = src.length;
+    _contentList = List<Audio>.from(src);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _syncContentList(force: true);
+  }
 
   @override
   void dispose() {
@@ -59,7 +78,9 @@ class _AudiosPageState extends State<AudiosPage> {
       await AudioLibrary.initFromIndex();
       PlayService.instance.playbackService.startBalanceScan();
       if (!mounted) return;
-      setState(() {});
+      setState(() {
+        _syncContentList(force: true);
+      });
       showTextOnSnackBar(
         "音乐库已刷新：${AudioLibrary.instance.audioCollection.length} 首乐曲",
       );
@@ -81,7 +102,8 @@ class _AudiosPageState extends State<AudiosPage> {
         refreshing: _refreshing,
       );
     }
-    final contentList = List<Audio>.from(AudioLibrary.instance.audioCollection);
+    _syncContentList();
+    final contentList = _contentList;
     return UniPage<Audio>(
       pref: AppPreference.instance.audiosPagePref,
       title: "音乐",

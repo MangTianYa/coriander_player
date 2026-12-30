@@ -522,18 +522,15 @@ class Entry extends StatelessWidget {
         return MaterialApp.router(
           scaffoldMessengerKey: SCAFFOLD_MESSAGER,
           debugShowCheckedModeBanner: false,
-          themeAnimationDuration: const Duration(milliseconds: 420),
+          // 桌面端高刷屏（120/144Hz）上 420ms 的 AnimatedTheme 会导致切歌动态取色时
+          // 连续 ~60 帧对整棵 Widget 树执行 ThemeData.lerp 全量重建从而造成点击掉帧；
+          // 桌面端立即切换色板（Duration.zero）消除切歌风暴，移动端保留柔和过渡。
+          themeAnimationDuration: Platform.isAndroid
+              ? const Duration(milliseconds: 300)
+              : Duration.zero,
           themeAnimationCurve: Curves.easeOutCubic,
-          theme: buildMochiTheme(
-            brightness: Brightness.light,
-            colorScheme: theme.lightScheme,
-            fontFamily: theme.fontFamily,
-          ),
-          darkTheme: buildMochiTheme(
-            brightness: Brightness.dark,
-            colorScheme: theme.darkScheme,
-            fontFamily: theme.fontFamily,
-          ),
+          theme: theme.cachedThemeData(Brightness.light),
+          darkTheme: theme.cachedThemeData(Brightness.dark),
           themeMode:
               theme.useSystemThemeMode ? ThemeMode.system : theme.themeMode,
           localizationsDelegates: GlobalMaterialLocalizations.delegates,

@@ -680,7 +680,19 @@ class PlaybackService extends ChangeNotifier {
     }
   }
 
-  Audio? nowPlaying;
+  Audio? _nowPlaying;
+
+  /// 仅发布当前播放曲目路径变化，供列表项精确判断是否需要切换高亮，
+  /// 避免切歌时整屏所有可见列表行全部重建。
+  final ValueNotifier<String?> nowPlayingPath = ValueNotifier<String?>(null);
+
+  Audio? get nowPlaying => _nowPlaying;
+  set nowPlaying(Audio? value) {
+    _nowPlaying = value;
+    if (nowPlayingPath.value != value?.path) {
+      nowPlayingPath.value = value?.path;
+    }
+  }
 
   int? _playlistIndex;
   int get playlistIndex => _playlistIndex ?? 0;

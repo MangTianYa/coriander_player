@@ -54,6 +54,8 @@ class AutoTagService {
 
   bool _running = false;
   bool _runRequested = false;
+  bool _hasResolvedRsgainPath = false;
+  String? _cachedRsgainPath;
 
   /// 该音频是否需要自动写入响度标签：本地、扩展名受支持、没有 ReplayGain 增益。
   static bool isCandidate(
@@ -177,9 +179,12 @@ class AutoTagService {
     return null;
   }
 
-  /// 解析内置或系统 PATH 中的 rsgain 路径。
+  /// 解析内置或系统 PATH 中的 rsgain 路径（非测试覆盖路径时缓存结果，避免设置页重建期反复扫描 PATH）。
   String? resolveRsgainPath() {
-    return resolveRsgainPathForPlatform(
+    if (rsgainPathOverride == null && _hasResolvedRsgainPath) {
+      return _cachedRsgainPath;
+    }
+    final resolved = resolveRsgainPathForPlatform(
       isWindows: Platform.isWindows,
       isLinux: Platform.isLinux,
       executablePath: Platform.resolvedExecutable,
@@ -187,6 +192,11 @@ class AutoTagService {
       pathEnv: Platform.environment["PATH"],
       overridePath: rsgainPathOverride,
     );
+    if (rsgainPathOverride == null) {
+      _cachedRsgainPath = resolved;
+      _hasResolvedRsgainPath = true;
+    }
+    return resolved;
   }
 
   /// 扫描本地曲库并后台写入标签。会等待本轮完成（可 await）。
