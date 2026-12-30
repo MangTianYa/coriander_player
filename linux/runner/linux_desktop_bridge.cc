@@ -102,37 +102,72 @@ void LinuxDesktopBridge::Init() {
 }
 
 void LinuxDesktopBridge::Shutdown() {
-  ReleaseAudioDevice();
+  ReleaseAudioDevice(/*wait_reclaim=*/false);
   UnregisterMpris();
   g_clear_object(&bus_);
   channel_ = nullptr;
 }
 
-bool LinuxDesktopBridge::WaitAlsaCardClosed(int card_index, int timeout_ms) {
+bool LinuxDesktopBridge::HasOwnAlsaCardFds(int card_index) {
+  if (card_index < 0) return false;
+  const std::string pcm_prefix =
+      "/dev/snd/pcmC" + std::to_string(card_index) + "D";
+  const std::string ctl_path =
+      "/dev/snd/controlC" + std::to_string(card_index);
+  DIR* dir = opendir("/proc/self/fd");
+  if (dir == nullptr) return false;
+  bool found = false;
+  while (struct dirent* ent = readdir(dir)) {
+    if (ent->d_name[0] == '.') continue;
+    std::string link_path = std::string("/proc/self/fd/") + ent->d_name;
+    char target[256];
+    const ssize_t n = readlink(link_path.c_str(), target, sizeof(target) - 1);
+    if (n <= 0) continue;
+    target[n] = '\0';
+    if (std::strncmp(target, pcm_prefix.c_str(), pcm_prefix.size()) == 0 ||
+        std::strcmp(target, ctl_path.c_str()) == 0) {
+      found = true;
+      break;
+    }
+  }
+  closedir(dir);
+  return found;
+}
+
+bool LinuxDesktopBridge::WaitAlsaCardClosed(int card_index,
+                                            int timeout_ms,
+                                            bool check_self_fds) {
   const std::string card_dir =
       "/proc/asound/card" + std::to_string(card_index);
   const int64_t deadline = g_get_monotonic_time() + timeout_ms * 1000LL;
   while (true) {
-    bool any_open = false;
-    DIR* dir = opendir(card_dir.c_str());
-    if (dir != nullptr) {
-      while (struct dirent* ent = readdir(dir)) {
-        // 仅检查播放流（pcmNp）的 sub0/hw_params
-        if (std::strncmp(ent->d_name, "pcm", 3) != 0) continue;
-        const size_t len = std::strlen(ent->d_name);
-        if (len < 5 || ent->d_name[len - 1] != 'p') continue;
-        const std::string hw_path =
-            card_dir + "/" + ent->d_name + "/sub0/hw_params";
-        std::ifstream ifs(hw_path);
-        if (!ifs.is_open()) continue;
-        std::string first_line;
-        std::getline(ifs, first_line);
-        if (!first_line.empty() && first_line != "closed") {
-          any_open = true;
-          break;
+    bool any_open = check_self_fds && HasOwnAlsaCardFds(card_index);
+    if (!any_open) {
+      DIR* dir = opendir(card_dir.c_str());
+      if (dir != nullptr) {
+        while (struct dirent* ent = readdir(dir)) {
+          if (std::strncmp(ent->d_name, "pcm", 3) != 0) continue;
+          const std::string pcm_dir = card_dir + "/" + ent->d_name;
+          DIR* sdir = opendir(pcm_dir.c_str());
+          if (sdir == nullptr) continue;
+          while (struct dirent* sent = readdir(sdir)) {
+            if (std::strncmp(sent->d_name, "sub", 3) != 0) continue;
+            const std::string hw_path =
+                pcm_dir + "/" + sent->d_name + "/hw_params";
+            std::ifstream ifs(hw_path);
+            if (!ifs.is_open()) continue;
+            std::string first_line;
+            std::getline(ifs, first_line);
+            if (!first_line.empty() && first_line != "closed") {
+              any_open = true;
+              break;
+            }
+          }
+          closedir(sdir);
+          if (any_open) break;
         }
+        closedir(dir);
       }
-      closedir(dir);
     }
     if (!any_open) return true;
     if (g_get_monotonic_time() >= deadline) return false;
@@ -140,14 +175,39 @@ bool LinuxDesktopBridge::WaitAlsaCardClosed(int card_index, int timeout_ms) {
   }
 }
 
+bool LinuxDesktopBridge::WaitReserveReclaimed(const std::string& bus_name,
+                                              int timeout_ms) {
+  if (bus_ == nullptr || bus_name.empty()) return false;
+  const gchar* my_unique = g_dbus_connection_get_unique_name(bus_);
+  const int64_t deadline = g_get_monotonic_time() + timeout_ms * 1000LL;
+  while (true) {
+    g_autoptr(GError) err = nullptr;
+    g_autoptr(GVariant) reply = g_dbus_connection_call_sync(
+        bus_, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+        "org.freedesktop.DBus", "GetNameOwner",
+        g_variant_new("(s)", bus_name.c_str()), G_VARIANT_TYPE("(s)"),
+        G_DBUS_CALL_FLAGS_NONE, 200, nullptr, &err);
+    if (reply != nullptr) {
+      const gchar* owner = nullptr;
+      g_variant_get(reply, "(&s)", &owner);
+      if (owner != nullptr && owner[0] != '\0' &&
+          (my_unique == nullptr || std::strcmp(owner, my_unique) != 0)) {
+        return true;
+      }
+    }
+    if (g_get_monotonic_time() >= deadline) return false;
+    g_usleep(25000);  // 25 ms
+  }
+}
+
 bool LinuxDesktopBridge::ReserveAudioDevice(int card_index) {
   if (card_index < 0) return false;
   if (reserved_card_ == card_index && !reserve_bus_name_.empty()) {
-    WaitAlsaCardClosed(card_index, 300);
+    WaitAlsaCardClosed(card_index, 500, /*check_self_fds=*/false);
     return true;
   }
 
-  ReleaseAudioDevice();
+  ReleaseAudioDevice(/*wait_reclaim=*/true);
 
   if (bus_ == nullptr) {
     g_autoptr(GError) err = nullptr;
@@ -221,20 +281,39 @@ bool LinuxDesktopBridge::ReserveAudioDevice(int card_index) {
     }
   }
 
-  // 4. 等待 WirePlumber / PipeWire 彻底关闭内核 ALSA PCM 句柄
-  WaitAlsaCardClosed(card_index, 500);
-  return reserved_card_ == card_index;
+  if (reserved_card_ != card_index) {
+    if (reserve_reg_id_ != 0) {
+      g_dbus_connection_unregister_object(bus_, reserve_reg_id_);
+      reserve_reg_id_ = 0;
+    }
+    return false;
+  }
+
+  // 4. 等待 WirePlumber / PipeWire 彻底关闭内核 ALSA PCM 句柄并留出缓冲余量
+  WaitAlsaCardClosed(card_index, 800, /*check_self_fds=*/false);
+  g_usleep(25000);
+  return true;
 }
 
-void LinuxDesktopBridge::ReleaseAudioDevice() {
+void LinuxDesktopBridge::ReleaseAudioDevice(bool wait_reclaim) {
+  const int card = reserved_card_;
+  const std::string bus_name = reserve_bus_name_;
+
+  // 必须先确保本进程与内核侧 ALSA PCM/control 句柄全部关闭再释放 ReserveDevice1，
+  // 否则 WirePlumber 立即探活遇到 EBUSY 会将声卡 Profile 永久置为 off（导致其他应用无声）。
+  if (card >= 0) {
+    WaitAlsaCardClosed(card, 1200, /*check_self_fds=*/true);
+    g_usleep(40000);  // 40 ms 内核 ALSA 设备句柄回收余量
+  }
+
   if (bus_ != nullptr) {
-    if (!reserve_bus_name_.empty()) {
+    if (!bus_name.empty()) {
       g_autoptr(GError) err = nullptr;
       g_autoptr(GVariant) reply = g_dbus_connection_call_sync(
           bus_, "org.freedesktop.DBus", "/org/freedesktop/DBus",
           "org.freedesktop.DBus", "ReleaseName",
-          g_variant_new("(s)", reserve_bus_name_.c_str()),
-          G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 500, nullptr, &err);
+          g_variant_new("(s)", bus_name.c_str()), G_VARIANT_TYPE("(u)"),
+          G_DBUS_CALL_FLAGS_NONE, 500, nullptr, &err);
     }
     if (reserve_reg_id_ != 0) {
       g_dbus_connection_unregister_object(bus_, reserve_reg_id_);
@@ -243,6 +322,14 @@ void LinuxDesktopBridge::ReleaseAudioDevice() {
   }
   reserve_bus_name_.clear();
   reserved_card_ = -1;
+
+  // 等待 WirePlumber / PulseAudio 重新认领 ReserveDevice1 并完成 Sink 恢复，
+  // 避免随后 BASS_Init(-1) 抢跑连到错误 Sink 或 Dummy Output。
+  if (wait_reclaim && !bus_name.empty()) {
+    if (WaitReserveReclaimed(bus_name, 1000)) {
+      g_usleep(220000);  // 220 ms 等待 WirePlumber 恢复默认 Sink 与音量
+    }
+  }
 }
 
 void LinuxDesktopBridge::HandleReserveMethodCall(

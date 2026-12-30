@@ -332,6 +332,82 @@ class BassPlayer {
   /// `BASS_GetInfo` 触发约 18–21 ms 的同步 ALSA/PipeWire 查询阻塞主线程。
   LinuxOutputInfo? _cachedLinuxOutputInfo;
 
+  /// 串行化 Linux 独占切换 / 设备热切换，防止并发开关导致 `BASS_Init(hw)` 与
+  /// `ReleaseAudioDevice()` 竞争引发 WirePlumber EBUSY 将声卡 Profile 置为 off。
+  Future<void>? _linuxExclusiveOp;
+  bool _linuxExclusiveSwitching = false;
+
+  late final int Function(int)? _bassSetDeviceFn = _lookupOptionalBassInt1('BASS_SetDevice');
+  late final int Function()? _bassStopFn = _lookupOptionalBassVoid('BASS_Stop');
+
+  int Function(int)? _lookupOptionalBassInt1(String symbol) {
+    try {
+      return _bassLib.lookupFunction<ffi.Int Function(ffi.Uint32), int Function(int)>(symbol);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  int Function()? _lookupOptionalBassVoid(String symbol) {
+    try {
+      return _bassLib.lookupFunction<ffi.Int Function(), int Function()>(symbol);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 释放 Linux 上所有已初始化的 BASS 设备（含当前设备与其他残留设备索引），
+  /// 确保 `/dev/snd/pcmC*D*` 与 `/dev/snd/controlC*` 在归还 ReserveDevice1 前彻底关闭。
+  void _freeAllLinuxBassDevices() {
+    if (!Platform.isLinux) return;
+    _cachedLinuxOutputInfo = null;
+    final setDev = _bassSetDeviceFn;
+    final stopFn = _bassStopFn;
+    final info = ffi.calloc<BASS.BASS_DEVICEINFO>();
+    try {
+      for (var i = 0; i < 64; i++) {
+        if (_bass.BASS_GetDeviceInfo(i, info) == 0) break;
+        if ((info.ref.flags & BASS.BASS_DEVICE_INIT) != 0) {
+          if (setDev != null) {
+            try {
+              setDev(i);
+            } catch (_) {}
+          }
+          if (stopFn != null) {
+            try {
+              stopFn();
+            } catch (_) {}
+          }
+          try {
+            _bass.BASS_Free();
+          } catch (_) {}
+        }
+      }
+    } catch (_) {
+    } finally {
+      ffi.calloc.free(info);
+    }
+    try {
+      _bass.BASS_Free();
+    } catch (_) {}
+  }
+
+  Future<T> _runLinuxExclusiveSerialized<T>(Future<T> Function() action) async {
+    while (_linuxExclusiveOp != null) {
+      await _linuxExclusiveOp;
+    }
+    final completer = Completer<void>();
+    _linuxExclusiveOp = completer.future;
+    _linuxExclusiveSwitching = true;
+    try {
+      return await action();
+    } finally {
+      _linuxExclusiveSwitching = false;
+      _linuxExclusiveOp = null;
+      if (!completer.isCompleted) completer.complete();
+    }
+  }
+
   String get linuxPreferredAlsaDriver => _linuxPreferredAlsaDriver;
 
   /// 安卓 USB 独占输出（位完美）的 native 封装；仅 Android 加载，缺失时为 null。
@@ -1501,6 +1577,7 @@ class BassPlayer {
       _fPath = null;
       switch (_bass.BASS_ErrorGetCode()) {
         case BASS.BASS_ERROR_INIT:
+          if (Platform.isLinux && _linuxExclusiveSwitching) break;
           _bassInit();
           setSource(path, isUrl: isUrl);
           break;
@@ -1671,6 +1748,7 @@ class BassPlayer {
       _fstream = null;
       _fPath = null;
       if (errorCode == BASS.BASS_ERROR_INIT) {
+        if (Platform.isLinux && _linuxExclusiveSwitching) return;
         _bassInit();
         await setSourceAsync(path, isUrl: isUrl);
         return;
@@ -2032,15 +2110,10 @@ class BassPlayer {
         final driver = _safeNativeString(info.ref.driver);
         final isDef = (flags & BASS.BASS_DEVICE_DEFAULT) != 0;
         final lowerDriver = driver.toLowerCase();
-        final lowerName = name.toLowerCase();
-        final isAlsaHw = lowerDriver.startsWith("hw:") ||
-            lowerDriver.startsWith("plughw:") ||
-            (!isDef &&
-                lowerDriver.isNotEmpty &&
-                lowerDriver != "default" &&
-                !lowerName.contains("pulseaudio") &&
-                !lowerName.contains("pipewire") &&
-                !lowerName.contains("default"));
+        // 仅将真实 ALSA 硬件设备（hw: / plughw:）识别为硬件直通候选，
+        // 排除 lavrate / samplerate / speexrate / jack / oss / upmix 等虚拟插件。
+        final isAlsaHw =
+            lowerDriver.startsWith("hw:") || lowerDriver.startsWith("plughw:");
         devices.add(LinuxAudioDevice(
           index: i,
           name: name,
@@ -2129,7 +2202,7 @@ class BassPlayer {
   Future<bool> setLinuxPreferredAlsaDriver(String driver) async {
     _linuxPreferredAlsaDriver = driver.trim();
     if (!Platform.isLinux || !exclusiveMode) return true;
-    return _switchLinuxAlsaExclusiveDevice();
+    return _runLinuxExclusiveSerialized(_switchLinuxAlsaExclusiveDevice);
   }
 
   /// Linux ALSA 独占模式下按新曲目采样率重新初始化硬件设备。
@@ -2138,9 +2211,7 @@ class BassPlayer {
       return;
     }
     _linuxLastRequestedRate = targetRate;
-    try {
-      _bass.BASS_Free();
-    } catch (_) {}
+    _freeAllLinuxBassDevices();
     try {
       _bassInit(
         linuxDevice: _linuxAlsaDeviceIndex,
@@ -2154,6 +2225,7 @@ class BassPlayer {
       LOGGER.w(
           "[linux alsa rate] switch to $targetRate Hz failed: $err, falling back to 48kHz");
       try {
+        _freeAllLinuxBassDevices();
         _bassInit(
           linuxDevice: _linuxAlsaDeviceIndex,
           linuxFreq: 48000,
@@ -2162,17 +2234,23 @@ class BassPlayer {
       } catch (err2) {
         LOGGER.e(
             "[linux alsa rate] fallback failed: $err2, reverting to shared");
+        _freeAllLinuxBassDevices();
         _linuxAlsaDeviceIndex = -1;
         _linuxLastRequestedRate = 0;
         exclusiveMode = false;
-        try {
-          _bassInit();
-        } catch (_) {}
+        // 必须归还 ReserveDevice1，避免声卡被永久占用导致其他应用无声
+        unawaited(LinuxMediaSession.releaseAudioDevice().then((_) {
+          if (!exclusiveMode) {
+            try {
+              _bassInit();
+            } catch (_) {}
+          }
+        }));
       }
     }
   }
 
-  /// 已在 ALSA 独占模式下热切换目标硬件设备。
+  /// 已在 ALSA 独占模式下热切换目标硬件设备（由 `_runLinuxExclusiveSerialized` 串行调用）。
   Future<bool> _switchLinuxAlsaExclusiveDevice() async {
     final target = selectLinuxAlsaDevice(
       listLinuxAudioDevices(),
@@ -2199,10 +2277,13 @@ class BassPlayer {
         freeFStream();
         _fstream = null;
       }
-      _bass.BASS_Free();
+      _freeAllLinuxBassDevices();
       final targetCard = parseAlsaCardIndex(target.driver);
       if (targetCard != null) {
-        await LinuxMediaSession.reserveAudioDevice(targetCard);
+        final reserved = await LinuxMediaSession.reserveAudioDevice(targetCard);
+        if (!reserved && _linuxSoundServer != "ALSA") {
+          throw const FormatException("WirePlumber/PulseAudio 拒绝释放目标声卡");
+        }
       }
       _linuxAlsaDeviceIndex = target.index;
       _linuxLastRequestedRate = srcRate > 0 ? srcRate : 48000;
@@ -2221,14 +2302,9 @@ class BassPlayer {
       return true;
     } catch (err, trace) {
       LOGGER.e("[linux alsa switch] failed: $err", stackTrace: trace);
+      _freeAllLinuxBassDevices();
       _linuxAlsaDeviceIndex = prevIdx;
-      try {
-        _bass.BASS_Free();
-      } catch (_) {}
-      if (prevIdx <= 0) {
-        await LinuxMediaSession.releaseAudioDevice();
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-      }
+      var restored = false;
       try {
         if (prevIdx > 0) {
           LinuxAudioDevice? prevDev;
@@ -2240,18 +2316,30 @@ class BassPlayer {
           }
           final prevCard =
               prevDev != null ? parseAlsaCardIndex(prevDev.driver) : null;
-          if (prevCard != null) {
-            await LinuxMediaSession.reserveAudioDevice(prevCard);
+          final okReserve = prevCard == null
+              ? true
+              : await LinuxMediaSession.reserveAudioDevice(prevCard);
+          if (okReserve || _linuxSoundServer == "ALSA") {
+            _bassInit(
+              linuxDevice: prevIdx,
+              linuxFreq: srcRate,
+              linuxForceFreq: true,
+            );
+            restored = true;
           }
-          _bassInit(
-            linuxDevice: prevIdx,
-            linuxFreq: srcRate,
-            linuxForceFreq: true,
-          );
-        } else {
-          exclusiveMode = false;
-          _bassInit();
         }
+      } catch (_) {}
+      if (!restored) {
+        _freeAllLinuxBassDevices();
+        _linuxAlsaDeviceIndex = -1;
+        _linuxLastRequestedRate = 0;
+        exclusiveMode = false;
+        await LinuxMediaSession.releaseAudioDevice();
+        try {
+          _bassInit();
+        } catch (_) {}
+      }
+      try {
         if (lastPath != null) {
           setSource(lastPath, isUrl: lastUrl);
           setVolumeDsp(AppPreference.instance.playbackPref.volumeDsp);
@@ -2266,106 +2354,117 @@ class BassPlayer {
 
   /// Linux ALSA 硬件直通独占切换：
   /// 开启时先通过 WirePlumber D-Bus `ReserveDevice1` 请求释放目标声卡，
-  /// 再按当前曲目采样率重新初始化 BASS；关闭或失败时归还声卡并切回共享输出。
-  Future<bool> _useLinuxAlsaExclusiveMode(bool exclusive) async {
-    final prevExclusive = exclusiveMode;
-    if (prevExclusive == exclusive) return true;
+  /// 再按当前曲目采样率重新初始化 BASS；关闭或失败时先彻底关闭所有 ALSA 句柄，
+  /// 再归还声卡并等待 WirePlumber 恢复 PipeWire Sink 后切回共享输出。
+  Future<bool> _useLinuxAlsaExclusiveMode(bool exclusive) {
+    return _runLinuxExclusiveSerialized(() async {
+      final prevExclusive = exclusiveMode;
+      if (prevExclusive == exclusive) return true;
 
-    final lastPath = _fPath;
-    final lastUrl = _fIsUrl;
-    final lastPos = position;
-    final wasPlaying = playerState == PlayerState.playing ||
-        playerState == PlayerState.stalled;
-    final srcRate = currentSourceFormat?.freq ?? 48000;
+      final lastPath = _fPath;
+      final lastUrl = _fIsUrl;
+      final lastPos = position;
+      final wasPlaying = playerState == PlayerState.playing ||
+          playerState == PlayerState.stalled;
+      final srcRate = currentSourceFormat?.freq ?? 48000;
 
-    if (exclusive) {
-      final target = selectLinuxAlsaDevice(
-        listLinuxAudioDevices(),
-        preferredDriver: _linuxPreferredAlsaDriver,
-      );
-      if (target == null) {
-        showTextOnSnackBar("未检测到可用的 ALSA 硬件直通设备，保持系统共享输出");
-        return false;
-      }
-      try {
-        _positionUpdater?.cancel();
-        _positionUpdater = null;
-        if (_fstream != null) {
-          freeFStream();
-          _fstream = null;
-        }
-        _bass.BASS_Free();
-        // 先向 WirePlumber 请求释放声卡并接管 ReserveDevice1，避免 BASS_ERROR_BUSY
-        final targetCard = parseAlsaCardIndex(target.driver);
-        if (targetCard != null) {
-          await LinuxMediaSession.reserveAudioDevice(targetCard);
-        }
-        _linuxAlsaDeviceIndex = target.index;
-        _linuxLastRequestedRate = srcRate > 0 ? srcRate : 48000;
-        exclusiveMode = true;
-        _bassInit(
-          linuxDevice: target.index,
-          linuxFreq: _linuxLastRequestedRate,
-          linuxForceFreq: true,
+      if (exclusive) {
+        final target = selectLinuxAlsaDevice(
+          listLinuxAudioDevices(),
+          preferredDriver: _linuxPreferredAlsaDriver,
         );
-        if (lastPath != null) {
-          setSource(lastPath, isUrl: lastUrl);
-          setVolumeDsp(AppPreference.instance.playbackPref.volumeDsp);
-          if (lastPos > 0) seek(lastPos);
-          if (wasPlaying) start();
+        if (target == null) {
+          showTextOnSnackBar("未检测到可用的 ALSA 硬件直通设备，保持系统共享输出");
+          return false;
         }
-        showTextOnSnackBar("已切换 ALSA 硬件直通：${target.name}");
-        return true;
-      } catch (err, trace) {
-        LOGGER.e("[linux alsa exclusive] failed: $err", stackTrace: trace);
-        _linuxAlsaDeviceIndex = -1;
-        _linuxLastRequestedRate = 0;
-        exclusiveMode = false;
         try {
-          _bass.BASS_Free();
-        } catch (_) {}
-        await LinuxMediaSession.releaseAudioDevice();
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-        try {
-          _bassInit();
+          _positionUpdater?.cancel();
+          _positionUpdater = null;
+          if (_fstream != null) {
+            freeFStream();
+            _fstream = null;
+          }
+          _freeAllLinuxBassDevices();
+          // 先向 WirePlumber 请求释放声卡并接管 ReserveDevice1，避免 BASS_ERROR_BUSY
+          final targetCard = parseAlsaCardIndex(target.driver);
+          if (targetCard != null) {
+            final reserved =
+                await LinuxMediaSession.reserveAudioDevice(targetCard);
+            if (!reserved && _linuxSoundServer != "ALSA") {
+              throw const FormatException("未能通过 ReserveDevice1 取得声卡独占权");
+            }
+          }
+          _linuxAlsaDeviceIndex = target.index;
+          _linuxLastRequestedRate = srcRate > 0 ? srcRate : 48000;
+          exclusiveMode = true;
+          _bassInit(
+            linuxDevice: target.index,
+            linuxFreq: _linuxLastRequestedRate,
+            linuxForceFreq: true,
+          );
           if (lastPath != null) {
             setSource(lastPath, isUrl: lastUrl);
             setVolumeDsp(AppPreference.instance.playbackPref.volumeDsp);
             if (lastPos > 0) seek(lastPos);
             if (wasPlaying) start();
           }
-        } catch (_) {}
-        showTextOnSnackBar("ALSA 硬件直通失败（设备可能正被系统占用），已回退共享输出");
+          showTextOnSnackBar("已切换 ALSA 硬件直通：${target.name}");
+          return true;
+        } catch (err, trace) {
+          LOGGER.e("[linux alsa exclusive] failed: $err", stackTrace: trace);
+          _freeAllLinuxBassDevices();
+          _linuxAlsaDeviceIndex = -1;
+          _linuxLastRequestedRate = 0;
+          exclusiveMode = false;
+          await LinuxMediaSession.releaseAudioDevice();
+          try {
+            _bassInit();
+            if (lastPath != null) {
+              setSource(lastPath, isUrl: lastUrl);
+              setVolumeDsp(AppPreference.instance.playbackPref.volumeDsp);
+              if (lastPos > 0) seek(lastPos);
+              if (wasPlaying) start();
+            }
+          } catch (_) {}
+          showTextOnSnackBar("ALSA 硬件直通失败（设备可能正被系统占用），已回退共享输出");
+          return false;
+        }
+      }
+
+      // 退出 ALSA 硬件直通：无论中途是否异常，都确保先释放全部 ALSA 句柄再归还 ReserveDevice1，
+      // 待 WirePlumber 重新接管声卡并恢复默认 Sink 后再重新初始化共享输出。
+      try {
+        _positionUpdater?.cancel();
+        _positionUpdater = null;
+        if (_fstream != null) {
+          try {
+            freeFStream();
+          } catch (_) {}
+          _fstream = null;
+        }
+      } finally {
+        _freeAllLinuxBassDevices();
+        _linuxAlsaDeviceIndex = -1;
+        _linuxLastRequestedRate = 0;
+        exclusiveMode = false;
+        await LinuxMediaSession.releaseAudioDevice();
+      }
+
+      try {
+        _bassInit();
+        if (lastPath != null) {
+          setSource(lastPath, isUrl: lastUrl);
+          setVolumeDsp(AppPreference.instance.playbackPref.volumeDsp);
+          if (lastPos > 0) seek(lastPos);
+          if (wasPlaying) start();
+        }
+        return true;
+      } catch (err, trace) {
+        LOGGER.e("[linux alsa exit] shared reinit failed: $err",
+            stackTrace: trace);
         return false;
       }
-    }
-
-    // 退出 ALSA 硬件直通，归还 ReserveDevice1 占用并切回系统默认共享输出
-    try {
-      _positionUpdater?.cancel();
-      _positionUpdater = null;
-      if (_fstream != null) {
-        freeFStream();
-        _fstream = null;
-      }
-      _bass.BASS_Free();
-      _linuxAlsaDeviceIndex = -1;
-      _linuxLastRequestedRate = 0;
-      exclusiveMode = false;
-      await LinuxMediaSession.releaseAudioDevice();
-      await Future<void>.delayed(const Duration(milliseconds: 120));
-      _bassInit();
-      if (lastPath != null) {
-        setSource(lastPath, isUrl: lastUrl);
-        setVolumeDsp(AppPreference.instance.playbackPref.volumeDsp);
-        if (lastPos > 0) seek(lastPos);
-        if (wasPlaying) start();
-      }
-      return true;
-    } catch (err, trace) {
-      LOGGER.e("[linux alsa exit] failed: $err", stackTrace: trace);
-      return false;
-    }
+    });
   }
 
   String _safeNativeString(ffi.Pointer<ffi.Char> ptr) {
@@ -3388,7 +3487,10 @@ class BassPlayer {
     _exclusiveMixer = null;
     _cachedLinuxOutputInfo = null;
 
-    if (_bass.BASS_Free() == 0) {
+    if (Platform.isLinux) {
+      _freeAllLinuxBassDevices();
+      unawaited(LinuxMediaSession.releaseAudioDevice());
+    } else if (_bass.BASS_Free() == 0) {
       switch (_bass.BASS_ErrorGetCode()) {
         case BASS.BASS_ERROR_INIT:
           LOGGER.w("BASS_Free is called before BASS_Init complete normally.");
@@ -3397,9 +3499,6 @@ class BassPlayer {
           throw const FormatException(
               "The device is currently being reinitialized.");
       }
-    }
-    if (Platform.isLinux && exclusiveMode) {
-      unawaited(LinuxMediaSession.releaseAudioDevice());
     }
 
     _bassWasapiLib?.close();

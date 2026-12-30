@@ -28,7 +28,9 @@ class LinuxDesktopBridge {
   bool ReserveAudioDevice(int card_index);
 
   // 释放当前持有的 ReserveDevice1 占用，让 PipeWire/WirePlumber 恢复接管声卡。
-  void ReleaseAudioDevice();
+  // wait_reclaim=true 时会先确认 ALSA 硬件句柄完全关闭，再释放名称并等待
+  // WirePlumber 重新接管，防止 PipeWire 探活命中 EBUSY 将声卡置为 off。
+  void ReleaseAudioDevice(bool wait_reclaim = true);
 
   // 更新 MPRIS2 曲目元数据。
   void UpdateMediaMetadata(const std::string& title,
@@ -56,7 +58,11 @@ class LinuxDesktopBridge {
   int64_t CurrentPositionUs() const;
   GVariant* BuildMetadataVariant() const;
 
-  static bool WaitAlsaCardClosed(int card_index, int timeout_ms);
+  static bool HasOwnAlsaCardFds(int card_index);
+  static bool WaitAlsaCardClosed(int card_index,
+                                 int timeout_ms,
+                                 bool check_self_fds);
+  bool WaitReserveReclaimed(const std::string& bus_name, int timeout_ms);
 
   // D-Bus vtable 回调
   static void HandleMprisRootMethodCall(GDBusConnection* conn,
